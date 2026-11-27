@@ -1431,7 +1431,6 @@ link_text(cg) = {
     return code
 }
 
-print_asm(tg) = {
-    cg = x64_generate(tg)
+print_asm(cg) = {
     print_listing(cg.a, IMAGE_BASE + SECTION_ALIGN, link_text(cg))
 }

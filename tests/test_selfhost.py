@@ -105,7 +105,7 @@ for i in 0..len(text) {
 }
 """
 
-SELFHOST_FILES = ("lexer", "parser", "floats", "ast", "types", "symtab", "semantic", "ir", "optimize", "x64", "aqlc")
+SELFHOST_FILES = ("lexer", "parser", "floats", "ast", "types", "symtab", "semantic", "ir", "optimize", "x64", "pe", "aqlc")
 
 
 def float_inputs() -> list[str]:
@@ -308,6 +308,30 @@ class TestSelfHosted(unittest.TestCase):
                     r = subprocess.run([self.exe, "--tac", opt, rel], capture_output=True, cwd=ROOT, timeout=120)
                     self.assertEqual(r.stdout, py.stdout.replace(b"\r\n", b"\n"))
 
+    def aqlc_build(self, path: str, opt: str, compiler: str | None = None) -> bytes:
+        """`aqlc build` (by default the compiler under test): returns the bytes of build/<name>.exe."""
+        rel = os.path.relpath(path, ROOT).replace("\\", "/")
+        r = subprocess.run([compiler or self.exe, "build", opt, rel], capture_output=True, cwd=ROOT, timeout=300)
+        name = os.path.splitext(os.path.basename(path))[0]
+        self.assertEqual(r.stdout, ("wrote build\\" + name + ".exe\n").encode(), rel)
+        with open(os.path.join(ROOT, "build", name + ".exe"), "rb") as fh:
+            return fh.read()
+
+    def python_exe(self, path: str, opt: str) -> bytes:
+        exe = os.path.join(BUILD, "python_build.exe")
+        build_exe(self.python_tac(path, opt), exe)
+        with open(exe, "rb") as fh:
+            return fh.read()
+
+    def test_build(self):
+        """`aqlc build` writes the very same .exe file as the Python compiler, byte for byte."""
+        files = sorted(glob.glob(os.path.join(ROOT, "examples", "*.aql")))
+        files += sorted(glob.glob(os.path.join(ROOT, "tests", "programs", "*.aql"))) + [self.extra["folds.aql"]]
+        for path in files:
+            for opt in ("-O0", "-O1"):
+                with self.subTest(path=path, opt=opt):
+                    self.assertEqual(self.aqlc_build(path, opt), self.python_exe(path, opt))
+
     def test_float_conversions(self):
         """floats.aql against Python's float(), repr(), math.sqrt and int(), on hard and random values."""
         driver = os.path.join(BUILD, "floats_driver.aql")
@@ -334,7 +358,9 @@ class TestSelfHosted(unittest.TestCase):
     def test_compiles_itself(self):
         """The self-hosted compiler's own source (its files joined, imports removed): same symbols,
         the same complete TAC (about 60,000 lines) and the same machine code (about 190,000 listing
-        lines), unoptimized and optimized, as the Python compiler."""
+        lines), unoptimized and optimized, as the Python compiler. Then the bootstrap test: the .exe
+        it builds from its own source is the Python compiler's, and that .exe, run on its own source
+        again, writes itself (stage 2 == stage 1)."""
         flat = os.path.join(BUILD, "aqlc_flat.aql")
         with open(flat, "w", encoding="utf-8", newline="") as out:
             for name in SELFHOST_FILES:
@@ -350,6 +376,12 @@ class TestSelfHosted(unittest.TestCase):
             self.assertEqual(mine, self.tac_all(flat, opt), opt)
             r = subprocess.run([self.exe, "--asm", opt, rel], capture_output=True, cwd=ROOT, timeout=300)
             self.assertEqual(r.stdout.decode("utf-8"), self.python_asm(flat, opt), opt)
+        stage1 = self.aqlc_build(flat, "-O1")
+        self.assertEqual(stage1, self.python_exe(flat, "-O1"))
+        stage1_exe = os.path.join(BUILD, "stage1.exe")
+        with open(stage1_exe, "wb") as fh:
+            fh.write(stage1)
+        self.assertEqual(self.aqlc_build(flat, "-O1", stage1_exe), stage1)
 
     def test_error_files_really_have_errors(self):
         self.assertGreaterEqual(len(lex(TRICKY.decode("utf-8"))[1]), 8)

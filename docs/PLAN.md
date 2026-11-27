@@ -242,6 +242,9 @@ then retired. See SPEC §7 and §7a.
 - [x] `selfhost/x64.aql` (encoder, linear-scan register allocation, code generation, linked
       rip addresses): `--asm` identical at -O0 and -O1 on every program and on the compiler's own
       source (~190,000 listing lines); the sign bit of folded nan constants is tracked like Python
-- [ ] `selfhost/pe.aql` (headers, import table, writing the .exe)
+- [x] `selfhost/pe.aql` (headers, import table, writing the .exe): `aqlc build` writes the same
+      .exe as `aql build`, byte for byte, on every program; on the compiler's own source (joined
+      into one file, imports removed) stage 2 == stage 1 already. Still missing for the real
+      bootstrap: `import` inside the Aql compiler
 - [ ] Bootstrap: stage 0 builds `aqlc1.exe`; `aqlc1.exe` builds `aqlc2.exe`; outputs identical
 - [ ] `aql.exe` built by itself becomes the official compiler

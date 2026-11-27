@@ -7,6 +7,8 @@
 #     aqlc --tac prog.aql         like `python aql.py --tac prog.aql` (-O1, optimized; -O0 not)
 #     aqlc --tac-all prog.aql     the same plus the code of every runtime routine (for tests)
 #     aqlc --asm prog.aql         like `python aql.py --asm prog.aql` (the machine-code listing)
+#     aqlc build prog.aql         like `python aql.py build prog.aql`: writes build\prog.exe
+#                                 (--asm writes it too; the build folder must exist)
 #
 # Output goes to standard output; warnings and errors follow the listing in the standard format
 # (file:line:col: error: message, the source line, a caret). Exit code 1 if there were errors.
@@ -22,6 +24,7 @@ import "semantic.aql"
 import "ir.aql"
 import "optimize.aql"
 import "x64.aql"
+import "pe.aql"
 
 RUNTIME_PATH = "runtime/runtime.aql"
 
@@ -62,16 +65,16 @@ load_runtime_ast(g) = {
     return rt_program
 }
 
-MODES = ["--tokens", "--tree", "--ast", "--symbols", "--tac", "--tac-all", "--asm"]
+MODES = ["--tokens", "--tree", "--ast", "--symbols", "--tac", "--tac-all", "--asm", "build"]
 
 a = args()
 optimized = true
-if len(a) == 3 and (a[0] == "--tac" or a[0] == "--tac-all" or a[0] == "--asm") and (a[1] == "-O0" or a[1] == "-O1") {
+if len(a) == 3 and (a[0] == "--tac" or a[0] == "--tac-all" or a[0] == "--asm" or a[0] == "build") and (a[1] == "-O0" or a[1] == "-O1") {
     optimized = a[1] == "-O1"
     a = [a[0], a[2]]
 }
 if len(a) != 2 or index_of(MODES, a[0]) < 0 {
-    print("usage: aqlc --tokens|--tree|--ast|--symbols file.aql   or   aqlc --tac|--asm [-O0|-O1] file.aql")
+    print("usage: aqlc --tokens|--tree|--ast|--symbols file.aql   or   aqlc --tac|--asm|build [-O0|-O1] file.aql")
     exit(2)
 }
 mode = a[0]
@@ -102,8 +105,10 @@ if mode == "--tokens" {
             } else if len(errs) == 0 {                  # --tac (--tac-all: with the runtime's code)
                 tg = generate(an, program)
                 if optimized { optimize(tg) }
-                if mode == "--asm" {
-                    print_asm(tg)
+                if mode == "--asm" or mode == "build" {
+                    cg = x64_generate(tg)
+                    write_exe(exe_path(path), cg)
+                    if mode == "--asm" { print_asm(cg) }
                 } else {
                     print_tac(tg, mode == "--tac-all")
                 }
@@ -114,3 +119,4 @@ if mode == "--tokens" {
 print_diags(path, source, warnings, "warning")
 print_diags(path, source, errs, "error")
 if len(errs) > 0 { exit(1) }
+if mode == "build" { print("wrote " + exe_path(path)) }
