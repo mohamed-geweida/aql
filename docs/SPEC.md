@@ -79,7 +79,7 @@ Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matr
 | Arrays at run time | (agreed 27 Nov) Copy semantics: `b = a` and passing an argument copy a vector/matrix, so `b[0] = 9` never changes `a` and a function never changes a caller's array. |
 | Runtime model | (agreed 27 Nov) A vector/matrix is an int address into one flat heap of 8-byte cells: `addr+0` rows (1 for a vector), `addr+1` cols, `addr+2…` elements row-major. A model is `addr+0` n, `addr+1` address of `w`, `addr+2` `b`. `runtime.aql` sees addresses as ints and uses intrinsics (runtime only): `__alloc(n)` (zeroed cells), `__load(p)`/`__store(p, x)` float cells, `__loadi(p)`/`__storei(p, i)` int cells, `__putc(c)`, `__exit(code)`, `__float(i)`, `__trunc(x)` (toward 0; nan/out of range → minimum int), `__sqrt(x)`, `__write("text")` (prints a literal, no spaces/newline). User code may not define or call names starting with `__`. |
 | Print format | (agreed 27 Nov) int `3`; float `3.500000`; bool `true`/`false`; vector `[1.000000, 2.000000]`; matrix on one line `[[1.000000, 2.000000], [3.000000, 4.000000]]`; empty vector `[]`; `print(model)` = compile error. Arguments separated by one space, then newline. Strings printed one character at a time via `__putc`. |
-| Phase 3 defaults | (agreed 27 Nov) 1. int is 64-bit and wraps on overflow. 2. `//` rounds toward minus infinity (`-7 // 2` = -4). 3. Floats print like Python `'%.6f'` (incl. `-0.000000`, `inf`, `-inf`, `nan`) for magnitude < 9e12 (exact rounding via Dekker's product; tested against Python on thousands of values); beyond that the far digits may differ from Python. 4. Empty vector: `sum` = 0.0, `mean`/`std` = nan. 5. Heap: 64 MB fixed (to become 4 GB committed in chunks in Phase 8, see §7a), bump allocator, never frees; out of space → `runtime error: out of memory`; same limit in both back ends. 6. Runtime errors print `runtime error line N: msg`, flush output, exit code 1. 7. Names starting with `__` are reserved for the runtime. 8. `print("...")` strings go through `__putc`. |
+| Phase 3 defaults | (agreed 27 Nov) 1. int is 64-bit and wraps on overflow. 2. `//` rounds toward minus infinity (`-7 // 2` = -4). 3. Floats print like Python `'%.6f'` (incl. `-0.000000`, `inf`, `-inf`, `nan`) for magnitude < 9e12 (exact rounding via Dekker's product; tested against Python on thousands of values); beyond that the far digits may differ from Python. 4. Empty vector: `sum` = 0.0, `mean`/`std` = nan. 5. Heap: 64 MB fixed until Phase 8d, now 4 GB committed in chunks (see §7a), bump allocator, never frees; out of space → `runtime error: out of memory`; same limit in both back ends. 6. Runtime errors print `runtime error line N: msg`, flush output, exit code 1. 7. Names starting with `__` are reserved for the runtime. 8. `print("...")` strings go through `__putc`. |
 | Statistics | (agreed 27 Nov) `std` = population standard deviation (divide by n, like NumPy). `normalize(v)` = unit length `v / sqrt(sum of squares)` (zero vector → nan). `minmax(v)` = `(v - min) / (max - min)` into [0, 1] (constant vector → nan). Both take a vector. |
 | Training rules | (27 Nov, student left the choice to Claude: true MSE gradient) `linear(n)` starts with w = zeros, b = 0. `train … seed S` (default 42): x = S; for each weight in order x = x * 48271 mod 2147483647, w[i] = x / 2147483647 * 0.2 - 0.1; b = 0.0. Each epoch over the k rows: err = x @ w + b - y; w = w - alpha * (2/k) * (x.T @ err); b = b - alpha * (2/k) * sum(err). Training again restarts from fresh random weights. |
 
@@ -309,7 +309,23 @@ hash tables are written in Aql.
 chunks as needed (`VirtualAlloc` MEM_RESERVE, then MEM_COMMIT); the interpreter uses the same
 limit. Still a bump allocator that never frees (a garbage collector may come later).
 
-Still open (decide while implementing): what `print` shows for a list or record.
+**Printing lists and records** (agreed 27 Nov, Phase 8d): Python-like. Lists `[1, 2, 3]`,
+`[2.500000]`, `["a", "b"]`; records `Point(x=1, y=2.500000)`,
+`Node(kind="num", text="1", kids=[])`. Strings are quoted inside lists and records, with `\"`,
+`\\` and `\n` escaped; a plain `print(s)` stays unquoted. A list or record that holds a model
+cannot be printed. A structure that contains itself prints until the stack-overflow error. The
+TAC generator builds one printer function per type (`__show:list[str]`, `__show:Node`, ...).
+
+**Clarified 27 Nov while implementing Phase 8d.** Shift counts are taken modulo 64, like the
+CPU (`shl(1, 64)` = 1). `args()` does not include the program name and splits the command line
+like the Windows C runtime (blanks separate; `"..."` groups; backslashes before a quote: 2n →
+n backslashes, the quote opens/closes; 2n+1 → n backslashes and a literal quote; `""` inside quotes
+→ `"`); `aql run prog.aql a b` passes `a b` the same way. File names are relative to the current
+folder and at most 511 bytes. Missing/unwritable files give `runtime error line N: cannot read file
+"x"` / `cannot write file "x"`. New runtime-only intrinsics: `__readf(path)` (string or -1),
+`__writef(path, s)` (0 or -1), `__cmdline()`; the error messages and the argument splitting are in
+`runtime.aql`, shared by both back ends. Heap: the .exe reserves 4 GB and its `rt_alloc` routine
+commits 16 MB chunks; the interpreter has the same 512-million-cell limit.
 
 ## 8. Course mapping
 

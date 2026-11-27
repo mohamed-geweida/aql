@@ -215,11 +215,11 @@ then retired. See SPEC §7 and §7a.
 - [x] Semantic: field types by look-ahead, recursive records via lists, identity `==`
 - [x] Runtime layout; tests (both modes)
 
-### 8d. Bits, files, arguments, exit, memory
-- [ ] `shl shr band bor bxor`; `read_file`, `write_file`, `args`, `exit`
-- [ ] Native: kernel32 `CreateFileA`, `ReadFile`, `CloseHandle`, `GetCommandLineA`
-- [ ] Heap: 4 GB reserved, committed in chunks; same limit in the interpreter
-- [ ] Decide and record what `print` shows for lists and records
+### 8d. Bits, files, arguments, exit, memory ✅
+- [x] `shl shr band bor bxor`; `read_file`, `write_file`, `args`, `exit`
+- [x] Native: kernel32 `CreateFileA`, `ReadFile`, `CloseHandle`, `GetCommandLineA`
+- [x] Heap: 4 GB reserved, committed in chunks; same limit in the interpreter
+- [x] Decide and record what `print` shows for lists and records
 
 ### 8e. The compiler in Aql
 - [ ] `selfhost/lexer.aql` → tokenizes any `.aql` file, output identical to `--tokens`

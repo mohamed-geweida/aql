@@ -50,8 +50,10 @@ PROGRAMS = {
     "lists": open(os.path.join(ROOT, "tests", "programs", "lists.aql"), encoding="utf-8").read(),
     "list_error": "xs = list()\nappend(xs, 2.5)\nk = pop(xs)\nprint(k)\nk = pop(xs)",
     "string_error": 's = "abc"\nprint(substr(s, 2, 1))',
-    # each linear(5000000) takes 5 million heap cells; the heap has 8 million (64 MB)
-    "out_of_memory": "print(\"start\")\nfor i in 0..3 { model m = linear(5000000) }\nprint(\"never\")",
+    # the heap has 512 million cells (4 GB); linear(600000000) asks for more
+    "out_of_memory": "print(\"start\")\nmodel m = linear(600000000)\nprint(\"never\")",
+    # 30 million cells (240 MB): more than the old 64 MB heap, so the .exe commits many 16 MB chunks
+    "big_heap": "for i in 0..3 { model m = linear(10000000) }\nprint(\"ok\")",
 }
 
 
@@ -71,6 +73,24 @@ class TestNative(unittest.TestCase):
                 r = subprocess.run([exe], capture_output=True, timeout=120)
                 with self.subTest(program=name, optimized=opt, regalloc=regalloc):
                     self.assertEqual((r.stdout, r.returncode), expected)
+
+    def test_io_program(self):
+        """Arguments, files, bits and printing of lists/records (Phase 8d), run from the project folder."""
+        argv = ["x y", 'c"d', "e\\", "plain"]
+        with open(os.path.join(ROOT, "tests", "programs", "io.aql"), encoding="utf-8") as fh:
+            tac = compile_tac(fh.read())
+        cwd = os.getcwd()
+        os.chdir(ROOT)
+        try:
+            expected = run(tac, argv=argv)
+        finally:
+            os.chdir(cwd)
+        exe = os.path.join(BUILD, "io.exe")
+        build_exe(tac, exe)
+        r = subprocess.run([exe] + argv, capture_output=True, timeout=120, cwd=ROOT)
+        self.assertEqual((r.stdout, r.returncode), expected)
+        self.assertTrue(r.stdout.startswith(b'4 ["x y", "c\\"d", "e\\\\", "plain"]\n'), r.stdout[:60])
+        self.assertTrue(r.stdout.endswith(b'runtime error line 21: cannot read file "build/no_such_file.txt"\n'))
 
     def test_programs(self):
         for name, src in PROGRAMS.items():

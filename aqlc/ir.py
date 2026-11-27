@@ -24,7 +24,7 @@ from .lexer import lex
 from .ll1_parser import parse
 from .semantic import Analyzer, Spec, literal_int
 from .symtab import Scope
-from .types import BOOL, FLOAT, INT, NONE, STR, Type, is_array
+from .types import BOOL, FLOAT, INT, NONE, STR, UNKNOWN, Type, is_array
 
 RUNTIME_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "runtime.aql")
 EW_OPS = {"+": 0, "-": 1, "*": 2, "/": 3}
@@ -34,7 +34,9 @@ PRINTERS = {"int": "__print_int", "float": "__print_float", "bool": "__print_boo
 STR_OF = {"int": "__str_int", "float": "__str_float", "bool": "__str_bool"}
 INTRINSIC_OPS = {"__alloc": "alloc", "__load": "load", "__loadi": "loadi", "__store": "store",
                  "__storei": "storei", "__putc": "putc", "__exit": "exit", "__float": "itof",
-                 "__trunc": "ftoi", "__sqrt": "sqrt"}
+                 "__trunc": "ftoi", "__sqrt": "sqrt", "__readf": "readf", "__writef": "writef",
+                 "__cmdline": "cmdline"}
+BIT_OPS = {"shl": "ishl", "shr": "ishr", "band": "iand", "bor": "ior", "bxor": "ixor"}
 
 
 @dataclass
@@ -56,7 +58,13 @@ class Instr:
             return f"{r} = -{a1}"
         if op == "not":
             return f"{r} = not {a1}"
-        if op in ("ftoi", "sqrt", "alloc", "load", "loadi"):
+        if op in ("ishl", "ishr", "iand", "ior", "ixor"):
+            return f"{r} = {op[1:]}({a1}, {a2})"
+        if op == "cmdline":
+            return f"{r} = cmdline()"
+        if op == "writef":
+            return f"{r} = writef({a1}, {a2})"
+        if op in ("ftoi", "sqrt", "alloc", "load", "loadi", "readf"):
             return f"{r} = {op}({a1})"
         if op in ("store", "storei"):
             return f"{op}({a1}, {a2})"
@@ -402,8 +410,27 @@ class FuncGen:
                     self.write(arg.value)
                 else:
                     t = self.ty(arg)
-                    self.rt(PRINTERS[t.kind], (self.expr(arg), BOOL if t == BOOL else t if t in (INT, FLOAT) else INT))
+                    x = self.expr(arg)
+                    if t.kind in ("list", "record"):           # a printer function generated for this type
+                        self.emit("param", x)
+                        self.emit("call", self.gen.printer_for(t), 1, None)
+                    else:
+                        self.rt(PRINTERS[t.kind], (x, BOOL if t == BOOL else t if t in (INT, FLOAT) else INT))
             self.emit("putc", 10)
+            return None
+        if name in BIT_OPS:
+            a, b = (self.expr(x) for x in e.args)
+            return self.op3(BIT_OPS[name], a, b)
+        if name == "read_file":
+            return self.rt("__read_file", (self.expr(e.args[0]), INT), (e.line, INT))
+        if name == "write_file":
+            p, s = (self.expr(x) for x in e.args)
+            self.rt("__write_file", (p, INT), (s, INT), (e.line, INT))
+            return None
+        if name == "args":
+            return self.rt("__args")
+        if name == "exit":
+            self.emit("exit", self.expr(e.args[0]))
             return None
         if name == "__write":
             self.write(e.args[0].value)
@@ -419,6 +446,10 @@ class FuncGen:
             if op in ("putc", "exit"):
                 self.emit(op, args[0])
                 return None
+            if op == "cmdline":
+                return self.op3(op, None, None)
+            if op == "writef":
+                return self.op3(op, args[0], args[1])
             return self.op3(op, args[0], None)
         if name == "list":
             return self.rt("__list_new")
@@ -559,6 +590,59 @@ class TacGen:
             self.names[id(spec)] = name
             self.todo.append(spec)
         return self.names[id(spec)]
+
+    def printer_for(self, t: Type) -> str:
+        """Name of a generated TAC function that prints a value of list or record type t
+        (SPEC §7a, 8d): lists like ["a", 1.000000], records like Node(kind="num", kids=[]).
+        The name is registered before the body is built, so recursive types terminate."""
+        name = f"__show:{t}"
+        if name in self.functions:
+            return name
+        fn = TacFunction(name, ["x"], runtime=True, param_kinds=["i"], ret_kind=None)
+        self.functions[name] = fn
+        g = FuncGen(self, fn, {}, {}, Scope(name), False)
+        if t.kind == "list":
+            g.emit("putc", 91)
+            n = g.op3("loadi", "x", None)
+            i = g.temp()
+            g.emit("=", 0, None, i)
+            top, end, no_sep = g.label(), g.label(), g.label()
+            g.emit("label", res=top)
+            g.emit("iffalse", g.op3("i<", i, n), None, end)
+            g.emit("iffalse", g.op3("i>", i, 0), None, no_sep)
+            g.write(", ")
+            g.emit("label", res=no_sep)
+            if t.elem != UNKNOWN:                          # list[?] has no elements: nothing to show
+                getter = "__list_getf" if t.elem == FLOAT else "__list_get"
+                self.show_value(g, g.rt(getter, ("x", INT), (i, INT), (0, INT)), t.elem)
+            g.emit("i+", i, 1, i)
+            g.emit("goto", res=top)
+            g.emit("label", res=end)
+            g.emit("putc", 93)
+        else:
+            decl = self.an.records[t.rname]
+            g.write(t.rname + "(")
+            for k, field in enumerate(decl.fields):
+                g.write((", " if k else "") + field + "=")
+                ft = self.an.field_types[t.rname][k]
+                if ft is None or ft == UNKNOWN:
+                    g.write("?")
+                    continue
+                v = g.op3("load" if ft == FLOAT else "loadi", g.op3("i+", "x", k), None)
+                self.show_value(g, v, ft)
+            g.write(")")
+        g.emit("return")
+        return name
+
+    def show_value(self, g: FuncGen, v: object, t: Type) -> None:
+        """Print one value inside a list or record (strings quoted there)."""
+        if t.kind in ("list", "record"):
+            g.emit("param", v)
+            g.emit("call", self.printer_for(t), 1, None)
+        elif t == STR:
+            g.rt("__print_quoted", (v, INT))
+        else:
+            g.rt(PRINTERS[t.kind], (v, BOOL if t == BOOL else t if t in (INT, FLOAT) else INT))
 
     def generate(self, program: A.Program) -> TacProgram:
         main = TacFunction("main", [])

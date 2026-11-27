@@ -45,6 +45,8 @@ BINARY = {
     "i+": lambda a, b: wrap(a + b), "i-": lambda a, b: wrap(a - b), "i*": lambda a, b: wrap(a * b),
     "i//": lambda a, b: wrap(a // b), "i%": lambda a, b: a % b,
     "f+": lambda a, b: a + b, "f-": lambda a, b: a - b, "f*": lambda a, b: a * b, "f/": fdiv,
+    "ishl": lambda a, b: wrap(a << (b & 63)), "ishr": lambda a, b: a >> (b & 63),   # count mod 64, like the CPU
+    "iand": lambda a, b: a & b, "ior": lambda a, b: a | b, "ixor": lambda a, b: a ^ b,
     "i<": lambda a, b: int(a < b), "i<=": lambda a, b: int(a <= b), "i>": lambda a, b: int(a > b),
     "i>=": lambda a, b: int(a >= b), "i==": lambda a, b: int(a == b), "i!=": lambda a, b: int(a != b),
     "f<": lambda a, b: int(a < b), "f<=": lambda a, b: int(a <= b), "f>": lambda a, b: int(a > b),

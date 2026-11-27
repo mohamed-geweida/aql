@@ -153,6 +153,10 @@ class Asm:
     def idiv(self, src: int) -> None:
         self.rm([], [0xF7], 7, src, True, f"idiv {REG_NAMES[src]}")
 
+    def shift_cl(self, op: str, dst: int) -> None:
+        """shl/sar dst, cl (the CPU uses only the low 6 bits of the count)."""
+        self.rm([], [0xD3], {"shl": 4, "sar": 7}[op], dst, True, f"{op} {REG_NAMES[dst]}, cl")
+
     def neg(self, dst: int) -> None:
         self.rm([], [0xF7], 3, dst, True, f"neg {REG_NAMES[dst]}")
 

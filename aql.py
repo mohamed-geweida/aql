@@ -61,9 +61,10 @@ def main(argv: list[str]) -> int:
     args = ap.parse_intermixed_args(argv)            # allows `run -O0 file.aql`
     words = args.words
     command = words.pop(0) if words and words[0] in ("run", "build") else None
-    if len(words) > 1:
+    if len(words) > 1 and command != "run":
         ap.error("give one .aql file")
     args.file = words[0] if words else None
+    program_args = words[1:]                         # `aql run prog.aql a b`: a, b go to the program
     chosen = [f for f in FLAGS if getattr(args, f.replace("-", "_"))]
     if not chosen and not command:
         ap.error("choose a command (run) or at least one flag")
@@ -132,7 +133,7 @@ def main(argv: list[str]) -> int:
         return 1
     if command == "run" and tac is not None:
         sys.stdout.flush()
-        output, code = interpreter.run(tac)
+        output, code = interpreter.run(tac, argv=program_args, program=args.file)
         sys.stdout.buffer.write(output)
         sys.stdout.flush()
         return code

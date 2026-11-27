@@ -6,10 +6,12 @@ an explicit stack of call frames (no Python recursion), and output produced only
 """
 from __future__ import annotations
 
+import subprocess
+
 from .arith import BINARY, UNARY
 from .ir import TacProgram
 
-HEAP_CELLS = 64 * 1024 * 1024 // 8          # SPEC: 64 MB heap, 8-byte cells
+HEAP_CELLS = 4 * 1024 * 1024 * 1024 // 8    # SPEC §7a: 4 GB heap of 8-byte cells (the .exe commits it in chunks)
 HEAP_START = 16                             # small addresses are never valid (0 is "null")
 MAX_DEPTH = 100000                          # SPEC "Recursion limit": nested calls below main
 
@@ -45,8 +47,16 @@ def check_operands(op: str, a1: object, a2: object, fn_name: str) -> None:
     assert ok, f"TAC type error in {fn_name}: {op} {a1!r} {a2!r}"
 
 
-def run(prog: TacProgram, check_types: bool = False) -> tuple[bytes, int]:
-    """Run `main`. Returns (everything printed, exit code)."""
+def heap_bytes(heap: list, s: int) -> bytes:
+    """An Aql string (s+0 length, then one byte per cell) as Python bytes."""
+    return bytes(heap[s + 1:s + 1 + heap[s]])
+
+
+def run(prog: TacProgram, check_types: bool = False, argv: list[str] | None = None,
+        program: str = "prog") -> tuple[bytes, int]:
+    """Run `main`. Returns (everything printed, exit code). `argv` are the program's arguments;
+    like a Windows process, the program sees them as one command line (parsed by args())."""
+    cmdline = subprocess.list2cmdline([program] + list(argv or [])).encode("utf-8")
     labels: dict[str, dict[str, int]] = {}
     for name, fn in prog.functions.items():
         table: dict[str, int] = {}
@@ -125,5 +135,29 @@ def run(prog: TacProgram, check_types: bool = False) -> tuple[bytes, int]:
             f.vars[ins.res] = addr
         elif op == "exit":
             return bytes(out), a1
+        elif op in ("readf", "cmdline"):                 # a new string from a file / the command line
+            data: bytes | None = cmdline
+            if op == "readf":
+                try:
+                    with open(heap_bytes(heap, a1).decode("utf-8", "replace"), "rb") as fh:
+                        data = fh.read()
+                except OSError:
+                    data = None
+            if data is None:
+                f.vars[ins.res] = -1
+            elif len(heap) + len(data) + 1 > HEAP_CELLS:
+                out += b"runtime error: out of memory\n"
+                return bytes(out), 1
+            else:
+                f.vars[ins.res] = len(heap)
+                heap.append(len(data))
+                heap.extend(data)
+        elif op == "writef":
+            try:
+                with open(heap_bytes(heap, a1).decode("utf-8", "replace"), "wb") as fh:
+                    fh.write(heap_bytes(heap, a2))
+                f.vars[ins.res] = 0
+            except OSError:
+                f.vars[ins.res] = -1
         else:
             raise AssertionError(f"unknown TAC op {op} in {f.fn_name}")

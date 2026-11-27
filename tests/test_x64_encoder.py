@@ -38,6 +38,8 @@ class TestEncoder(unittest.TestCase):
         self.assertEqual(enc(lambda a: a.idiv(RCX)), "48 F7 F9")
         self.assertEqual(enc(lambda a: a.neg(RAX)), "48 F7 D8")
         self.assertEqual(enc(lambda a: a.test(RDX, RDX)), "48 85 D2")
+        self.assertEqual(enc(lambda a: a.shift_cl("shl", RAX)), "48 D3 E0")                 # shl rax, cl
+        self.assertEqual(enc(lambda a: a.shift_cl("sar", RAX)), "48 D3 F8")                 # sar rax, cl
 
     def test_flags_and_bytes(self):
         self.assertEqual(enc(lambda a: a.setcc("e", RAX)), "0F 94 C0")                   # sete al

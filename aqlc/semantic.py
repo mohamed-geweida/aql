@@ -22,20 +22,27 @@ from .types import (BOOL, ERROR, FLOAT, INT, NONE, STR, UNKNOWN, Type, can_assig
                     has_unknown, is_poison, list_of, matrix, merge, model, record_type, slice_length, unify, vector)
 
 BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear", "len", "substr", "chr", "str",
-            "list", "append", "pop"]
+            "list", "append", "pop", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
+            "args", "exit"]
 LIST_BUILTINS = ("list", "append", "pop", "len")
 # string built-ins (SPEC §7a): name -> (allowed types per argument, result type)
 STRING_BUILTINS: dict[str, tuple[tuple[tuple[Type, ...], ...], Type]] = {
     "substr": (((STR,), (INT,), (INT,)), STR),
     "chr": (((INT,),), STR),
     "str": (((INT, FLOAT, BOOL, STR),), STR),
+    # bits, files, arguments, exit (Phase 8d); args() is filled in below (it needs list_of)
+    "shl": (((INT,), (INT,)), INT), "shr": (((INT,), (INT,)), INT), "band": (((INT,), (INT,)), INT),
+    "bor": (((INT,), (INT,)), INT), "bxor": (((INT,), (INT,)), INT),
+    "read_file": (((STR,),), STR), "write_file": (((STR,), (STR,)), NONE), "exit": (((INT,),), NONE),
 }
+STRING_BUILTINS["args"] = ((), list_of(STR))          # args() -> list[str]
 # Intrinsics: only runtime.aql may call them. name -> (parameter types, result type)
 INTRINSICS: dict[str, tuple[tuple[Type, ...], Type]] = {
     "__alloc": ((INT,), INT), "__load": ((INT,), FLOAT), "__loadi": ((INT,), INT),
     "__store": ((INT, FLOAT), NONE), "__storei": ((INT, INT), NONE), "__putc": ((INT,), NONE),
     "__exit": ((INT,), NONE), "__float": ((INT,), FLOAT), "__trunc": ((FLOAT,), INT),
     "__sqrt": ((FLOAT,), FLOAT), "__write": ((STR,), NONE),
+    "__readf": ((INT,), INT), "__writef": ((INT, INT), INT), "__cmdline": ((), INT),
 }
 MAX_SPECS = 50
 MAX_PASSES = 50
@@ -664,12 +671,8 @@ class Analyzer:
             for a in e.args:
                 if not isinstance(a, A.Str):
                     t = self.value(ctx, a)
-                    if t.kind == "model":
+                    if self.holds_model(t, set()):
                         self.error(ctx, a, "cannot print a model; print its .w and .b")
-                    elif t.kind == "record":
-                        self.error(ctx, a, "cannot print a record yet (decided in Phase 8d); print its fields")
-                    elif t.kind == "list":
-                        self.error(ctx, a, "cannot print a list yet (decided in Phase 8d); print its elements")
             return NONE
         if name == "linear":
             return self.error(ctx, e, "'linear' can only be used in a model declaration")
@@ -712,6 +715,19 @@ class Analyzer:
                 k = self.field_index(ctx, node, base, node.name)
                 if k is not None:
                     self.set_field(ctx, base.rname, k, t, node)
+
+    def holds_model(self, t: Type | None, seen: set[str]) -> bool:
+        """Is there a model anywhere inside t (through list elements and record fields)?"""
+        if t is None:
+            return False
+        if t.kind == "model":
+            return True
+        if t.kind == "list":
+            return self.holds_model(t.elem, seen)
+        if t.kind == "record" and t.rname not in seen:
+            seen.add(t.rname)
+            return any(self.holds_model(ft, seen) for ft in self.field_types[t.rname])
+        return False
 
     def field_index(self, ctx: Ctx, node: A.AST, t: Type, name: str) -> int | None:
         fields = self.records[t.rname].fields

@@ -19,7 +19,8 @@ import struct
 IMAGE_BASE = 0x140000000
 SECTION_ALIGN = 0x1000
 FILE_ALIGN = 0x200
-IMPORTS = ["GetStdHandle", "WriteFile", "ExitProcess", "VirtualAlloc"]
+IMPORTS = ["GetStdHandle", "WriteFile", "ExitProcess", "VirtualAlloc",
+           "CreateFileA", "ReadFile", "CloseHandle", "GetCommandLineA"]          # Phase 8d: files, arguments
 DLL = "KERNEL32.dll"
 STACK_RESERVE = 1 << 30            # SPEC "Recursion limit": at least 1 GB of stack address space
 

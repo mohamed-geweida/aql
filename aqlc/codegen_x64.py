@@ -22,12 +22,16 @@ import struct
 from .interpreter import HEAP_CELLS, HEAP_START, MAX_DEPTH
 from .ir import Instr, TacFunction, TacProgram
 from .regalloc import allocate
-from .x64_encoder import R8, R9, R12, R13, R14, R15, RAX, RBP, RCX, RDX, RSP, Asm, Mem, rip
+from .x64_encoder import R8, R9, R10, R11, R12, R13, R14, R15, RAX, RBP, RCX, RDX, RSP, Asm, Mem, rip
 
 INT_ARGS = [RCX, RDX, R8, R9]
-BUF_SIZE = 4096
-DATA = {"stdout": 0, "heap_next": 8, "depth": 16, "buf_len": 24, "exit_code": 32, "written": 40, "buf": 64}
-DATA_SIZE = 64 + BUF_SIZE
+BUF_SIZE = 4096                     # output buffer for putc
+PATH_MAX = 512                      # file names (bytes, zero-terminated)
+IOBUF = 65536                       # file read/write chunk
+CHUNK = 2 * 1024 * 1024             # heap cells committed at a time (16 MB)
+DATA = {"stdout": 0, "heap_next": 8, "depth": 16, "buf_len": 24, "exit_code": 32, "written": 40,
+        "committed": 48, "got": 56, "buf": 64, "pathbuf": 64 + BUF_SIZE, "iobuf": 64 + BUF_SIZE + PATH_MAX}
+DATA_SIZE = 64 + BUF_SIZE + PATH_MAX + IOBUF
 MESSAGES = {"msg_oom": b"runtime error: out of memory\n", "msg_overflow": b"runtime error: stack overflow\n"}
 ICMP = {"i<": "l", "i<=": "le", "i>": "g", "i>=": "ge", "i==": "e", "i!=": "ne"}
 FARITH = {"f+": "addsd", "f-": "subsd", "f*": "mulsd", "f/": "divsd"}
@@ -227,17 +231,26 @@ class FunctionGen:
             self.load(RAX, ins.a1)
             self.load(RCX, ins.a2)
             a.mov(Mem(R15, 0, RAX, 8), RCX)
-        elif op == "alloc":
-            ok = self.fresh()
-            a.mov(RAX, rip("heap_next"))
+        elif op == "alloc":                               # rt_alloc commits heap memory as needed
             self.load(RCX, ins.a1)
-            a.mov(RDX, RAX)
-            a.alu("add", RDX, RCX)
-            a.alu_imm("cmp", RDX, HEAP_CELLS)
-            a.jcc("le", ok)
-            a.call("rt_oom")
-            a.label(ok)
-            a.mov(rip("heap_next"), RDX)
+            a.call("rt_alloc")
+            self.store(ins.res, RAX)
+        elif op in ("readf", "cmdline", "writef"):        # file / command-line routines (Phase 8d)
+            if op != "cmdline":
+                self.load(RCX, ins.a1)
+            if op == "writef":
+                self.load(RDX, ins.a2)
+            a.call("rt_" + op)
+            self.store(ins.res, RAX)
+        elif op in ("ishl", "ishr"):
+            self.load(RAX, ins.a1)
+            self.load(RCX, ins.a2)
+            a.shift_cl("shl" if op == "ishl" else "sar", RAX)
+            self.store(ins.res, RAX)
+        elif op in ("iand", "ior", "ixor"):
+            self.load(RAX, ins.a1)
+            self.load(RCX, ins.a2)
+            a.alu(op[1:], RAX, RCX)
             self.store(ins.res, RAX)
         elif op == "putc":
             self.load(RCX, ins.a1)
@@ -394,9 +407,9 @@ class CodeGen:
         a.mov_imm(RCX, -11)                               # STD_OUTPUT_HANDLE
         a.call_mem(rip("GetStdHandle"))
         a.mov(rip("stdout"), RAX)
-        a.mov_imm(RCX, 0)                                 # VirtualAlloc(NULL, size, COMMIT|RESERVE, RW)
-        a.mov_imm(RDX, HEAP_CELLS * 8)
-        a.mov_imm(R8, 0x3000)
+        a.mov_imm(RCX, 0)                                 # VirtualAlloc(NULL, 4 GB, MEM_RESERVE, RW):
+        a.mov_imm(RDX, HEAP_CELLS * 8)                    # address space only; rt_alloc commits chunks
+        a.mov_imm(R8, 0x2000)
         a.mov_imm(R9, 4)
         a.call_mem(rip("VirtualAlloc"))
         a.mov(R15, RAX)
@@ -408,6 +421,8 @@ class CodeGen:
 
     def support_routines(self) -> None:
         a = self.a
+        self.heap_routines()
+        self.file_routines()
         a.label("rt_flush")                               # WriteFile(stdout, buf, len, &written, NULL)
         a.alu_imm("sub", RSP, 56)
         a.mov(RCX, rip("stdout"))
@@ -458,6 +473,242 @@ class CodeGen:
         a.jcc("ne", "rt_fatal_loop")
         a.mov_imm(RCX, 1)
         a.call("rt_exit")
+
+    def heap_routines(self) -> None:
+        """rt_alloc: rcx = cells wanted -> rax = address (cell number). The 4 GB heap is only
+        reserved at start; committed grows in CHUNK-cell steps with VirtualAlloc(MEM_COMMIT)."""
+        a = self.a
+        a.label("rt_alloc")
+        a.alu_imm("sub", RSP, 56)                         # entry RSP = 8 mod 16 -> aligned for calls
+        a.mov(RAX, rip("heap_next"))
+        a.mov(RDX, RAX)
+        a.alu("add", RDX, RCX)                            # rdx = new end
+        a.alu_imm("cmp", RDX, HEAP_CELLS)
+        a.jcc("le", "rt_alloc_fits")
+        a.call("rt_oom")
+        a.label("rt_alloc_fits")
+        a.mov(R8, rip("committed"))
+        a.alu("cmp", RDX, R8)
+        a.jcc("le", "rt_alloc_done")
+        a.mov(Mem(RSP, 32), RAX)
+        a.mov(Mem(RSP, 40), RDX)
+        a.mov(R8, RDX)                                    # new committed = round up to a chunk
+        a.alu_imm("add", R8, CHUNK - 1)
+        a.alu_imm("and", R8, -CHUNK)
+        a.mov(Mem(RSP, 48), R8)
+        a.mov(R9, rip("committed"))
+        a.lea(RCX, Mem(R15, 0, R9, 8))                    # VirtualAlloc(base + committed*8, bytes, COMMIT, RW)
+        a.mov(RDX, R8)
+        a.alu("sub", RDX, R9)
+        for _ in range(3):                                # cells -> bytes (x 8)
+            a.alu("add", RDX, RDX)
+        a.mov_imm(R8, 0x1000)
+        a.mov_imm(R9, 4)
+        a.call_mem(rip("VirtualAlloc"))
+        a.test(RAX, RAX)
+        a.jcc("ne", "rt_alloc_committed")
+        a.call("rt_oom")                                  # Windows could not give us the memory
+        a.label("rt_alloc_committed")
+        a.mov(RAX, Mem(RSP, 48))
+        a.mov(rip("committed"), RAX)
+        a.mov(RAX, Mem(RSP, 32))
+        a.mov(RDX, Mem(RSP, 40))
+        a.label("rt_alloc_done")
+        a.mov(rip("heap_next"), RDX)
+        a.alu_imm("add", RSP, 56)
+        a.ret()
+
+    def stack_arg(self, offset: int, value: int) -> None:
+        self.a.mov_imm(RAX, value)
+        self.a.mov(Mem(RSP, offset), RAX)
+
+    def file_routines(self) -> None:
+        """Phase 8d: rt_path, rt_readf, rt_writef, rt_cmdline (kernel32 CreateFileA, ReadFile,
+        WriteFile, CloseHandle, GetCommandLineA). Aql strings are one byte per cell, so bytes are
+        copied between the heap and byte buffers in .data (pathbuf, iobuf)."""
+        a = self.a
+        # rt_path: rcx = Aql string -> pathbuf (zero-terminated); rax = 0, or -1 if too long
+        a.label("rt_path")
+        a.mov(RDX, Mem(R15, 0, RCX, 8))                   # length
+        a.alu_imm("cmp", RDX, PATH_MAX - 1)
+        a.jcc("g", "rt_path_long")
+        a.lea(R8, rip("pathbuf"))
+        a.mov_imm(R9, 0)
+        a.label("rt_path_loop")
+        a.alu("cmp", R9, RDX)
+        a.jcc("ge", "rt_path_end")
+        a.lea(R10, Mem(RCX, 0, R9, 1))
+        a.mov(RAX, Mem(R15, 8, R10, 8))                   # cell s + 1 + i
+        a.store8(Mem(R8, 0, R9, 1), RAX)
+        a.alu_imm("add", R9, 1)
+        a.jmp("rt_path_loop")
+        a.label("rt_path_end")
+        a.mov_imm(RAX, 0)
+        a.store8(Mem(R8, 0, RDX, 1), RAX)
+        a.ret()
+        a.label("rt_path_long")
+        a.mov_imm(RAX, -1)
+        a.ret()
+
+        # rt_readf: rcx = path -> rax = new string with the file's bytes, or -1
+        a.label("rt_readf")
+        a.alu_imm("sub", RSP, 88)                         # [rsp+56] handle, [rsp+64] s, [rsp+72] count
+        a.call("rt_path")
+        a.alu_imm("cmp", RAX, 0)
+        a.jcc("l", "rt_readf_fail")
+        a.lea(RCX, rip("pathbuf"))
+        a.mov_imm(RDX, 0x80000000)                        # GENERIC_READ
+        a.mov_imm(R8, 1)                                  # FILE_SHARE_READ
+        a.mov_imm(R9, 0)
+        self.stack_arg(32, 3)                             # OPEN_EXISTING
+        self.stack_arg(40, 0x80)                          # FILE_ATTRIBUTE_NORMAL
+        self.stack_arg(48, 0)
+        a.call_mem(rip("CreateFileA"))
+        a.alu_imm("cmp", RAX, -1)
+        a.jcc("e", "rt_readf_fail")
+        a.mov(Mem(RSP, 56), RAX)
+        a.mov_imm(RCX, 1)                                 # the length cell; bytes follow right after
+        a.call("rt_alloc")
+        a.mov(Mem(RSP, 64), RAX)
+        self.stack_arg(72, 0)
+        a.label("rt_readf_loop")
+        a.mov(RCX, Mem(RSP, 56))                          # ReadFile(h, iobuf, IOBUF, &got, NULL)
+        a.lea(RDX, rip("iobuf"))
+        a.mov_imm(R8, IOBUF)
+        a.lea(R9, rip("got"))
+        self.stack_arg(32, 0)
+        a.call_mem(rip("ReadFile"))
+        a.test(RAX, RAX)
+        a.jcc("e", "rt_readf_done")
+        a.mov(RCX, rip("got"))
+        a.test(RCX, RCX)
+        a.jcc("e", "rt_readf_done")
+        a.call("rt_alloc")                                # contiguous: nothing else allocates meanwhile
+        a.mov(RCX, rip("got"))
+        a.lea(RDX, rip("iobuf"))
+        a.mov_imm(R8, 0)
+        a.label("rt_readf_copy")
+        a.alu("cmp", R8, RCX)
+        a.jcc("ge", "rt_readf_copied")
+        a.movzx8(R9, Mem(RDX, 0, R8, 1))
+        a.lea(R10, Mem(RAX, 0, R8, 1))
+        a.mov(Mem(R15, 0, R10, 8), R9)
+        a.alu_imm("add", R8, 1)
+        a.jmp("rt_readf_copy")
+        a.label("rt_readf_copied")
+        a.mov(R8, Mem(RSP, 72))
+        a.alu("add", R8, RCX)
+        a.mov(Mem(RSP, 72), R8)
+        a.jmp("rt_readf_loop")
+        a.label("rt_readf_done")
+        a.mov(RCX, Mem(RSP, 56))
+        a.call_mem(rip("CloseHandle"))
+        a.mov(RAX, Mem(RSP, 64))
+        a.mov(RCX, Mem(RSP, 72))
+        a.mov(Mem(R15, 0, RAX, 8), RCX)                   # the length
+        a.alu_imm("add", RSP, 88)
+        a.ret()
+        a.label("rt_readf_fail")
+        a.mov_imm(RAX, -1)
+        a.alu_imm("add", RSP, 88)
+        a.ret()
+
+        # rt_writef: rcx = path, rdx = string -> rax = 0, or -1
+        a.label("rt_writef")
+        a.alu_imm("sub", RSP, 88)                         # [rsp+56] handle, [rsp+64] s, [rsp+72] done, [rsp+80] k
+        a.mov(Mem(RSP, 64), RDX)
+        a.call("rt_path")
+        a.alu_imm("cmp", RAX, 0)
+        a.jcc("l", "rt_writef_fail")
+        a.lea(RCX, rip("pathbuf"))
+        a.mov_imm(RDX, 0x40000000)                        # GENERIC_WRITE
+        a.mov_imm(R8, 0)
+        a.mov_imm(R9, 0)
+        self.stack_arg(32, 2)                             # CREATE_ALWAYS
+        self.stack_arg(40, 0x80)
+        self.stack_arg(48, 0)
+        a.call_mem(rip("CreateFileA"))
+        a.alu_imm("cmp", RAX, -1)
+        a.jcc("e", "rt_writef_fail")
+        a.mov(Mem(RSP, 56), RAX)
+        self.stack_arg(72, 0)
+        a.label("rt_writef_loop")
+        a.mov(RAX, Mem(RSP, 64))
+        a.mov(RCX, Mem(R15, 0, RAX, 8))                   # length
+        a.mov(RDX, Mem(RSP, 72))
+        a.alu("sub", RCX, RDX)                            # bytes left
+        a.jcc("le", "rt_writef_done")
+        a.alu_imm("cmp", RCX, IOBUF)
+        a.jcc("le", "rt_writef_k")
+        a.mov_imm(RCX, IOBUF)
+        a.label("rt_writef_k")
+        a.mov(Mem(RSP, 80), RCX)
+        a.mov(R11, Mem(RSP, 64))
+        a.alu("add", R11, RDX)                            # cell s + done (+1 below)
+        a.lea(R8, rip("iobuf"))
+        a.mov_imm(R9, 0)
+        a.label("rt_writef_copy")
+        a.alu("cmp", R9, RCX)
+        a.jcc("ge", "rt_writef_copied")
+        a.lea(R10, Mem(R11, 0, R9, 1))
+        a.mov(RAX, Mem(R15, 8, R10, 8))
+        a.store8(Mem(R8, 0, R9, 1), RAX)
+        a.alu_imm("add", R9, 1)
+        a.jmp("rt_writef_copy")
+        a.label("rt_writef_copied")
+        a.mov(RCX, Mem(RSP, 56))                          # WriteFile(h, iobuf, k, &written, NULL)
+        a.lea(RDX, rip("iobuf"))
+        a.mov(R8, Mem(RSP, 80))
+        a.lea(R9, rip("written"))
+        self.stack_arg(32, 0)
+        a.call_mem(rip("WriteFile"))
+        a.mov(RAX, Mem(RSP, 72))
+        a.mov(RCX, Mem(RSP, 80))
+        a.alu("add", RAX, RCX)
+        a.mov(Mem(RSP, 72), RAX)
+        a.jmp("rt_writef_loop")
+        a.label("rt_writef_done")
+        a.mov(RCX, Mem(RSP, 56))
+        a.call_mem(rip("CloseHandle"))
+        a.mov_imm(RAX, 0)
+        a.alu_imm("add", RSP, 88)
+        a.ret()
+        a.label("rt_writef_fail")
+        a.mov_imm(RAX, -1)
+        a.alu_imm("add", RSP, 88)
+        a.ret()
+
+        # rt_cmdline: -> rax = new string with the process's command line
+        a.label("rt_cmdline")
+        a.alu_imm("sub", RSP, 56)
+        a.call_mem(rip("GetCommandLineA"))
+        a.mov(Mem(RSP, 32), RAX)
+        a.mov_imm(RCX, 0)
+        a.label("rt_cmdline_len")
+        a.movzx8(RDX, Mem(RAX, 0, RCX, 1))
+        a.test(RDX, RDX)
+        a.jcc("e", "rt_cmdline_got_len")
+        a.alu_imm("add", RCX, 1)
+        a.jmp("rt_cmdline_len")
+        a.label("rt_cmdline_got_len")
+        a.mov(Mem(RSP, 40), RCX)
+        a.alu_imm("add", RCX, 1)
+        a.call("rt_alloc")
+        a.mov(RCX, Mem(RSP, 40))
+        a.mov(Mem(R15, 0, RAX, 8), RCX)
+        a.mov(RDX, Mem(RSP, 32))
+        a.mov_imm(R8, 0)
+        a.label("rt_cmdline_copy")
+        a.alu("cmp", R8, RCX)
+        a.jcc("ge", "rt_cmdline_done")
+        a.movzx8(R9, Mem(RDX, 0, R8, 1))
+        a.lea(R10, Mem(RAX, 0, R8, 1))
+        a.mov(Mem(R15, 8, R10, 8), R9)
+        a.alu_imm("add", R8, 1)
+        a.jmp("rt_cmdline_copy")
+        a.label("rt_cmdline_done")
+        a.alu_imm("add", RSP, 56)
+        a.ret()
 
 
 def build_exe(prog: TacProgram, path: str, regalloc: bool = True) -> str:

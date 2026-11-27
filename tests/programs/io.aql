@@ -1,0 +1,22 @@
+# Phase 8d: arguments, bit functions, printing lists/records, files (run from the project folder)
+a = args()
+print(len(a), a)
+print(shl(1, 10), shr(-16, 2), band(12, 10), bor(12, 10), bxor(12, 10), shl(1, 64), shr(5, 65))
+record P(name, xs)
+p = P("q\"t", ["a", "b\\c"])
+print(p, [p, P("z", list())])
+fs = list()
+append(fs, 2.5)
+print(fs, [[true]], [[1, 2], [3, 4]] @ [1, 1])
+write_file("build/io_test.txt", "line1\nline2 " + str(42))
+t = read_file("build/io_test.txt")
+print(len(t), substr(t, 6, 11))
+b = ""
+for i in 0..256 { b = b + chr(i) }
+write_file("build/io_bytes.bin", b)
+c = read_file("build/io_bytes.bin")
+ok = len(c) == 256
+for i in 0..256 { if c[i] != i { ok = false } }
+print(ok)
+e = read_file("build/no_such_file.txt")
+print("never")
