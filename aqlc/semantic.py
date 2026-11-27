@@ -301,7 +301,8 @@ class Analyzer:
     def typo_check(self, ctx: Ctx, node: A.AST, name: str) -> None:
         if name in ctx.seen:
             return
-        if len(name) >= 4:
+        # ALL_CAPS names are constants, often deliberately alike (S_LE, S_NE): no warning (8e)
+        if len(name) >= 4 and not name.isupper():
             for other in ctx.seen:
                 if edit_distance(name, other) == 1:
                     self.warn(ctx, node, f"'{name}' is a new variable; did you mean '{other}'?")

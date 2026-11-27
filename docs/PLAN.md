@@ -222,7 +222,8 @@ then retired. See SPEC §7 and §7a.
 - [x] Decide and record what `print` shows for lists and records
 
 ### 8e. The compiler in Aql
-- [ ] `selfhost/lexer.aql` → tokenizes any `.aql` file, output identical to `--tokens`
+- [x] `selfhost/lexer.aql` → tokenizes any `.aql` file, output identical to `--tokens` (plus lexical errors
+      on standard output; tests/test_selfhost.py compares it with the Python lexer on every file)
 - [ ] `selfhost/parser.aql`, `semantic.aql`, `ir.aql`, `x64.aql`, `pe.aql`
 - [ ] Bootstrap: stage 0 builds `aqlc1.exe`; `aqlc1.exe` builds `aqlc2.exe`; outputs identical
 - [ ] `aql.exe` built by itself becomes the official compiler

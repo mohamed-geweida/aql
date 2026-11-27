@@ -207,6 +207,8 @@ class TestInference(unittest.TestCase):
         self.assertEqual([w.message for w in result.warnings], ["'totl' is a new variable; did you mean 'total'?"])
         self.assertEqual(result.warnings[0].severity, "warning")
         self.assertEqual(analyze("x1 = 1\nx2 = 2").warnings, [])          # short names: no warning
+        self.assertEqual(analyze("S_NE = 1\nS_LE = 2\nC_EQ = 3\nS_EQ = 4").warnings, [])   # ALL_CAPS constants
+        self.assertEqual(len(analyze("total = 1\nTOTL = 2\ntotl = 3").warnings), 1)       # lower case still warns
 
     def test_one_error_no_cascade(self):
         result = analyze("z = true + 1\nw = z * 2\nprint(w)")

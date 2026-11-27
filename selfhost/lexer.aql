@@ -1,0 +1,373 @@
+# The Aql lexer, written in Aql (Phase 8e, step 1 of the self-hosted compiler).
+#
+#     aql run selfhost/lexer.aql prog.aql      (or build it: selfhost\lexer.exe prog.aql)
+#
+# Prints exactly what `python aql.py --tokens prog.aql` prints on standard output, followed by
+# the lexical errors in the usual format (file:line:col: error: ..., source line, caret).
+# It is a translation of aqlc/lexer.py: the same table-driven DFA (states x character classes),
+# the same longest-match rule, the same error messages.
+
+record Token(kind, lexeme, line, col)
+record Diag(message, line, col)
+
+# ---------- DFA states (the numbers are indexes into the transition table) ----------
+S_START = 0
+S_ID = 1
+S_INT = 2
+S_INT_DOT = 3
+S_FLOAT = 4
+S_WS = 5
+S_COMMENT = 6
+S_STR = 7
+S_STR_ESC = 8
+S_STR_END = 9
+S_EQ = 10
+S_EQEQ = 11
+S_BANG = 12
+S_NE = 13
+S_LT = 14
+S_LE = 15
+S_GT = 16
+S_GE = 17
+S_SLASH = 18
+S_SLASHSLASH = 19
+S_DOT = 20
+S_DOTDOT = 21
+S_BAR = 22
+S_PIPE = 23
+S_OP = 24
+N_STATES = 25
+
+# ---------- character classes ----------
+C_EOF = 0
+C_LETTER = 1
+C_DIGIT = 2
+C_SPACE = 3
+C_NEWLINE = 4
+C_SINGLE = 5                     # + - * % @ ( ) [ ] { } , :
+C_EQ = 6
+C_BANG = 7
+C_LT = 8
+C_GT = 9
+C_SLASH = 10
+C_DOT = 11
+C_BAR = 12
+C_HASH = 13
+C_QUOTE = 14
+C_BACKSLASH = 15
+C_OTHER = 16
+N_CLASSES = 17
+
+ABSENT = -2                      # no entry: fall back to the state's "any other class" entry
+NO_MOVE = -1                     # an explicit "no move" (like None in lexer.py)
+
+KEYWORDS = ["if", "else", "while", "for", "in", "return", "model", "train", "on", "epochs", "alpha",
+            "seed", "predict", "and", "or", "not", "true", "false", "record"]
+SINGLE_OPS = "+-*%@()[]{},:"
+
+has_byte(s, b) = {
+    found = false
+    for i in 0..len(s) { if s[i] == b { found = true } }
+    return found
+}
+
+contains(words, w) = {
+    found = false
+    for i in 0..len(words) { if words[i] == w { found = true } }
+    return found
+}
+
+char_class(src, i) = {
+    if i >= len(src) { return C_EOF }
+    b = src[i]
+    if b == 95 or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) { return C_LETTER }
+    if b >= 48 and b <= 57 { return C_DIGIT }
+    if b == 32 or b == 9 or b == 13 { return C_SPACE }
+    if b == 10 { return C_NEWLINE }
+    if has_byte(SINGLE_OPS, b) { return C_SINGLE }
+    if b == 61 { return C_EQ }
+    if b == 33 { return C_BANG }
+    if b == 60 { return C_LT }
+    if b == 62 { return C_GT }
+    if b == 47 { return C_SLASH }
+    if b == 46 { return C_DOT }
+    if b == 124 { return C_BAR }
+    if b == 35 { return C_HASH }
+    if b == 34 { return C_QUOTE }
+    if b == 92 { return C_BACKSLASH }
+    return C_OTHER
+}
+
+# ---------- the transition table: table[state * N_CLASSES + class], plus a per-state default ----------
+set_move(t, s, c, target) = { t[s * N_CLASSES + c] = target }
+
+build_table() = {
+    t = list()
+    for i in 0..N_STATES * N_CLASSES { append(t, ABSENT) }
+    set_move(t, S_START, C_LETTER, S_ID)
+    set_move(t, S_ID, C_LETTER, S_ID)
+    set_move(t, S_ID, C_DIGIT, S_ID)
+    set_move(t, S_START, C_DIGIT, S_INT)
+    set_move(t, S_INT, C_DIGIT, S_INT)
+    set_move(t, S_INT, C_DOT, S_INT_DOT)
+    set_move(t, S_INT_DOT, C_DIGIT, S_FLOAT)
+    set_move(t, S_FLOAT, C_DIGIT, S_FLOAT)
+    set_move(t, S_START, C_SPACE, S_WS)
+    set_move(t, S_START, C_NEWLINE, S_WS)
+    set_move(t, S_WS, C_SPACE, S_WS)
+    set_move(t, S_WS, C_NEWLINE, S_WS)
+    set_move(t, S_START, C_HASH, S_COMMENT)
+    set_move(t, S_COMMENT, C_NEWLINE, NO_MOVE)
+    set_move(t, S_COMMENT, C_EOF, NO_MOVE)
+    set_move(t, S_START, C_QUOTE, S_STR)
+    set_move(t, S_STR, C_QUOTE, S_STR_END)
+    set_move(t, S_STR, C_BACKSLASH, S_STR_ESC)
+    set_move(t, S_STR, C_NEWLINE, NO_MOVE)
+    set_move(t, S_STR, C_EOF, NO_MOVE)
+    set_move(t, S_STR_ESC, C_NEWLINE, NO_MOVE)
+    set_move(t, S_STR_ESC, C_EOF, NO_MOVE)
+    set_move(t, S_START, C_EQ, S_EQ)
+    set_move(t, S_EQ, C_EQ, S_EQEQ)
+    set_move(t, S_START, C_BANG, S_BANG)
+    set_move(t, S_BANG, C_EQ, S_NE)
+    set_move(t, S_START, C_LT, S_LT)
+    set_move(t, S_LT, C_EQ, S_LE)
+    set_move(t, S_START, C_GT, S_GT)
+    set_move(t, S_GT, C_EQ, S_GE)
+    set_move(t, S_START, C_SLASH, S_SLASH)
+    set_move(t, S_SLASH, C_SLASH, S_SLASHSLASH)
+    set_move(t, S_START, C_DOT, S_DOT)
+    set_move(t, S_DOT, C_DOT, S_DOTDOT)
+    set_move(t, S_START, C_BAR, S_BAR)
+    set_move(t, S_BAR, C_GT, S_PIPE)
+    set_move(t, S_START, C_SINGLE, S_OP)
+    return t
+}
+
+# "any other class" moves (ANY in lexer.py)
+build_default() = {
+    d = list()
+    for i in 0..N_STATES { append(d, NO_MOVE) }
+    d[S_COMMENT] = S_COMMENT
+    d[S_STR] = S_STR
+    d[S_STR_ESC] = S_STR
+    return d
+}
+
+build_accepting() = {
+    a = list()
+    for i in 0..N_STATES { append(a, true) }
+    a[S_START] = false
+    a[S_INT_DOT] = false
+    a[S_STR] = false
+    a[S_STR_ESC] = false
+    a[S_BANG] = false
+    a[S_BAR] = false
+    return a
+}
+
+move(t, d, s, c) = {
+    v = t[s * N_CLASSES + c]
+    if v != ABSENT { return v }
+    return d[s]
+}
+
+# ---------- text helpers ----------
+
+# UTF-8: a continuation byte (10xxxxxx) is part of the previous character
+is_cont(b) = b >= 128 and b < 192
+
+# number of bytes of the UTF-8 character starting at i
+char_len(s, i) = {
+    n = 1
+    while i + n < len(s) and is_cont(s[i + n]) { n = n + 1 }
+    return n
+}
+
+# number of characters (not bytes) in s[a:b]
+chars(s, a, b) = {
+    n = 0
+    for i in a..b { if not is_cont(s[i]) { n = n + 1 } }
+    return n
+}
+
+HEX = "0123456789abcdef"
+
+# Python's repr() of a str (as printed by `--tokens`): quotes chosen like Python,
+# \\ \t \n \r and the quote escaped, control characters as \xNN.
+pyrepr(s) = {
+    q = 39
+    if has_byte(s, 39) and not has_byte(s, 34) { q = 34 }
+    out = chr(q)
+    for i in 0..len(s) {
+        b = s[i]
+        if b == q or b == 92 {
+            out = out + "\\" + chr(b)
+        } else if b == 9 {
+            out = out + "\\t"
+        } else if b == 10 {
+            out = out + "\\n"
+        } else if b == 13 {
+            out = out + "\\r"
+        } else if b < 32 or b == 127 {
+            out = out + "\\x" + chr(HEX[b // 16]) + chr(HEX[b % 16])
+        } else {
+            out = out + chr(b)
+        }
+    }
+    return out + chr(q)
+}
+
+# the lines of the source, split like Python's str.splitlines() (for the error display)
+split_lines(src) = {
+    lines = list()
+    start = 0
+    i = 0
+    n = len(src)
+    while i < n {
+        b = src[i]
+        width = 0
+        if b == 10 or b == 11 or b == 12 or b == 28 or b == 29 or b == 30 { width = 1 }
+        if b == 13 {
+            width = 1
+            if i + 1 < n and src[i + 1] == 10 { width = 2 }
+        }
+        if b == 194 and i + 1 < n and src[i + 1] == 133 { width = 2 }                # U+0085
+        if b == 226 and i + 2 < n and src[i + 1] == 128 and (src[i + 2] == 168 or src[i + 2] == 169) {
+            width = 3                                                                 # U+2028, U+2029
+        }
+        if width > 0 {
+            append(lines, substr(src, start, i))
+            i = i + width
+            start = i
+        } else {
+            i = i + 1
+        }
+    }
+    if start < n { append(lines, substr(src, start, n)) }
+    return lines
+}
+
+# ---------- the lexer ----------
+
+token_kind(state, lexeme) = {
+    if state == S_ID {
+        if contains(KEYWORDS, lexeme) { return lexeme }
+        return "id"
+    }
+    if state == S_INT or state == S_FLOAT { return "num" }
+    if state == S_STR_END { return "str" }
+    if state == S_PIPE { return "PIPE" }
+    if state == S_DOTDOT { return "DOTDOT" }
+    if state == S_DOT { return "DOT" }
+    return lexeme
+}
+
+# report unknown escapes inside a string literal (like _unescape in lexer.py)
+check_escapes(lexeme, line, col, errs) = {
+    i = 1
+    while i < len(lexeme) - 1 {
+        if lexeme[i] == 92 {
+            e = lexeme[i + 1]
+            if e != 34 and e != 92 and e != 110 {
+                k = char_len(lexeme, i + 1)
+                append(errs, Diag("unknown escape '\\" + substr(lexeme, i + 1, i + 1 + k) + "' in string",
+                                  line, col + chars(lexeme, 0, i)))
+                i = i + 1 + k
+            } else {
+                i = i + 2
+            }
+        } else {
+            i = i + 1
+        }
+    }
+}
+
+lex(src, toks, errs) = {
+    t = build_table()
+    d = build_default()
+    accepting = build_accepting()
+    n = len(src)
+    pos = 0
+    line = 1
+    col = 1
+    while pos < n {
+        state = S_START
+        i = pos
+        last = -1
+        last_end = -1
+        going = true
+        while going {
+            nxt = move(t, d, state, char_class(src, i))
+            if nxt < 0 {
+                going = false
+            } else {
+                state = nxt
+                i = i + 1
+                if accepting[state] {
+                    last = state
+                    last_end = i
+                }
+            }
+        }
+        stop = pos + 1
+        if last < 0 {
+            if state == S_STR or state == S_STR_ESC {
+                append(errs, Diag("unterminated string", line, col))
+                stop = i
+            } else {
+                k = char_len(src, pos)
+                append(errs, Diag("unexpected character " + pyrepr(substr(src, pos, pos + k)), line, col))
+                stop = pos + k
+            }
+        } else {
+            stop = last_end
+            if last != S_WS and last != S_COMMENT {
+                lexeme = substr(src, pos, stop)
+                if last == S_STR_END { check_escapes(lexeme, line, col, errs) }
+                append(toks, Token(token_kind(last, lexeme), lexeme, line, col))
+            }
+        }
+        for k in pos..stop {
+            if src[k] == 10 {
+                line = line + 1
+                col = 1
+            } else if not is_cont(src[k]) {
+                col = col + 1
+            }
+        }
+        pos = stop
+    }
+    append(toks, Token("$", "", line, col))
+}
+
+# ---------- main ----------
+
+a = args()
+if len(a) != 1 {
+    print("usage: lexer file.aql")
+    exit(2)
+}
+path = a[0]
+source = read_file(path)
+toks = list()
+errs = list()
+lex(source, toks, errs)
+tab = chr(9)
+print("line:col" + tab + "kind" + tab + "lexeme")
+for i in 0..len(toks) {
+    k = toks[i]
+    print(str(k.line) + ":" + str(k.col) + tab + k.kind + tab + pyrepr(k.lexeme))
+}
+lines = split_lines(source)
+for i in 0..len(errs) {
+    e = errs[i]
+    text = ""
+    if e.line > 0 and e.line <= len(lines) { text = lines[e.line - 1] }
+    caret = ""
+    for c in 1..e.col { caret = caret + " " }
+    print(path + ":" + str(e.line) + ":" + str(e.col) + ": error: " + e.message)
+    print(text)
+    print(caret + "^")
+}
+if len(errs) > 0 { exit(1) }
