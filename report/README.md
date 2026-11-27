@@ -12,3 +12,4 @@
 9. Testing: both-modes results
 10. Benchmark vs Python (and honest NumPy comparison)
 11. Every phase's output for one example program
+12. Future work: bootstrapping — stage 0 (Python) compiles compiler.aql, then Aql compiles itself

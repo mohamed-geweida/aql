@@ -20,6 +20,12 @@ hand-written compiler in Python. University Compiler Design course project, solo
    closure/goto, three-address code, basic blocks).
 5. **Small, tested steps.** Every module gets unit tests before moving on.
 
+## Long-term goal: self-hosting
+
+This Python compiler is **stage 0**. After the course deadline the compiler will be rewritten in Aql
+and bootstrapped (PLAN Phase 8). Write the Python code so it can be translated later: plain loops,
+explicit tables and data structures, no clever Python-only tricks.
+
 ## Hard constraints (never break these)
 
 - No gcc, clang, LLVM, NASM or any existing compiler/assembler/linker as a backend.
@@ -65,7 +71,7 @@ build/                 generated .exe files (git-ignored)
 ```
 python aql.py run   examples/hello.aql          # interpret
 python aql.py build examples/hello.aql          # -> build/hello.exe
-python aql.py --tokens|--grammar|--first-follow|--ll1-table|--tree|--slr|--ast|--symbols|--tac [-O0|-O1] file.aql
+python aql.py --tokens|--grammar|--first-follow|--ll1-table|--tree|--trace|--slr|--ast|--symbols|--tac [-O0|-O1] file.aql
 python -m unittest discover -s tests -v         # all tests
 ```
 

@@ -6,62 +6,63 @@ Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend c
 | Phase | Dates | Goal | Status |
 |---|---|---|---|
 | 0 | 27 Nov | Project setup | done |
-| 1 | 27–29 Nov | Front end: lexer, grammar tools, LL(1) parser, panic mode, SLR(1) | todo |
+| 1 | 27–29 Nov | Front end: lexer, grammar tools, LL(1) parser, panic mode, SLR(1) | done |
 | 2 | 30 Nov–3 Dec | Semantic analysis: AST, symbol table, types, shapes, specialization | todo |
 | 3 | 4–5 Dec | TAC, optimizer, runtime.aql, interpreter — **`aql run` works end to end** | todo |
 | 4 | 6–9 Dec | Native scalars: x86-64 encoder, PE writer, codegen | todo |
 | 5 | 10–11 Dec | Native memory, vectors, matrices, models | todo |
 | 6 | 12–13 Dec | Tests in both modes, benchmark vs Python, report | todo |
 | 7 | 14 Dec | Buffer, demo rehearsal | todo |
+| 8 | after deadline | Self-hosting: Aql compiles itself, Python retired | later |
 
 ---
 
 ## Phase 0 — Setup (27 Nov) ✅
 
 - [x] Project folder, `CLAUDE.md`, `docs/SPEC.md`, `docs/PLAN.md`, examples, `.gitignore`
-- [ ] Student: `git init` and first commit (from Windows)
+- [x] Student: `git init` and first commit (from Windows)
 
 ---
 
-## Phase 1 — Front end (27–29 Nov) · textbook Ch. 3, 5, 6, 7
+## Phase 1 — Front end (27–29 Nov) · textbook Ch. 3, 5, 6, 7 ✅
 
 ### 1a. Lexer (`aqlc/tokens.py`, `aqlc/lexer.py`, `aqlc/errors.py`)
-- [ ] Token kinds and keyword table exactly as SPEC §4 "Lexical notes"
-- [ ] Hand-written DFA: explicit states + transition function (so the report can draw it)
-- [ ] Numbers: `digits` or `digits.digits` (so `0..10` → `0 .. 10`, `m.T` → `m . T`)
-- [ ] Longest match for `|>`, `..`, `//`, `==`, `!=`, `<=`, `>=`; `::` is two `:` tokens
-- [ ] Strings `"..."` (no escapes except `\"`, `\\`, `\n`); unterminated string = lexical error
-- [ ] `#` comments; line + column on every token; CRLF safe
-- [ ] Lexical errors reported (all of them), lexer continues after a bad character
-- [ ] CLI: `--tokens`
-- [ ] Tests: every token kind, `0..10`, `1.5`, `m.T`, `v[::2]`, comments, error positions
+- [x] Token kinds and keyword table exactly as SPEC §4 "Lexical notes"
+- [x] Hand-written DFA: explicit states + transition function (so the report can draw it)
+- [x] Numbers: `digits` or `digits.digits` (so `0..10` → `0 .. 10`, `m.T` → `m . T`)
+- [x] Longest match for `|>`, `..`, `//`, `==`, `!=`, `<=`, `>=`; `::` is two `:` tokens
+- [x] Strings `"..."` (no escapes except `\"`, `\\`, `\n`); unterminated string = lexical error
+- [x] `#` comments; line + column on every token; CRLF safe
+- [x] Lexical errors reported (all of them), lexer continues after a bad character
+- [x] CLI: `--tokens`
+- [x] Tests: every token kind, `0..10`, `1.5`, `m.T`, `v[::2]`, comments, error positions
 
 ### 1b. Grammar tools (`aqlc/grammar.py`)
-- [ ] Grammar (SPEC §5) stored as data, one place only
-- [ ] Compute FIRST and FOLLOW (textbook algorithm); print as tables
-- [ ] Build LL(1) predictive parsing table; report any conflicting cell (non-terminal, terminal, both productions)
-- [ ] Assert: 45 non-terminals, zero conflicts
-- [ ] Also keep the *original* left-recursive expression grammar and show the left-recursion removal /
+- [x] Grammar (SPEC §5) stored as data, one place only
+- [x] Compute FIRST and FOLLOW (textbook algorithm); print as tables
+- [x] Build LL(1) predictive parsing table; report any conflicting cell (non-terminal, terminal, both productions)
+- [x] Assert: 45 non-terminals, zero conflicts
+- [x] Also keep the *original* left-recursive expression grammar and show the left-recursion removal /
       left-factoring steps (for the report)
-- [ ] CLI: `--grammar`, `--first-follow`, `--ll1-table`
-- [ ] Tests: FIRST/FOLLOW of key non-terminals; a deliberately non-LL(1) grammar is rejected with the cell
+- [x] CLI: `--grammar`, `--first-follow`, `--ll1-table`
+- [x] Tests: FIRST/FOLLOW of key non-terminals; a deliberately non-LL(1) grammar is rejected with the cell
 
 ### 1c. LL(1) parser + panic mode (`aqlc/ll1_parser.py`)
-- [ ] Table-driven predictive parser with explicit stack (not recursive descent)
-- [ ] Builds a parse tree; CLI `--tree` prints it indented
-- [ ] Optional `--trace` prints stack / input / action per step (textbook table format)
-- [ ] Panic mode: on error, skip to a sync token (`if while for return model train }` or EOF), pop stack
+- [x] Table-driven predictive parser with explicit stack (not recursive descent)
+- [x] Builds a parse tree; CLI `--tree` prints it indented
+- [x] Optional `--trace` prints stack / input / action per step (textbook table format)
+- [x] Panic mode: on error, skip to a sync token (`if while for return model train }` or EOF), pop stack
       to a matching state, continue; report **every** syntax error
-- [ ] Tests: all examples parse; book example `position = initial + rate * 60`; several errors in one file
+- [x] Tests: all examples parse; book example `position = initial + rate * 60`; several errors in one file
       all reported with correct line:col
 
 ### 1d. SLR(1) generator (`aqlc/slr_generator.py`)
-- [ ] Runs on the expression grammar written with natural left recursion (SPEC §5 note)
-- [ ] Augmented grammar, LR(0) items, closure, goto, canonical collection
-- [ ] SLR(1) ACTION/GOTO table using FOLLOW; report shift/reduce or reduce/reduce conflicts
-- [ ] Shift-reduce driver that parses an expression and prints the trace
-- [ ] CLI: `--slr` (prints item sets + tables)
-- [ ] Tests: no conflicts on the expression grammar; parse trace for `a + b * c`
+- [x] Runs on the expression grammar written with natural left recursion (SPEC §5 note)
+- [x] Augmented grammar, LR(0) items, closure, goto, canonical collection
+- [x] SLR(1) ACTION/GOTO table using FOLLOW; report shift/reduce or reduce/reduce conflicts
+- [x] Shift-reduce driver that parses an expression and prints the trace
+- [x] CLI: `--slr` (prints item sets + tables)
+- [x] Tests: no conflicts on the expression grammar; parse trace for `a + b * c`
 
 **Acceptance:** `--tokens`, `--tree`, `--first-follow`, `--ll1-table`, `--slr` all work on `examples/`;
 multi-error file reports every syntax error; all Phase 1 tests pass.
@@ -186,3 +187,18 @@ multi-error file reports every syntax error; all Phase 1 tests pass.
 - [ ] Demo script: `--tokens → --tree → --symbols → --tac → run → build → run .exe` on one example,
       then a shape error, then multi-error panic-mode output, then benchmark
 - [ ] Rehearse; fix anything left
+
+---
+
+## Phase 8 — Self-hosting (after the deadline)
+
+Goal: the Aql compiler is written in Aql; the Python version (stage 0) is used once to bootstrap and
+then retired. See SPEC §7.
+
+- [ ] Design + agree language additions: strings/chars, growable lists, records, file I/O,
+      command-line args, bit operations (`<< >> & |`)
+- [ ] Implement those additions in the Python compiler (both back ends)
+- [ ] `selfhost/lexer.aql` → tokenizes any `.aql` file, output identical to `--tokens`
+- [ ] `selfhost/parser.aql`, `semantic.aql`, `ir.aql`, `x64.aql`, `pe.aql`
+- [ ] Bootstrap: stage 0 builds `aqlc1.exe`; `aqlc1.exe` builds `aqlc2.exe`; outputs identical
+- [ ] `aql.exe` built by itself becomes the official compiler

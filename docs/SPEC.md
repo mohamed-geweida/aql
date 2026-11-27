@@ -58,7 +58,7 @@ Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matr
 | Ranges | `for i in 0..10` → 0..9. |
 | Models | `linear(n)`: n input features. `train` needs `x: matrix[k,n]`, `y: vector[k]`. |
 | Weights | Random in [-0.1, 0.1], Park–Miller `x = x * 48271 mod 2147483647`, seed 42 default, optional `seed N`. |
-| Training | Full-batch gradient descent on MSE. Silent (loss printing postponed). |
+| Training | Full-batch gradient descent on MSE. Silent (loss printing postponed). Learning rate keyword is `alpha` (not `rate`, so the book example `position = initial + rate * 60` stays valid; agreed 27 Nov). |
 | Predict | `matrix[k,n]` → `vector[k]`; `vector[n]` → float. |
 | Model fields | `m.w` (vector[n]), `m.b` (float). |
 | Strings | Literals only, only as `print` arguments. |
@@ -108,7 +108,7 @@ s = sum(m)                    # vector[3], per column
 z = w |> double |> mean       # x |> f == f(x);  x |> f(2) == f(x, 2)
 
 model lr = linear(2)
-train lr on x, y epochs 500 rate 0.01 seed 7   # x: matrix[k,2], y: vector[k]
+train lr on x, y epochs 500 alpha 0.01 seed 7   # x: matrix[k,2], y: vector[k]
 p = predict lr on x           # vector[k]
 one = predict lr on [1, 2]    # float
 print(lr.w, lr.b)
@@ -137,7 +137,7 @@ print(lr.w, lr.b)
 - `#` comment to end of line.
 - Numbers: `digits` or `digits.digits` (`0..10` → `0 .. 10`; `m.T` → `m . T`).
 - Strings `"..."`, only valid as `print` arguments.
-- Keywords: `if else while for in return model train on epochs rate seed predict and or not true false`.
+- Keywords: `if else while for in return model train on epochs alpha seed predict and or not true false`.
 - Multi-char operators: `|>` (PIPE), `..` (DOTDOT), `//`, `==`, `!=`, `<=`, `>=`.
   Single: `= + - * / % @ < > ( ) [ ] { } , : .` (DOT). `::` = two `:` tokens.
 
@@ -162,7 +162,7 @@ While     -> while Expr Block
 For       -> for id in Expr DOTDOT Expr Block
 Return    -> return Expr
 Model     -> model id = id ( ArgList )
-Train     -> train id on Expr , Expr epochs Expr rate Expr SeedOpt
+Train     -> train id on Expr , Expr epochs Expr alpha Expr SeedOpt
 SeedOpt   -> seed Expr | ε
 ArgList   -> Expr ArgTail | ε
 ArgTail   -> , Expr ArgTail | ε
@@ -221,6 +221,24 @@ output via `WriteFile`.
 
 Loss printing in `train`, CSV/file loading, string variables, common-subexpression elimination,
 loop-invariant code motion, linear-scan register allocation (stretch).
+
+### Self-hosting (agreed 27 Nov: after the deadline)
+
+The Python compiler is **stage 0**: used once to bootstrap, then retired.
+
+```
+stage 0:  python aql.py build compiler.aql  ->  aqlc1.exe
+stage 1:  aqlc1.exe compiler.aql            ->  aqlc2.exe
+check:    aqlc1.exe and aqlc2.exe give identical output  ->  Python no longer needed
+```
+
+Language additions needed first (each must be designed and agreed): strings/characters,
+growable lists (a new type alongside fixed-shape vectors), records, file read/write and
+command-line arguments (kernel32 `CreateFileA`, `ReadFile`, `GetCommandLineA`), bit operations
+(`<< >> & |`). Then `compiler.aql` is written phase by phase (lexer first).
+
+Until then, keep the Python compiler simple and close to what Aql could express later
+(plain loops, explicit tables, own hash table) so translating it to Aql is straightforward.
 
 ## 8. Course mapping
 

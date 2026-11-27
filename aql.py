@@ -1,0 +1,96 @@
+"""Aql command-line entry point.
+
+Phase 1 flags (each prints one front-end phase, for the report):
+  --tokens       token list from the DFA lexer
+  --grammar      the LL(1) grammar + left-recursion removal / left-factoring steps
+  --first-follow FIRST and FOLLOW sets
+  --ll1-table    LL(1) predictive parsing table and conflict report
+  --tree         parse tree from the LL(1) parser
+  --trace        LL(1) parser steps: stack | input | action
+  --slr          SLR(1) item sets + ACTION/GOTO; with a file, an SLR parse of each assignment's expression
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+
+from aqlc import grammar, slr_generator
+from aqlc.lexer import lex
+from aqlc.ll1_parser import Node, parse
+
+FLAGS = ["tokens", "grammar", "first-follow", "ll1-table", "tree", "trace", "slr"]
+NEEDS_FILE = {"tokens", "tree", "trace"}
+
+
+def assignment_exprs(node: Node) -> list[Node]:
+    """Expr nodes on the right of `id = Expr` statements, in source order."""
+    found: list[Node] = []
+    if node.symbol == "IdRest" and node.children and node.children[0].symbol == "=":
+        found.append(node.children[1])
+    for child in node.children:
+        found += assignment_exprs(child)
+    return found
+
+
+def main(argv: list[str]) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")   # the Windows console default (cp1252) has no ε or •
+
+    ap = argparse.ArgumentParser(prog="aql", description="The Aql compiler (Phase 1: front end).")
+    for f in FLAGS:
+        ap.add_argument(f"--{f}", action="store_true")
+    ap.add_argument("file", nargs="?")
+    args = ap.parse_args(argv)
+    chosen = [f for f in FLAGS if getattr(args, f.replace("-", "_"))]
+    if not chosen:
+        ap.error("choose at least one flag")
+    if not args.file and any(f in NEEDS_FILE for f in chosen):
+        ap.error("this flag needs a .aql file")
+
+    g = grammar.aql_grammar()
+    if "grammar" in chosen:
+        print(grammar.format_grammar(g))
+        print()
+        print(grammar.format_transformation())
+    if "first-follow" in chosen:
+        print(grammar.format_first_follow(g))
+    if "ll1-table" in chosen:
+        print(grammar.format_ll1_table(g))
+    slr = slr_generator.build() if "slr" in chosen else None
+    if slr is not None:
+        print(slr_generator.format_tables(slr))
+    if not args.file:
+        return 0
+
+    # newline="" keeps CRLF as-is: the lexer itself treats \r as whitespace.
+    with open(args.file, encoding="utf-8", newline="") as fh:
+        source = fh.read()
+    tokens, errors = lex(source)
+    if "tokens" in chosen:
+        print("line:col\tkind\tlexeme")
+        for t in tokens:
+            print(t)
+    steps: list[str] | None = [] if "trace" in chosen else None
+    tree, syntax_errors = parse(tokens, steps)
+    errors += syntax_errors
+    if steps is not None:
+        print(f"{'Stack':>60} | {'Input':<40} | Action")
+        print("\n".join(steps))
+    if "tree" in chosen:
+        print(tree.format())
+    if slr is not None and not errors:
+        for expr in assignment_exprs(tree):
+            toks = expr.leaves() + [tokens[-1]]
+            print("\nSLR(1) parse of: " + " ".join(t.lexeme for t in toks[:-1]))
+            print("\n".join(slr_generator.parse(slr, toks)[1]))
+
+    for e in errors:
+        print(e.format(args.file, source), file=sys.stderr)
+    if errors:
+        print(f"{len(errors)} error(s)", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
