@@ -8,6 +8,10 @@ Phase 1 flags (each prints one front-end phase, for the report):
   --tree         parse tree from the LL(1) parser
   --trace        LL(1) parser steps: stack | input | action
   --slr          SLR(1) item sets + ACTION/GOTO; with a file, an SLR parse of each assignment's expression
+Phase 2 flags:
+  --ast          abstract syntax tree
+  --symbols      symbol table: every scope's hash buckets and entries
+Semantic checks run whenever the file parses without errors.
 """
 from __future__ import annotations
 
@@ -15,11 +19,13 @@ import argparse
 import sys
 
 from aqlc import grammar, slr_generator
+from aqlc.ast_nodes import build_ast, format_ast
 from aqlc.lexer import lex
+from aqlc.semantic import check
 from aqlc.ll1_parser import Node, parse
 
-FLAGS = ["tokens", "grammar", "first-follow", "ll1-table", "tree", "trace", "slr"]
-NEEDS_FILE = {"tokens", "tree", "trace"}
+FLAGS = ["tokens", "grammar", "first-follow", "ll1-table", "tree", "trace", "slr", "ast", "symbols"]
+NEEDS_FILE = {"tokens", "tree", "trace", "ast", "symbols"}
 
 
 def assignment_exprs(node: Node) -> list[Node]:
@@ -83,11 +89,21 @@ def main(argv: list[str]) -> int:
             toks = expr.leaves() + [tokens[-1]]
             print("\nSLR(1) parse of: " + " ".join(t.lexeme for t in toks[:-1]))
             print("\n".join(slr_generator.parse(slr, toks)[1]))
+    if not errors:                       # semantic phase only after a clean lex + parse
+        program, errors = build_ast(tree)
+        if "ast" in chosen:
+            print(format_ast(program))
+        if not errors:
+            result = check(program)
+            errors = result.warnings + result.errors
+            if "symbols" in chosen:
+                print("\n\n".join(scope.format() for scope in result.scopes))
 
     for e in errors:
         print(e.format(args.file, source), file=sys.stderr)
-    if errors:
-        print(f"{len(errors)} error(s)", file=sys.stderr)
+    count = sum(1 for e in errors if e.severity == "error")
+    if count:
+        print(f"{count} error(s)", file=sys.stderr)
         return 1
     return 0
 

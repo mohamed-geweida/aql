@@ -23,13 +23,14 @@ class TestCLI(unittest.TestCase):
 
     def test_every_flag_on_every_example(self):
         for path in FILES:
-            bad = path.endswith("many_syntax.aql")
-            for flag in ("--tokens", "--tree", "--trace", "--slr"):
+            bad = os.path.basename(os.path.dirname(path)) == "errors"
+            for flag in ("--tokens", "--tree", "--trace", "--slr", "--ast", "--symbols"):
                 with self.subTest(path=path, flag=flag):
                     r = run(flag, path)
                     self.assertEqual(r.returncode, 1 if bad else 0, r.stderr)
-                    self.assertTrue(r.stdout)
-                    if bad:
+                    if not bad or flag not in ("--ast", "--symbols"):   # no semantic output after errors
+                        self.assertTrue(r.stdout)
+                    if path.endswith("many_syntax.aql"):
                         self.assertIn("many_syntax.aql:5:1: error: expected ')'", r.stderr)
                         self.assertIn("3 error(s)", r.stderr)
 

@@ -1,0 +1,185 @@
+"""Phase 2c: types, shapes and rules. One passing and one failing program per rule."""
+import glob
+import os
+import unittest
+
+from aqlc.ast_nodes import build_ast
+from aqlc.lexer import lex
+from aqlc.ll1_parser import parse
+from aqlc.semantic import check
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def analyze(src: str):
+    tree, errors = parse(lex(src)[0])
+    assert not errors, errors
+    program, errors = build_ast(tree)
+    assert not errors, errors
+    return check(program)
+
+
+def global_type(src: str, name: str) -> str:
+    result = analyze(src)
+    assert not result.errors, [e.message for e in result.errors]
+    return str(result.scopes[1].lookup_local(name).type)
+
+
+# (rule, program that passes, program that fails, text expected in the error)
+RULES = [
+    ("int to float look-ahead", "t = 0\nt = t + 0.5", "v = [1, 2]\nv = 3", "'v' is vector[2]; cannot assign int"),
+    ("definite assignment", "if true { a = 1 } else { a = 2 }\nprint(a)",
+     "if true { a = 1 }\nprint(a)", "'a' may be used before it is assigned"),
+    ("loop body not definite", "for i in 0..3 { s = i }\ns = 0\nprint(s)",
+     "while false { s = 1 }\nprint(s)", "'s' may be used before"),
+    ("used before assigned", "x = 1\ny = x", "y = x\nx = 1", "'x' may be used before it is assigned"),
+    ("not defined at all", "print(1)", "print(q)", "'q' is not defined"),
+    ("division types", "a = 7 // 2\nb = 7 % 2\nc = 7 / 2", "a = 7.0 // 2", "'//' needs int operands, found float // int"),
+    ("conditions are bool", "if 1 < 2 { x = 1 }", "while 1 { x = 1 }", "'while' condition must be bool, found int"),
+    ("and/or need bool", "b = true and 1 < 2", "b = 1 or true", "'or' needs bool operands"),
+    ("bools are not numbers", "b = not true", "b = true + 1", "bool is not a number"),
+    ("comparisons", "b = 1 == 2.0\nc = true != false", "v = [1]\nb = v == v", "cannot compare vector[1] == vector[1]"),
+    ("ordering needs numbers", "b = 1 < 2", "b = true < false", "bool is not a number"),
+    ("matmul shapes", "m = [[1, 2], [3, 4]]\nv = [1, 2]\nx = m @ v",
+     "a = [[1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4]]\nb = [[1, 2], [1, 2], [1, 2], [1, 2], [1, 2]]\nc = a @ b",
+     "cannot multiply matrix[3,4] @ matrix[5,2] (4 != 5)"),
+    ("matmul needs arrays", "v = [1, 2]\nd = v @ v", "d = 2 @ 3", "'@' needs vectors or matrices"),
+    ("element-wise equal shapes", "v = [1, 2] + [3, 4]", "v = [1, 2] + [3, 4, 5]",
+     "cannot add vector[2] + vector[3] (shapes differ)"),
+    ("broadcast scalar only", "v = [1, 2] * 3", "v = [1, 2] * [[1, 2]]", "cannot multiply vector[2] * matrix[1,2]"),
+    ("transpose", "t = [[1, 2, 3]].T", "t = [1, 2].T", "cannot transpose vector[2]: vectors are 1-D"),
+    ("reductions", "s = sum([[1, 2], [3, 4]])\nm = mean([1, 2])", "s = sum(3)", "'sum' needs a vector or matrix, found int"),
+    ("dot", "d = dot([1, 2], [3, 4])", "d = dot([1, 2], [3])", "dot needs two vectors of the same size"),
+    ("index must be int", "v = [1, 2]\nx = v[1]", "v = [1, 2]\nx = v[0.5]", "index must be int, found float"),
+    ("constant bounds", "v = [1, 2]\nx = v[-2]", "v = [1, 2]\nx = v[2]", "index 2 is out of range for vector[2] (size 2)"),
+    ("vector takes one index", "m = [[1, 2]]\nx = m[0, 1]", "v = [1, 2]\nx = v[0, 1]", "vector[2] takes one index, not two"),
+    ("slice literals", "v = [1, 2, 3]\nw = v[::2]", "v = [1, 2, 3]\nn = 1\nw = v[n:]", "slice bounds and steps must be int literals"),
+    ("slice step 0", "v = [1, 2, 3]\nw = v[::-1]", "v = [1, 2, 3]\nw = v[::0]", "slice step cannot be 0"),
+    ("empty literal", "v = [1]", "v = []", "empty vector literal"),
+    ("ragged matrix", "m = [[1, 2], [3, 4]]", "m = [[1, 2], [3]]", "ragged matrix: row 2 has 1 elements, expected 2"),
+    ("matrix from vector values", "a = [1, 2]\nm = [a, a]", "a = [1, 2]\nm = [a, 1]", "cannot mix numbers and vectors"),
+    ("assign into: shapes", "m = [[1, 2], [3, 4]]\nm[:, 0] = [5, 6]\nm[1, 1] = 0",
+     "v = [1, 2, 3]\nv[0:2] = [1, 2, 3]", "cannot assign vector[3] to v[...] of type vector[2]"),
+    ("strings only in print", "print(\"hi\", 1)", "s = \"hi\"", "strings can only be used as print arguments"),
+    ("pipe target is a function", "f(x) = x\ny = 2 |> f", "y = 2\nz = 3 |> y", "'y' is not a function"),
+    ("models", "model m = linear(2)\nx = [[1, 2]]\ntrain m on x, [1] epochs 10 alpha 0.1\np = predict m on [1, 2]",
+     "model m = linear(2)\ntrain m on [[1, 2, 3]], [1] epochs 10 alpha 0.1", "train needs x: matrix[k,2]"),
+    ("train y size", "model m = linear(1)\ntrain m on [[1], [2]], [1, 2] epochs 1 alpha 1 seed 3",
+     "model m = linear(1)\ntrain m on [[1], [2]], [1] epochs 1 alpha 1", "train needs y: vector[2]"),
+    ("linear needs literal", "model m = linear(3)", "n = 3\nmodel m = linear(n)", "linear(n) needs one positive int literal"),
+    ("model twice", "model m = linear(1)", "model m = linear(1)\nmodel m = linear(2)", "model 'm' is declared twice"),
+    ("model fields", "model m = linear(2)\nw = m.w\nb = m.b", "model m = linear(2)\nq = m.q", "model[2] has no field '.q'"),
+    ("predict shapes", "model m = linear(2)\np = predict m on [[1, 2], [3, 4]]", "model m = linear(2)\np = predict m on [1]",
+     "needs vector[2] or matrix[k,2], found vector[1]"),
+    ("no assigning to functions", "x = 1", "sum = 3", "cannot assign to 'sum': it is a function name"),
+    ("for bounds", "for i in 0..3 { print(i) }", "for i in 0..2.5 { print(i) }", "for-loop bounds must be int, found float"),
+    ("return outside function", "f(x) = x", "return 1", "'return' outside a function"),
+    ("functions only at top level", "f(x) = x", "if true { f(x) = x }", "functions can only be defined at the top level"),
+    ("arity", "f(x) = x\ny = f(1)", "f(x) = x\ny = f(1, 2)", "'f' takes 1 argument(s), got 2"),
+    ("call before definition", "y = f(2)\nf(x) = x * 2", "y = g(2)", "function 'g' is not defined"),
+    ("no-value function", "log(x) = { print(x) }\nlog(3)", "log(x) = { print(x) }\ny = log(3)", "'log' does not return a value"),
+    ("returns agree", "f(x) = { if x > 0 { return 1 } return 2.5 }\ny = f(1)",
+     "f(x) = { if x > 0 { return 1 } return [1] }\ny = f(1)", "returns vector[1] here but int elsewhere"),
+    ("return on every path", "f(x) = { if x > 0 { return 1 } else { return 2 } }\ny = f(1)",
+     "f(x) = { if x > 0 { return 1 } }\ny = f(1)", "'f' does not return a value on every path"),
+    ("errors inside functions point at the call", "product(a, b) = a @ b\nc = product([[1, 2]], [1, 2])",
+     "product(a, b) = a @ b\nc = product([[1, 2]], [1, 2, 3])", "product(a, b), line 1: cannot multiply matrix[1,2] @ vector[3] (2 != 3)"),
+    ("globals assigned at each call", "k = 2\nf(x) = x * k\ny = f(1)", "f(x) = x * k\ny = f(1)\nk = 2",
+     "'f' reads the global 'k', which may not be assigned before this call"),
+    ("functions cannot change globals", "v = [1, 2]\nf(x) = { w = [0, 0]\nw[0] = x\nreturn w }\ny = f(1)",
+     "v = [1, 2]\nf(x) = { v[0] = x\nreturn x }\ny = f(1)", "functions cannot change the global 'v'"),
+    ("too many specializations",
+     "f(v) = v\na = f([1])\nb = f([1, 2])",
+     "f(v) = { if false { return f(v[1:]) }\nreturn 0 }\ny = f([" + ", ".join(["1"] * 60) + "])",
+     "'f' needs more than 50 specializations"),
+]
+
+
+class TestRules(unittest.TestCase):
+    def test_rules(self):
+        for rule, good, bad, message in RULES:
+            with self.subTest(rule=rule, case="passes"):
+                errors = analyze(good).errors
+                self.assertEqual([e.message for e in errors], [])
+            with self.subTest(rule=rule, case="fails"):
+                errors = analyze(bad).errors
+                self.assertTrue(errors, "expected an error")
+                self.assertIn(message, " | ".join(e.message for e in errors))
+
+
+class TestInference(unittest.TestCase):
+    def test_lookahead_widens(self):
+        self.assertEqual(global_type("total = 0\nfor i in 0..10 { total = total + 0.5 }", "total"), "float")
+
+    def test_shapes(self):
+        src = ("w = [1, 2, 3]\nm = [[1, 2, 3], [4, 5, 6]]\nc = m @ w\nt = m.T\ncol = m[:, 1]\nrow = m[1]\n"
+               "rev = w[::-1]\nlast = w[-1]\ns = sum(m)\nd = w @ w\nk = 7 // 2\nh = 7 / 2")
+        expected = {"c": "vector[2]", "t": "matrix[3,2]", "col": "vector[2]", "row": "vector[3]",
+                    "rev": "vector[3]", "last": "float", "s": "vector[3]", "d": "float", "k": "int", "h": "float"}
+        for name, t in expected.items():
+            self.assertEqual(global_type(src, name), t, name)
+
+    def test_slice_shapes(self):
+        src = "v = [1, 2, 3, 4, 5]\na = v[1:4]\nb = v[::2]\nm = [[1, 2], [3, 4], [5, 6]]\nc = m[0:2]\nd = m[0:2, 1]"
+        for name, t in {"a": "vector[3]", "b": "vector[3]", "c": "matrix[2,2]", "d": "vector[2]"}.items():
+            self.assertEqual(global_type(src, name), t, name)
+
+    def test_recursion_return_type(self):
+        result = analyze("fact(n) = {\n if n <= 1 { return 1 }\n return n * fact(n - 1)\n}\nx = fact(5)")
+        self.assertEqual(result.errors, [])
+        self.assertEqual(str(result.scopes[1].lookup_local("x").type), "int")
+        self.assertEqual(result.scopes[2].name, "fact(int) -> int")
+
+    def test_empty_slices_and_slice_recursion(self):
+        self.assertEqual(global_type("v = [1, 2, 3]\nw = v[3:3]", "w"), "vector[0]")
+        self.assertEqual(global_type("m = [[1, 2]]\nr = m[1:]", "r"), "matrix[0,2]")
+        # A constant v[0] would be a compile-time range error in the vector[0] copy; a variable index is checked at run time.
+        src = "total(v, k) = { if k == 0 { return 0.0 }\ni = 0\nreturn v[i] + total(v[1:], k - 1) }\ns = total([1, 2, 3], 3)"
+        result = analyze(src)
+        self.assertEqual(result.errors, [])
+        self.assertEqual([s.name for s in result.scopes[2:]][-1], "total(vector[0], int) -> float")
+
+    def test_mutual_recursion_both_orders(self):
+        for src in ["f(n) = { if n > 0 { return g(n) }\nreturn 0 }\ng(n) = f(n - 1) + 1\nx = f(3)",
+                    "f(n) = { if n <= 0 { return 0 }\nreturn g(n) }\ng(n) = f(n - 1) + 1\nx = f(3)",
+                    "even(n) = { if n == 0 { return true }\nreturn odd(n - 1) }\n"
+                    "odd(n) = { if n == 0 { return false }\nreturn even(n - 1) }\nb = even(4)"]:
+            self.assertEqual([e.message for e in analyze(src).errors], [], src)
+        errors = analyze("f(n) = g(n)\ng(n) = f(n)\nx = f(1)").errors
+        self.assertIn("cannot infer the return type", errors[0].message)
+
+    def test_one_specialization_per_type(self):
+        result = analyze("double(v) = v * 2\na = double(1)\nb = double([1, 2])\nc = double(3)")
+        names = [s.name for s in result.scopes[2:]]
+        self.assertEqual(names, ["double(int) -> int", "double(vector[2]) -> vector[2]"])
+
+    def test_typo_warning(self):
+        result = analyze("total = 0\ntotl = total + 1")
+        self.assertEqual(result.errors, [])
+        self.assertEqual([w.message for w in result.warnings], ["'totl' is a new variable; did you mean 'total'?"])
+        self.assertEqual(result.warnings[0].severity, "warning")
+        self.assertEqual(analyze("x1 = 1\nx2 = 2").warnings, [])          # short names: no warning
+
+    def test_one_error_no_cascade(self):
+        result = analyze("z = true + 1\nw = z * 2\nprint(w)")
+        self.assertEqual(len(result.errors), 1)
+
+    def test_examples(self):
+        for path in sorted(glob.glob(os.path.join(ROOT, "examples", "*.aql"))):
+            with open(path, encoding="utf-8") as fh:
+                result = analyze(fh.read())
+            self.assertEqual([e.message for e in result.errors], [], path)
+
+    def test_error_examples(self):
+        expected = {
+            "shape_mismatch.aql": [(4, 7, "cannot multiply matrix[3,4] @ matrix[5,2] (4 != 5)")],
+            "types.aql": [(3, 4, "'if' condition must be bool, found int"), (4, 10, "bool is not a number")],
+        }
+        for name, want in expected.items():
+            with open(os.path.join(ROOT, "examples", "errors", name), encoding="utf-8") as fh:
+                result = analyze(fh.read())
+            self.assertEqual([(e.line, e.col, e.message) for e in result.errors], want, name)
+
+
+if __name__ == "__main__":
+    unittest.main()

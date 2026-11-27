@@ -37,6 +37,10 @@ Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matr
 | Terminators | None. Safe because no statement starts with `(`, `[`, `-`, `not` or a literal. |
 | Variables | Python style, no `let`. Typo warning: `'totl' is a new variable; did you mean 'total'?` |
 | Functions | Math style `f(x) = expr` or `f(x) = { ... return ... }`. No annotations. |
+| Function placement | Definitions at top level only (not in blocks or other functions). All function names are collected first, so a function may be called before its definition; mutual recursion works. (agreed 27 Nov) |
+| Globals in functions | A global read inside a function must be definitely assigned at every call site of that function (checked per specialized call). (agreed 27 Nov) |
+| Returns | A block function without `return` has no value: it may only be called as a statement. All returns of a function must agree (int with float → float); returning on only some paths = error. (agreed 27 Nov) |
+| Phase 2 defaults | (agreed 27 Nov) 1. `[a, b]` of equal-length vector values = matrix. 2. Empty `[]` literal = error. Zero-length slices are allowed and give `vector[0]` / `matrix[0,c]`, so recursion on `v[1:]` stops at size 0 (changed 27 Nov; later phases must handle empty vectors). 3. At most 50 specializations per function. 4. `linear(n)`: `n` is an int literal. 5. `model` only at top level; same model twice = error. 6. Element/slice assignment to a global inside a function = error. 7. Assigning to a built-in or function name = error. 8. `== !=` on two numbers or two bools; `< > <= >=` on numbers; no vector/matrix comparison. 9. Unary `-` is element-wise on vectors/matrices. 10. Typo warning: new name of 4+ chars at edit distance 1 from a name already in scope; printed as `warning:`, exit code unchanged. 11. `for` bounds must be int; loop variable is int. |
 | Generics | Per-call specialization (monomorphization), one copy per argument type/shape tuple. |
 | Recursion | Allowed; return type inferred from non-recursive returns. |
 | Types | `int` (64-bit), `float` (64-bit double), `bool`, `vector[n]`, `matrix[r,c]`, model. |
@@ -125,7 +129,9 @@ print(lr.w, lr.b)
 - `matrix[r,k] @ matrix[k,c]` → `matrix[r,c]`; `matrix[r,k] @ vector[k]` → `vector[r]`;
   `vector[k] @ matrix[k,c]` → `vector[c]`; `vector[k] @ vector[k]` → float. Mismatch:
   `prog.aql:7:7: error: cannot multiply matrix[3,4] @ matrix[5,2] (4 != 5)`.
-- Errors inside specialized functions point at the call site: `product(a, b): inner sizes 4 != 5`.
+- Errors inside specialized functions point at the call site, with the line inside the function:
+  `product(a, b), line 4: cannot multiply matrix[1,2] @ vector[3] (2 != 3)`; nested calls chain
+  (`outer(a), line 5: product(a, b), line 4: ...`). (agreed 27 Nov)
 - `[a, b, c]` → `vector[3]`; nested literal → matrix; ragged rows = error.
 - Slice shapes from literal bounds/steps (Python semantics): `vector[5]` `[1:4]` → `vector[3]`, `[::2]` → `vector[3]`.
 

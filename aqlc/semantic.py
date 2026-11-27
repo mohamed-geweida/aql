@@ -1,0 +1,697 @@
+"""Semantic analysis (Phase 2c): scopes, type inference, shape checking, per-call specialization.
+
+How it works, in plain words:
+  1. Collect the top-level function definitions (they can be called before they appear).
+  2. Declare every variable of a scope (every name assigned anywhere in it) in the scope's
+     hash table, with an unknown type.
+  3. "Look-ahead" typing: walk the scope's statements silently, again and again, merging the type
+     of every assignment into its variable (int + float -> float), until nothing changes.
+  4. Walk once more with reporting on: now every rule is checked and errors are recorded.
+Functions have no annotations, so a function is checked once per distinct tuple of argument
+types ("specialization", like C++ templates). Each specialization gets its own scope. Its errors
+are reported at the call site, prefixed with the function's name: `product(a, b): ...`.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from . import ast_nodes as A
+from .errors import Diagnostic
+from .symtab import Scope, Symbol
+from .types import (BOOL, ERROR, FLOAT, INT, NONE, STR, UNKNOWN, Type, can_assign, is_array, is_number,
+                    is_poison, matrix, merge, model, slice_length, vector)
+
+BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "linear"]
+MAX_SPECS = 50
+MAX_PASSES = 50
+VERBS = {"+": "add", "-": "subtract", "*": "multiply", "/": "divide"}
+
+
+@dataclass
+class Spec:
+    """One specialized copy of a function, for one tuple of argument types."""
+    fdef: A.FuncDef
+    argtypes: tuple[Type, ...]
+    scope: Scope
+    ret: Type | None = None
+    errors: list[Diagnostic] = field(default_factory=list)
+    global_reads: set[str] = field(default_factory=set)
+    in_progress: bool = True
+    used: bool = False
+    provisional: bool = False   # built from a not-yet-known return type: rebuild on the next pass
+
+    @property
+    def label(self) -> str:
+        return f"{self.fdef.name}({', '.join(self.fdef.params)})"
+
+
+class Ctx:
+    """Where we are: which scope, which specialization (None = main program), report or not."""
+
+    def __init__(self, scope: Scope, spec: Spec | None, report: bool, errors: list[Diagnostic]) -> None:
+        self.scope = scope
+        self.spec = spec
+        self.report = report
+        self.errors = errors
+        self.changed = False
+        self.definite: set[str] = set()     # names definitely assigned at this point
+        self.seen: list[str] = []           # names created so far (for the typo warning)
+
+
+@dataclass
+class Result:
+    errors: list[Diagnostic]
+    warnings: list[Diagnostic]
+    scopes: list[Scope]
+
+
+def assigned_names(stmts: list[A.AST], out: list[A.AST]) -> None:
+    """Every statement that creates a variable, in source order (not inside nested functions)."""
+    for s in stmts:
+        if isinstance(s, (A.Assign, A.For, A.ModelDecl)):
+            out.append(s)
+        if isinstance(s, A.If):
+            assigned_names(s.then, out)
+            if s.orelse:
+                assigned_names(s.orelse, out)
+        elif isinstance(s, (A.While, A.For, A.BlockStmt)):
+            assigned_names(s.body, out)
+
+
+def contains_return(stmts: list[A.AST]) -> bool:
+    for s in stmts:
+        if isinstance(s, A.Return):
+            return True
+        if isinstance(s, A.If) and (contains_return(s.then) or (s.orelse and contains_return(s.orelse))):
+            return True
+        if isinstance(s, (A.While, A.For, A.BlockStmt)) and contains_return(s.body):
+            return True
+    return False
+
+
+def edit_distance(a: str, b: str) -> int:
+    """Levenshtein distance (textbook dynamic programming, one row at a time)."""
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i]
+        for j in range(1, len(b) + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost))
+        prev = cur
+    return prev[len(b)]
+
+
+def literal_int(e: A.AST | None) -> int | None:
+    """The value of an int literal like `3` or `-3`, else None."""
+    if isinstance(e, A.Num) and isinstance(e.value, int):
+        return e.value
+    if isinstance(e, A.Unary) and e.op == "-" and isinstance(e.operand, A.Num) and isinstance(e.operand.value, int):
+        return -e.operand.value
+    return None
+
+
+class Analyzer:
+    def __init__(self, program: A.Program) -> None:
+        self.program = program
+        self.builtins = Scope("builtins")
+        for name in BUILTINS:
+            self.builtins.insert(Symbol(name, "builtin"))
+        self.globals = Scope("global", self.builtins)
+        self.funcs: dict[str, A.FuncDef] = {}
+        self.top_defs: set[int] = set()
+        self.memo: dict[tuple[str, tuple[Type, ...]], Spec] = {}
+        self.spec_counts: dict[str, int] = {}
+        self.errors: list[Diagnostic] = []
+        self.warnings: list[Diagnostic] = []
+
+    # ---- driver ----
+
+    def run(self) -> Result:
+        body = self.program.body
+        for s in body:
+            if isinstance(s, A.FuncDef):
+                self.top_defs.add(id(s))
+                if s.name in BUILTINS:
+                    self.errors.append(Diagnostic("semantic", f"'{s.name}' is a built-in and cannot be redefined", s.line, s.col))
+                elif s.name in self.funcs:
+                    self.errors.append(Diagnostic("semantic", f"function '{s.name}' is defined twice", s.line, s.col))
+                else:
+                    self.funcs[s.name] = s
+                    self.globals.insert(Symbol(s.name, "function", None, s.line, s.col))
+        self.declare(self.globals, body)
+
+        for _ in range(MAX_PASSES):                 # look-ahead typing of the globals
+            self.memo, self.spec_counts = {}, {}
+            ctx = Ctx(self.globals, None, False, [])
+            self.block(ctx, body, set())
+            if not ctx.changed:
+                break
+        self.memo, self.spec_counts = {}, {}
+        ctx = Ctx(self.globals, None, True, self.errors)
+        self.block(ctx, body, set())
+
+        scopes = [self.builtins, self.globals] + [s.scope for s in self.memo.values() if s.used]
+        return Result(unique_sorted(self.errors), unique_sorted(self.warnings), scopes)
+
+    def declare(self, scope: Scope, stmts: list[A.AST]) -> None:
+        found: list[A.AST] = []
+        assigned_names(stmts, found)
+        for s in found:
+            name = s.var if isinstance(s, A.For) else s.name if isinstance(s, A.ModelDecl) else s.target
+            if name in BUILTINS or name in self.funcs:
+                continue                              # reported by the assignment itself
+            kind = "model" if isinstance(s, A.ModelDecl) else "variable"
+            scope.insert(Symbol(name, kind, None, s.line, s.col))
+
+    def specialize(self, ctx: Ctx, fdef: A.FuncDef, argtypes: tuple[Type, ...], call: A.Call) -> Spec | None:
+        key = (fdef.name, argtypes)
+        if key in self.memo:
+            return self.memo[key]
+        count = self.spec_counts.get(fdef.name, 0)
+        if count >= MAX_SPECS:
+            self.error(ctx, call, f"'{fdef.name}' needs more than {MAX_SPECS} specializations "
+                                  "(its argument shapes keep changing)")
+            return None
+        self.spec_counts[fdef.name] = count + 1
+        label = f"{fdef.name}({', '.join(str(t) for t in argtypes)})"
+        spec = Spec(fdef, argtypes, Scope(label, self.globals))
+        self.memo[key] = spec
+        params: set[str] = set()
+        for p, t in zip(fdef.params, argtypes):
+            if not spec.scope.insert(Symbol(p, "parameter", t, fdef.line, fdef.col)):
+                spec.errors.append(Diagnostic("semantic", f"parameter '{p}' appears twice", fdef.line, fdef.col))
+            params.add(p)
+        self.declare(spec.scope, fdef.body)
+
+        for _ in range(MAX_PASSES):
+            spec.provisional = False
+            c = Ctx(spec.scope, spec, False, [])
+            self.block(c, fdef.body, set(params))
+            if not c.changed:
+                break
+        spec.provisional = False
+        c = Ctx(spec.scope, spec, True, spec.errors)
+        c.seen = list(fdef.params)
+        _, terminates = self.block(c, fdef.body, set(params))
+        if contains_return(fdef.body):
+            if not terminates:
+                spec.errors.append(Diagnostic("semantic", f"'{fdef.name}' does not return a value on every path",
+                                              fdef.line, fdef.col))
+            if spec.ret is None and not spec.errors:          # else it's a follow-on error
+                spec.errors.append(Diagnostic("semantic", f"cannot infer the return type of '{fdef.name}'",
+                                              fdef.line, fdef.col))
+        else:
+            spec.ret = NONE
+        spec.scope.name += f" -> {spec.ret or '?'}"
+        spec.in_progress = False
+        return spec
+
+    # ---- helpers ----
+
+    def error(self, ctx: Ctx, node: A.AST, msg: str) -> Type:
+        if ctx.report:
+            ctx.errors.append(Diagnostic("semantic", msg, node.line, node.col))
+        return ERROR
+
+    def warn(self, ctx: Ctx, node: A.AST, msg: str) -> None:
+        if ctx.report:
+            self.warnings.append(Diagnostic("semantic", msg, node.line, node.col, "warning"))
+
+    def set_type(self, ctx: Ctx, sym: Symbol, t: Type, node: A.AST) -> None:
+        """Merge an assignment's type into its variable (look-ahead rule)."""
+        new = merge(sym.type, t)
+        if new is None:
+            self.error(ctx, node, f"'{sym.name}' is {sym.type}; cannot assign {t} to it")
+        elif new != sym.type:
+            sym.type = new
+            ctx.changed = True
+
+    def typo_check(self, ctx: Ctx, node: A.AST, name: str) -> None:
+        if name in ctx.seen:
+            return
+        if len(name) >= 4:
+            for other in ctx.seen:
+                if edit_distance(name, other) == 1:
+                    self.warn(ctx, node, f"'{name}' is a new variable; did you mean '{other}'?")
+                    break
+        ctx.seen.append(name)
+
+    # ---- statements ----
+
+    def block(self, ctx: Ctx, stmts: list[A.AST], definite: set[str]) -> tuple[set[str], bool]:
+        """Check a statement list. Returns (names definitely assigned after it, always returns?)."""
+        for s in stmts:
+            definite, returns = self.stmt(ctx, s, definite)
+            if returns:
+                return definite, True
+        return definite, False
+
+    def stmt(self, ctx: Ctx, s: A.AST, d: set[str]) -> tuple[set[str], bool]:
+        ctx.definite = d
+        if isinstance(s, A.Assign):
+            t = self.value(ctx, s.value)
+            if s.target in BUILTINS or s.target in self.funcs:
+                self.error(ctx, s, f"cannot assign to '{s.target}': it is a function name")
+                return d, False
+            sym = ctx.scope.lookup_local(s.target)
+            if sym.kind == "model":
+                self.error(ctx, s, f"'{s.target}' is a model; it cannot be reassigned")
+            else:
+                if ctx.report:
+                    self.typo_check(ctx, s, s.target)
+                self.set_type(ctx, sym, t, s)
+            return d | {s.target}, False
+        if isinstance(s, A.IndexAssign):
+            self.index_assign(ctx, s)
+            return d, False
+        if isinstance(s, A.ExprStmt):
+            self.call(ctx, s.call)
+            return d, False
+        if isinstance(s, A.FuncDef):
+            if id(s) not in self.top_defs:
+                self.error(ctx, s, "functions can only be defined at the top level")
+            return d, False
+        if isinstance(s, A.If):
+            self.condition(ctx, s.cond, "if")
+            d1, r1 = self.block(ctx, s.then, set(d))
+            d2, r2 = self.block(ctx, s.orelse, set(d)) if s.orelse is not None else (d, False)
+            if r1 and r2:
+                return d1 | d2, True
+            if r1:
+                return d2, False
+            if r2:
+                return d1, False
+            return d1 & d2, False
+        if isinstance(s, A.While):
+            self.condition(ctx, s.cond, "while")
+            self.block(ctx, s.body, set(d))
+            return d, False
+        if isinstance(s, A.For):
+            for bound in (s.start, s.stop):
+                t = self.value(ctx, bound)
+                if not is_poison(t) and t != INT:
+                    self.error(ctx, bound, f"for-loop bounds must be int, found {t}")
+            if s.var in BUILTINS or s.var in self.funcs:
+                self.error(ctx, s, f"cannot assign to '{s.var}': it is a function name")
+            else:
+                if ctx.report:
+                    self.typo_check(ctx, s, s.var)
+                self.set_type(ctx, ctx.scope.lookup_local(s.var), INT, s)
+            self.block(ctx, s.body, d | {s.var})
+            return d, False
+        if isinstance(s, A.Return):
+            t = self.value(ctx, s.value)
+            if ctx.spec is None:
+                self.error(ctx, s, "'return' outside a function")
+                return d, False
+            spec = ctx.spec
+            if not is_poison(t):
+                new = merge(spec.ret, t)
+                if new is None:
+                    self.error(ctx, s.value, f"'{spec.fdef.name}' returns {t} here but {spec.ret} elsewhere")
+                elif new != spec.ret:
+                    spec.ret = new
+                    ctx.changed = True
+            return d, True
+        if isinstance(s, A.ModelDecl):
+            self.model_decl(ctx, s)
+            return d | {s.name}, False
+        if isinstance(s, A.Train):
+            self.train(ctx, s)
+            return d, False
+        if isinstance(s, A.BlockStmt):
+            return self.block(ctx, s.body, d)
+        raise AssertionError(s)
+
+    def condition(self, ctx: Ctx, e: A.AST, what: str) -> None:
+        t = self.value(ctx, e)
+        if not is_poison(t) and t != BOOL:
+            self.error(ctx, e, f"'{what}' condition must be bool, found {t}")
+
+    def index_assign(self, ctx: Ctx, s: A.IndexAssign) -> None:
+        name = s.target.base.name
+        value_t = self.value(ctx, s.value)
+        sym = ctx.scope.lookup_local(name)
+        if sym is None or sym.kind == "function":
+            if ctx.spec is not None and self.globals.lookup_local(name) is not None:
+                self.error(ctx, s, f"functions cannot change the global '{name}'")
+            elif name in BUILTINS or name in self.funcs:
+                self.error(ctx, s, f"cannot assign to '{name}': it is a function name")
+            else:
+                self.error(ctx, s, f"'{name}' is not defined")
+            return
+        target_t = self.expr(ctx, s.target)
+        if not is_poison(target_t) and not can_assign(target_t, value_t):
+            if not (target_t == FLOAT and value_t == INT):
+                self.error(ctx, s.value, f"cannot assign {value_t} to {s.target.base.name}[...] of type {target_t}")
+
+    def model_decl(self, ctx: Ctx, s: A.ModelDecl) -> None:
+        if ctx.spec is not None:
+            self.error(ctx, s, "models can only be declared at the top level")
+            return
+        if s.name in BUILTINS or s.name in self.funcs:
+            self.error(ctx, s, f"cannot assign to '{s.name}': it is a function name")
+            return
+        sym = ctx.scope.lookup_local(s.name)
+        if ctx.report:
+            if s.name in ctx.seen:
+                self.error(ctx, s, f"model '{s.name}' is declared twice")
+                return
+            ctx.seen.append(s.name)
+        if s.ctor != "linear":
+            self.error(ctx, s, f"unknown model type '{s.ctor}' (only 'linear')")
+            sym.type = sym.type or ERROR
+            return
+        n = literal_int(s.args[0]) if len(s.args) == 1 else None
+        if n is None or n < 1:
+            self.error(ctx, s, "linear(n) needs one positive int literal: the number of input features")
+            sym.type = sym.type or ERROR
+            return
+        self.set_type(ctx, sym, model(n), s)
+
+    def train(self, ctx: Ctx, s: A.Train) -> None:
+        sym = ctx.scope.lookup_local(s.model)
+        if sym is None and ctx.spec is not None and self.globals.lookup_local(s.model) is not None:
+            self.error(ctx, s, f"functions cannot change the global model '{s.model}'")
+            return
+        m = self.read_name(ctx, A.Name(s.line, s.col, s.model))
+        x = self.value(ctx, s.x)
+        y = self.value(ctx, s.y)
+        checks = [(s.epochs, "epochs", (INT,)), (s.alpha, "alpha", (INT, FLOAT))]
+        if s.seed is not None:
+            checks.append((s.seed, "seed", (INT,)))
+        for e, what, ok in checks:
+            t = self.value(ctx, e)
+            if not is_poison(t) and t not in ok:
+                self.error(ctx, e, f"'{what}' must be {' or '.join(map(str, ok))}, found {t}")
+        if is_poison(m) or is_poison(x) or is_poison(y):
+            return
+        if m.kind != "model":
+            self.error(ctx, s, f"'{s.model}' is {m}, not a model")
+            return
+        n = m.dims[0]
+        if x.kind != "matrix" or x.dims[1] != n:
+            self.error(ctx, s.x, f"train needs x: matrix[k,{n}] for {s.model} = linear({n}), found {x}")
+        elif y != vector(x.dims[0]):
+            self.error(ctx, s.y, f"train needs y: vector[{x.dims[0]}] (one target per row of x), found {y}")
+
+    # ---- expressions ----
+
+    def value(self, ctx: Ctx, e: A.AST) -> Type:
+        """Type of an expression that must produce a value."""
+        t = self.expr(ctx, e)
+        if t == NONE:
+            return self.error(ctx, e, f"'{e.name}' does not return a value")
+        return t
+
+    def expr(self, ctx: Ctx, e: A.AST) -> Type:
+        if isinstance(e, A.Num):
+            return INT if isinstance(e.value, int) else FLOAT
+        if isinstance(e, A.Bool):
+            return BOOL
+        if isinstance(e, A.Str):
+            return self.error(ctx, e, "strings can only be used as print arguments")
+        if isinstance(e, A.Name):
+            return self.read_name(ctx, e)
+        if isinstance(e, A.Call):
+            return self.call(ctx, e)
+        if isinstance(e, A.Binary):
+            return self.binary(ctx, e)
+        if isinstance(e, A.Unary):
+            t = self.value(ctx, e.operand)
+            if is_poison(t):
+                return t
+            if e.op == "not":
+                return BOOL if t == BOOL else self.error(ctx, e, f"'not' needs a bool, found {t}")
+            if is_number(t) or is_array(t):
+                return t
+            return self.error(ctx, e, f"cannot negate {t}" if t != BOOL else "bool is not a number")
+        if isinstance(e, A.Predict):
+            m = self.read_name(ctx, A.Name(e.line, e.col, e.model))
+            x = self.value(ctx, e.x)
+            if is_poison(m) or is_poison(x):
+                return ERROR
+            if m.kind != "model":
+                return self.error(ctx, e, f"'{e.model}' is {m}, not a model")
+            n = m.dims[0]
+            if x == vector(n):
+                return FLOAT
+            if x.kind == "matrix" and x.dims[1] == n:
+                return vector(x.dims[0])
+            return self.error(ctx, e.x, f"predict with {e.model} = linear({n}) needs vector[{n}] or matrix[k,{n}], found {x}")
+        if isinstance(e, A.Index):
+            return self.index(ctx, e)
+        if isinstance(e, A.Field):
+            t = self.value(ctx, e.base)
+            if is_poison(t):
+                return t
+            if e.name == "T" and t.kind == "matrix":
+                return matrix(t.dims[1], t.dims[0])
+            if e.name == "T" and t.kind == "vector":
+                return self.error(ctx, e, f"cannot transpose {t}: vectors are 1-D")
+            if t.kind == "model" and e.name == "w":
+                return vector(t.dims[0])
+            if t.kind == "model" and e.name == "b":
+                return FLOAT
+            return self.error(ctx, e, f"{t} has no field '.{e.name}'")
+        if isinstance(e, A.VectorLit):
+            return self.vector_lit(ctx, e)
+        raise AssertionError(e)
+
+    def read_name(self, ctx: Ctx, e: A.Name) -> Type:
+        sym = ctx.scope.lookup_local(e.name)
+        if sym is not None and sym.kind != "function":
+            if ctx.report and e.name not in ctx.definite:
+                return self.error(ctx, e, f"'{e.name}' may be used before it is assigned")
+            return sym.type or UNKNOWN
+        if e.name in self.funcs or e.name in BUILTINS:
+            return self.error(ctx, e, f"'{e.name}' is a function; call it with ( )")
+        if ctx.spec is not None:
+            g = self.globals.lookup_local(e.name)
+            if g is not None:
+                ctx.spec.global_reads.add(e.name)
+                return g.type or UNKNOWN
+        return self.error(ctx, e, f"'{e.name}' is not defined")
+
+    def call(self, ctx: Ctx, e: A.Call) -> Type:
+        if e.name in BUILTINS:
+            return self.builtin(ctx, e)
+        fdef = self.funcs.get(e.name)
+        if fdef is None:
+            for a in e.args:
+                self.expr(ctx, a)
+            sym = ctx.scope.lookup(e.name)
+            if sym is not None:
+                return self.error(ctx, e, f"'{e.name}' is not a function")
+            return self.error(ctx, e, f"function '{e.name}' is not defined")
+        argtypes = tuple(self.value(ctx, a) for a in e.args)
+        if len(argtypes) != len(fdef.params):
+            return self.error(ctx, e, f"'{e.name}' takes {len(fdef.params)} argument(s), got {len(argtypes)}")
+        for t in argtypes:
+            if is_poison(t):
+                return t
+        spec = self.specialize(ctx, fdef, argtypes, e)
+        if spec is None:
+            return ERROR
+        if ctx.spec is not None and spec is not ctx.spec:
+            if spec.in_progress and spec.ret is None:
+                ctx.spec.provisional = True           # mutual recursion: callee's type not known yet
+            if spec.provisional and not spec.in_progress:
+                ctx.spec.provisional = True
+                del self.memo[(fdef.name, argtypes)]  # forget it, so the next pass rebuilds it
+                self.spec_counts[fdef.name] -= 1
+        if ctx.report and not spec.in_progress:
+            spec.used = True
+            for d in spec.errors:                     # repeats are removed by unique_sorted
+                self.error(ctx, e, f"{spec.label}, line {d.line}: {d.message}")
+            if ctx.spec is None:
+                for g in sorted(spec.global_reads):
+                    if g not in ctx.definite:
+                        self.error(ctx, e, f"'{e.name}' reads the global '{g}', which may not be assigned before this call")
+            else:
+                ctx.spec.global_reads |= spec.global_reads
+            if spec.errors:
+                return ERROR
+        if ctx.spec is not None and spec is not ctx.spec:
+            ctx.spec.global_reads |= spec.global_reads
+        return spec.ret or UNKNOWN
+
+    def builtin(self, ctx: Ctx, e: A.Call) -> Type:
+        name = e.name
+        if name == "print":
+            for a in e.args:
+                if not isinstance(a, A.Str):
+                    self.value(ctx, a)
+            return NONE
+        if name == "linear":
+            return self.error(ctx, e, "'linear' can only be used in a model declaration")
+        want = 2 if name == "dot" else 1
+        args = [self.value(ctx, a) for a in e.args]
+        if len(args) != want:
+            return self.error(ctx, e, f"'{name}' takes {want} argument(s), got {len(args)}")
+        for t in args:
+            if is_poison(t):
+                return t
+        t = args[0]
+        if name == "dot":
+            if t.kind == "vector" and t == args[1]:
+                return FLOAT
+            return self.error(ctx, e, f"dot needs two vectors of the same size, found {t} and {args[1]}")
+        if name == "normalize":
+            return t if t.kind == "vector" else self.error(ctx, e, f"normalize needs a vector, found {t}")
+        if t.kind == "vector":                                       # sum, mean, std
+            return FLOAT
+        if t.kind == "matrix":
+            return vector(t.dims[1])
+        return self.error(ctx, e, f"'{name}' needs a vector or matrix, found {t}")
+
+    def binary(self, ctx: Ctx, e: A.Binary) -> Type:
+        op = e.op
+        left = self.value(ctx, e.left)
+        right = self.value(ctx, e.right)
+        if is_poison(left) or is_poison(right):
+            return ERROR if ERROR in (left, right) else UNKNOWN
+        pair = f"{left} {op} {right}"
+        if op in ("and", "or"):
+            if left == BOOL and right == BOOL:
+                return BOOL
+            return self.error(ctx, e, f"'{op}' needs bool operands, found {pair}")
+        if op in ("==", "!="):
+            if (is_number(left) and is_number(right)) or (left == BOOL and right == BOOL):
+                return BOOL
+            return self.error(ctx, e, f"cannot compare {pair}")
+        if op in ("<", ">", "<=", ">="):
+            if is_number(left) and is_number(right):
+                return BOOL
+            if BOOL in (left, right):
+                return self.error(ctx, e, "bool is not a number")
+            return self.error(ctx, e, f"cannot compare {pair}")
+        if BOOL in (left, right):
+            return self.error(ctx, e, "bool is not a number")
+        if left.kind == "model" or right.kind == "model":
+            return self.error(ctx, e, f"cannot use '{op}' on a model")
+        if op in ("//", "%"):
+            if left == INT and right == INT:
+                return INT
+            return self.error(ctx, e, f"'{op}' needs int operands, found {pair}")
+        if op == "@":
+            return self.matmul(ctx, e, left, right)
+        if is_number(left) and is_number(right):
+            return FLOAT if op == "/" or FLOAT in (left, right) else INT
+        if is_number(left):
+            return right                                 # scalar broadcast
+        if is_number(right):
+            return left
+        if left == right:
+            return left
+        return self.error(ctx, e, f"cannot {VERBS[op]} {pair} (shapes differ)")
+
+    def matmul(self, ctx: Ctx, e: A.Binary, a: Type, b: Type) -> Type:
+        if not is_array(a) or not is_array(b):
+            return self.error(ctx, e, f"'@' needs vectors or matrices, found {a} @ {b}")
+        k1 = a.dims[-1]
+        k2 = b.dims[0]
+        if k1 != k2:
+            return self.error(ctx, e, f"cannot multiply {a} @ {b} ({k1} != {k2})")
+        if a.kind == "matrix" and b.kind == "matrix":
+            return matrix(a.dims[0], b.dims[1])
+        if a.kind == "matrix":
+            return vector(a.dims[0])
+        if b.kind == "matrix":
+            return vector(b.dims[1])
+        return FLOAT
+
+    def index(self, ctx: Ctx, e: A.Index) -> Type:
+        base = self.value(ctx, e.base)
+        lengths: list[int | None] = []            # None = a plain index (removes that dimension)
+        bad = False
+        for i, item in enumerate(e.items):
+            size = base.dims[i] if is_array(base) and i < len(base.dims) else None
+            if isinstance(item, A.Slice):
+                n = self.slice_len(ctx, item, size)
+                bad = bad or n is None
+                lengths.append(n)
+            else:
+                t = self.value(ctx, item)
+                if not is_poison(t) and t != INT:
+                    self.error(ctx, item, f"index must be int, found {t}")
+                    bad = True
+                k = literal_int(item)
+                if k is not None and size is not None and not -size <= k < size:
+                    self.error(ctx, item, f"index {k} is out of range for {base} (size {size})")
+                    bad = True
+                lengths.append(None)
+        if is_poison(base):
+            return base
+        if not is_array(base):
+            return self.error(ctx, e, f"cannot index {base}")
+        if len(e.items) > len(base.dims):
+            return self.error(ctx, e, f"{base} takes one index, not two")
+        if bad:
+            return ERROR
+        dims = list(base.dims)
+        out: list[int] = []
+        for i in range(len(dims)):
+            if i >= len(lengths):
+                out.append(dims[i])               # m[i] keeps the columns
+            elif lengths[i] is not None:
+                out.append(lengths[i])
+        if not out:
+            return FLOAT
+        return vector(out[0]) if len(out) == 1 else matrix(out[0], out[1])
+
+    def slice_len(self, ctx: Ctx, s: A.Slice, size: int | None) -> int | None:
+        bounds: list[int | None] = []
+        for part in (s.start, s.stop, s.step):
+            if part is None:
+                bounds.append(None)
+                continue
+            k = literal_int(part)
+            if k is None:
+                self.expr(ctx, part)
+                self.error(ctx, part, "slice bounds and steps must be int literals")
+                return None
+            bounds.append(k)
+        if bounds[2] == 0:
+            self.error(ctx, s.step, "slice step cannot be 0")
+            return None
+        if size is None:
+            return 0                                 # base is not an array; reported by the caller
+        n = slice_length(size, bounds[0], bounds[1], bounds[2])
+        return n
+
+    def vector_lit(self, ctx: Ctx, e: A.VectorLit) -> Type:
+        if not e.elements:
+            return self.error(ctx, e, "empty vector literal []")
+        ts = [self.value(ctx, x) for x in e.elements]
+        for t in ts:
+            if is_poison(t):
+                return t
+        if all(is_number(t) for t in ts):
+            return vector(len(ts))
+        if all(t.kind == "vector" for t in ts):
+            n = ts[0].dims[0]
+            for i, t in enumerate(ts):
+                if t.dims[0] != n:
+                    return self.error(ctx, e.elements[i],
+                                      f"ragged matrix: row {i + 1} has {t.dims[0]} elements, expected {n}")
+            return matrix(len(ts), n)
+        for x, t in zip(e.elements, ts):
+            if not is_number(t) and t.kind != "vector":
+                return self.error(ctx, x, f"vector elements must be numbers, found {t}" if t != BOOL else "bool is not a number")
+        return self.error(ctx, e, "cannot mix numbers and vectors in one literal")
+
+
+def unique_sorted(ds: list[Diagnostic]) -> list[Diagnostic]:
+    seen: set[tuple[int, int, str]] = set()
+    out: list[Diagnostic] = []
+    for d in sorted(ds, key=lambda d: (d.line, d.col)):
+        key = (d.line, d.col, d.message)
+        if key not in seen:
+            seen.add(key)
+            out.append(d)
+    return out
+
+
+def check(program: A.Program) -> Result:
+    return Analyzer(program).run()

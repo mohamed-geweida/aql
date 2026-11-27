@@ -7,7 +7,7 @@ Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend c
 |---|---|---|---|
 | 0 | 27 Nov | Project setup | done |
 | 1 | 27–29 Nov | Front end: lexer, grammar tools, LL(1) parser, panic mode, SLR(1) | done |
-| 2 | 30 Nov–3 Dec | Semantic analysis: AST, symbol table, types, shapes, specialization | todo |
+| 2 | 30 Nov–3 Dec | Semantic analysis: AST, symbol table, types, shapes, specialization | done |
 | 3 | 4–5 Dec | TAC, optimizer, runtime.aql, interpreter — **`aql run` works end to end** | todo |
 | 4 | 6–9 Dec | Native scalars: x86-64 encoder, PE writer, codegen | todo |
 | 5 | 10–11 Dec | Native memory, vectors, matrices, models | todo |
@@ -69,35 +69,35 @@ multi-error file reports every syntax error; all Phase 1 tests pass.
 
 ---
 
-## Phase 2 — Semantic analysis (30 Nov–3 Dec) · textbook Ch. 4
+## Phase 2 — Semantic analysis (30 Nov–3 Dec) · textbook Ch. 4 ✅
 
 ### 2a. AST (`aqlc/ast_nodes.py`)
-- [ ] Dataclasses for every construct; parse tree → AST (drop the `...Rest` helper nodes)
-- [ ] Definitions vs calls: `f(x) = ...` must have plain identifiers as parameters
-- [ ] CLI: `--ast`
+- [x] Dataclasses for every construct; parse tree → AST (drop the `...Rest` helper nodes)
+- [x] Definitions vs calls: `f(x) = ...` must have plain identifiers as parameters
+- [x] CLI: `--ast`
 
 ### 2b. Symbol table (`aqlc/symtab.py`)
-- [ ] Own hash table with separate chaining (no Python `dict` for the table itself); show bucket stats
-- [ ] Scopes: global + one per function (blocks do not create scopes); lookup walks outward
-- [ ] CLI: `--symbols` prints each scope's buckets and entries
+- [x] Own hash table with separate chaining (no Python `dict` for the table itself); show bucket stats
+- [x] Scopes: global + one per function (blocks do not create scopes); lookup walks outward
+- [x] CLI: `--symbols` prints each scope's buckets and entries
 
-### 2c. Types, shapes, rules (`aqlc/types.py`, `aqlc/semantic.py`, `aqlc/shapes.py`)
-- [ ] Types: int, float, bool, vector[n], matrix[r,c], model
-- [ ] Variable typing "look ahead" rule: collect all assignments; any float → variable is float; other kind/shape change = error
-- [ ] Definite assignment check (assigned in only one `if` branch → error)
-- [ ] Functions read globals, never assign them (assignment inside makes a local)
-- [ ] Operators: `/` → float, `//` `%` ints only, int+float → float, comparisons → bool,
+### 2c. Types, shapes, rules (`aqlc/types.py`, `aqlc/semantic.py`)
+- [x] Types: int, float, bool, vector[n], matrix[r,c], model
+- [x] Variable typing "look ahead" rule: collect all assignments; any float → variable is float; other kind/shape change = error
+- [x] Definite assignment check (assigned in only one `if` branch → error)
+- [x] Functions read globals, never assign them (assignment inside makes a local)
+- [x] Operators: `/` → float, `//` `%` ints only, int+float → float, comparisons → bool,
       `and or not` need bool, conditions must be bool
-- [ ] Shape rules (SPEC §4): `@` variants, element-wise ops need equal shapes, scalar broadcast,
+- [x] Shape rules (SPEC §4): `@` variants, element-wise ops need equal shapes, scalar broadcast,
       `.T`, reductions per column, indexing, slicing with literal bounds/steps, slice/element assignment
-- [ ] Constant indexes checked at compile time; literal ragged matrix = error
-- [ ] Per-call specialization: each distinct argument type/shape tuple → one checked copy; recursion
+- [x] Constant indexes checked at compile time; literal ragged matrix = error
+- [x] Per-call specialization: each distinct argument type/shape tuple → one checked copy; recursion
       infers return type from non-recursive returns; errors point at the call site
-- [ ] Models: `linear(n)`, `train` shapes (`matrix[k,n]`, `vector[k]`), `predict` both forms, `m.w`, `m.b`
-- [ ] `str` only inside `print`; `|>` target must be a function name
-- [ ] Typo warning for new variables close to existing names ("did you mean")
-- [ ] Semantic phase runs only if lexing/parsing had no errors
-- [ ] Tests: one passing and one failing program per rule (error text checked)
+- [x] Models: `linear(n)`, `train` shapes (`matrix[k,n]`, `vector[k]`), `predict` both forms, `m.w`, `m.b`
+- [x] `str` only inside `print`; `|>` target must be a function name
+- [x] Typo warning for new variables close to existing names ("did you mean")
+- [x] Semantic phase runs only if lexing/parsing had no errors
+- [x] Tests: one passing and one failing program per rule (error text checked)
 
 **Acceptance:** all valid examples pass checking; `examples/errors/*.aql` each produce their expected message.
 
