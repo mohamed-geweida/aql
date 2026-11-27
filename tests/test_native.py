@@ -42,6 +42,8 @@ PROGRAMS = {
                  + "return " + " + ".join(f"x{i}" for i in range(0, 700, 100)) + " }\nprint(f(2))",
     "long_expression": "f(a) = " + " + ".join(["a"] * 700) + "\nprint(f(2))",
     "long_output": "for i in 0..3000 { print(i, i * 0.5) }",
+    # each linear(5000000) takes 5 million heap cells; the heap has 8 million (64 MB)
+    "out_of_memory": "print(\"start\")\nfor i in 0..3 { model m = linear(5000000) }\nprint(\"never\")",
 }
 
 
@@ -69,6 +71,19 @@ class TestNative(unittest.TestCase):
         for path in sorted(glob.glob(os.path.join(ROOT, "examples", "*.aql"))):
             with open(path, encoding="utf-8") as fh:
                 self.compare(os.path.basename(path)[:-4], fh.read())
+
+    def test_examples_match_golden_as_exe(self):
+        """Phase 5 acceptance: every example's .exe prints exactly its golden output."""
+        for path in sorted(glob.glob(os.path.join(ROOT, "examples", "*.aql"))):
+            name = os.path.basename(path)[:-4]
+            with open(path, encoding="utf-8") as fh:
+                tac = compile_tac(fh.read())
+            exe = os.path.join(BUILD, f"golden_{name}.exe")
+            build_exe(tac, exe)
+            r = subprocess.run([exe], capture_output=True, timeout=120)
+            with open(os.path.join(ROOT, "tests", "golden", name + ".out"), "rb") as fh:
+                with self.subTest(example=name):
+                    self.assertEqual((r.returncode, r.stdout), (0, fh.read()))
 
 
 if __name__ == "__main__":

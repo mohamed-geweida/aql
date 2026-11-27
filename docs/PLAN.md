@@ -10,7 +10,7 @@ Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend c
 | 2 | 30 Nov–3 Dec | Semantic analysis: AST, symbol table, types, shapes, specialization | done |
 | 3 | 4–5 Dec | TAC, optimizer, runtime.aql, interpreter — **`aql run` works end to end** | done |
 | 4 | 6–9 Dec | Native scalars: x86-64 encoder, PE writer, codegen | done |
-| 5 | 10–11 Dec | Native memory, vectors, matrices, models | todo |
+| 5 | 10–11 Dec | Native memory, vectors, matrices, models | done |
 | 6 | 12–13 Dec | Tests in both modes, benchmark vs Python, report | todo |
 | 7 | 14 Dec | Buffer, demo rehearsal | todo |
 | 8 | after deadline | Self-hosting: Aql compiles itself, Python retired | later |
@@ -162,13 +162,13 @@ multi-error file reports every syntax error; all Phase 1 tests pass.
 
 ---
 
-## Phase 5 — Native vectors, matrices, models (10–11 Dec)
+## Phase 5 — Native vectors, matrices, models (10–11 Dec) ✅
 
-- [ ] Heap via `VirtualAlloc` (bump allocator in runtime); vector/matrix layout: header (rows, cols) + row-major floats
-- [ ] Native intrinsics `__alloc`, `__load`, `__store`, bounds-check calls with line numbers
-- [ ] Runtime matrix routines, slicing, `.T`, reductions, `train`/`predict` all compiled natively
-- [ ] Runtime errors natively: message to stdout + `ExitProcess(1)`
-- [ ] Tests: every example identical in both modes
+- [x] Heap via `VirtualAlloc` (bump allocator = the `__alloc` intrinsic, in the native startup code and the interpreter, same 64 MB limit); vector/matrix layout: header (rows, cols) + row-major floats
+- [x] Native intrinsics `__alloc`, `__load`, `__store`, bounds-check calls with line numbers
+- [x] Runtime matrix routines, slicing, `.T`, reductions, `train`/`predict` all compiled natively
+- [x] Runtime errors natively: message to stdout + `ExitProcess(1)` (index, division by zero, out of memory, stack overflow)
+- [x] Tests: every example identical in both modes
 
 **Acceptance:** the full example set (including `linreg.aql`) matches golden outputs as `.exe`.
 
