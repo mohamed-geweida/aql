@@ -15,6 +15,9 @@ Semantic checks run whenever the file parses without errors.
 Phase 3:
   python aql.py run file.aql     interpret the program (three-address code + runtime.aql)
   --tac          three-address code split into basic blocks; -O0 unoptimized, -O1 optimized (default)
+Phase 4:
+  python aql.py build file.aql   compile to a native Windows x64 program: build/file.exe
+  --asm          machine-code listing (address, bytes, instruction) of the .exe
 """
 from __future__ import annotations
 
@@ -28,10 +31,12 @@ from aqlc.semantic import Analyzer
 from aqlc import interpreter
 from aqlc.ir import format_tac, generate, load_runtime
 from aqlc.optimize import optimize
+from aqlc.codegen_x64 import build_exe
+import os
 from aqlc.ll1_parser import Node, parse
 
-FLAGS = ["tokens", "grammar", "first-follow", "ll1-table", "tree", "trace", "slr", "ast", "symbols", "tac"]
-NEEDS_FILE = {"tokens", "tree", "trace", "ast", "symbols", "tac"}
+FLAGS = ["tokens", "grammar", "first-follow", "ll1-table", "tree", "trace", "slr", "ast", "symbols", "tac", "asm"]
+NEEDS_FILE = {"tokens", "tree", "trace", "ast", "symbols", "tac", "asm"}
 
 
 def assignment_exprs(node: Node) -> list[Node]:
@@ -55,7 +60,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("words", nargs="*", metavar="[run] file.aql")
     args = ap.parse_intermixed_args(argv)            # allows `run -O0 file.aql`
     words = args.words
-    command = words.pop(0) if words and words[0] == "run" else None
+    command = words.pop(0) if words and words[0] in ("run", "build") else None
     if len(words) > 1:
         ap.error("give one .aql file")
     args.file = words[0] if words else None
@@ -112,7 +117,7 @@ def main(argv: list[str]) -> int:
             errors = result.warnings + result.errors
             if "symbols" in chosen:
                 print("\n\n".join(scope.format() for scope in result.scopes))
-            if not result.errors and ("tac" in chosen or command):
+            if not result.errors and ("tac" in chosen or "asm" in chosen or command):
                 tac = generate(program, analyzer)
                 if args.opt == "1":
                     optimize(tac)
@@ -131,6 +136,14 @@ def main(argv: list[str]) -> int:
         sys.stdout.buffer.write(output)
         sys.stdout.flush()
         return code
+    if (command == "build" or "asm" in chosen) and tac is not None:
+        exe = os.path.join("build", os.path.splitext(os.path.basename(args.file))[0] + ".exe")
+        os.makedirs("build", exist_ok=True)
+        listing = build_exe(tac, exe)
+        if "asm" in chosen:
+            print(listing)
+        if command == "build":
+            print(f"wrote {exe}")
     return 0
 
 

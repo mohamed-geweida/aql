@@ -73,7 +73,8 @@ Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matr
 | Error format | `prog.aql:7:7: error: ...` + source line + `^` under the column. |
 | IR | Three-address code (quadruples); vector/matrix ops = single steps calling runtime routines. |
 | Optimizer | Constant folding + propagation, dead code elimination on basic blocks; `-O0`/`-O1`. |
-| Registers | v1: variables on stack, temps in fixed registers; linear-scan only if time remains. |
+| Registers | (changed 27 Nov) v1: every variable and temporary has an 8-byte stack slot; each TAC instruction loads operands into fixed scratch registers (RAX/RCX/RDX/R8, XMM0/XMM1), computes, stores back. R15 = heap base, R14 = main's frame (globals). Linear-scan only if time remains. |
+| Recursion limit | (agreed 27 Nov) Both back ends count call depth; more than 100000 nested calls → `runtime error: stack overflow`, exit 1. The .exe reserves at least 1 GB of stack (more if a function has a very large frame: 100000 × largest frame), so the limit is always hit first. |
 | Tests | Every example in both modes; identical output required. |
 | Arrays at run time | (agreed 27 Nov) Copy semantics: `b = a` and passing an argument copy a vector/matrix, so `b[0] = 9` never changes `a` and a function never changes a caller's array. |
 | Runtime model | (agreed 27 Nov) A vector/matrix is an int address into one flat heap of 8-byte cells: `addr+0` rows (1 for a vector), `addr+1` cols, `addr+2…` elements row-major. A model is `addr+0` n, `addr+1` address of `w`, `addr+2` `b`. `runtime.aql` sees addresses as ints and uses intrinsics (runtime only): `__alloc(n)` (zeroed cells), `__load(p)`/`__store(p, x)` float cells, `__loadi(p)`/`__storei(p, i)` int cells, `__putc(c)`, `__exit(code)`, `__float(i)`, `__trunc(x)` (toward 0; nan/out of range → minimum int), `__sqrt(x)`, `__write("text")` (prints a literal, no spaces/newline). User code may not define or call names starting with `__`. |

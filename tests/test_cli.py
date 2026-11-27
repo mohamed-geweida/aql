@@ -55,6 +55,17 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout.replace("\r\n", "\n"), "1\nruntime error line 3: integer division or modulo by zero\n")
 
+    @unittest.skipUnless(os.name == "nt", "native .exe files run on Windows only")
+    def test_build_command(self):
+        r = run("build", os.path.join(ROOT, "examples", "hello.aql"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        exe = os.path.join(ROOT, "build", "hello.exe")
+        self.assertIn("wrote " + os.path.join("build", "hello.exe"), r.stdout)
+        native = subprocess.run([exe], capture_output=True)
+        with open(os.path.join(ROOT, "tests", "golden", "hello.out"), "rb") as fh:
+            self.assertEqual((native.returncode, native.stdout), (0, fh.read()))
+        self.assertIn("call qword [rip+WriteFile]", run("--asm", os.path.join(ROOT, "examples", "hello.aql")).stdout)
+
     def test_tac_flag(self):
         r = run("--tac", "-O0", os.path.join(ROOT, "examples", "phases.aql"))
         self.assertIn("t1 = inttofloat(60)", r.stdout)

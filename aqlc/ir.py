@@ -87,6 +87,8 @@ class TacFunction:
     code: list[Instr] = field(default_factory=list)
     temps: set[str] = field(default_factory=set)
     runtime: bool = False
+    param_kinds: list[str] = field(default_factory=list)   # "i" or "f" per parameter (register choice)
+    ret_kind: str | None = None                             # "i", "f" or None (no value)
 
 
 @dataclass
@@ -477,7 +479,9 @@ class TacGen:
         self.functions["main"] = main
         while self.todo:
             spec = self.todo.pop(0)
-            fn = TacFunction(self.names[id(spec)], list(spec.fdef.params), runtime=spec.runtime)
+            fn = TacFunction(self.names[id(spec)], list(spec.fdef.params), runtime=spec.runtime,
+                             param_kinds=["f" if t == FLOAT else "i" for t in spec.argtypes],
+                             ret_kind=None if spec.ret == NONE else "f" if spec.ret == FLOAT else "i")
             self.current = spec
             g = FuncGen(self, fn, spec.types, spec.callees, spec.scope, False)
             for p, t in zip(spec.fdef.params, spec.argtypes):

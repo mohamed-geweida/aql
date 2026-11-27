@@ -9,7 +9,7 @@ Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend c
 | 1 | 27–29 Nov | Front end: lexer, grammar tools, LL(1) parser, panic mode, SLR(1) | done |
 | 2 | 30 Nov–3 Dec | Semantic analysis: AST, symbol table, types, shapes, specialization | done |
 | 3 | 4–5 Dec | TAC, optimizer, runtime.aql, interpreter — **`aql run` works end to end** | done |
-| 4 | 6–9 Dec | Native scalars: x86-64 encoder, PE writer, codegen | todo |
+| 4 | 6–9 Dec | Native scalars: x86-64 encoder, PE writer, codegen | done |
 | 5 | 10–11 Dec | Native memory, vectors, matrices, models | todo |
 | 6 | 12–13 Dec | Tests in both modes, benchmark vs Python, report | todo |
 | 7 | 14 Dec | Buffer, demo rehearsal | todo |
@@ -134,29 +134,29 @@ multi-error file reports every syntax error; all Phase 1 tests pass.
 
 ---
 
-## Phase 4 — Native scalars (6–9 Dec) · textbook Ch. 1–2 (assembler, linker, loader)
+## Phase 4 — Native scalars (6–9 Dec) · textbook Ch. 1–2 (assembler, linker, loader) ✅
 
 ### 4a. Encoder (`aqlc/x64_encoder.py`)
-- [ ] REX, ModRM, SIB, displacement, immediate encoding
-- [ ] Integer: `mov`, `lea`, `add`, `sub`, `imul`, `idiv`, `cqo`, `neg`, `cmp`, `test`, `setcc`, `movzx`, `jmp`, `jcc`, `call`, `ret`, `push`, `pop`
-- [ ] SSE2: `movsd`, `addsd`, `subsd`, `mulsd`, `divsd`, `sqrtsd`, `cvtsi2sd`, `cvttsd2si`, `ucomisd`, `xorpd`
-- [ ] Labels + fix-ups (forward jumps); RIP-relative addressing for `.rdata` / `.data`
-- [ ] Tests: byte-exact encodings checked against known reference bytes
+- [x] REX, ModRM, SIB, displacement, immediate encoding
+- [x] Integer: `mov`, `lea`, `add`, `sub`, `imul`, `idiv`, `cqo`, `neg`, `cmp`, `test`, `setcc`, `movzx`, `jmp`, `jcc`, `call`, `ret`, `push`, `pop`
+- [x] SSE2: `addsd`, `subsd`, `mulsd`, `divsd`, `sqrtsd`, `cvtsi2sd`, `cvttsd2si`, `ucomisd`; floats move as bit patterns with `movq` (instead of `movsd`), negation flips the sign bit with integer `xor` (instead of `xorpd`)
+- [x] Labels + fix-ups (forward jumps); RIP-relative addressing for `.rdata` / `.data`
+- [x] Tests: byte-exact encodings checked against known reference bytes
 
 ### 4b. PE writer (`aqlc/pe_writer.py`)
-- [ ] DOS header + stub, PE signature, COFF header, PE32+ optional header, data directories
-- [ ] Sections `.text`, `.rdata`, `.data`, `.idata`; alignment (file 0x200, section 0x1000)
-- [ ] Import table for `kernel32.dll`: `GetStdHandle`, `WriteFile`, `ExitProcess`, `VirtualAlloc`
-- [ ] First milestone: hand-built `.exe` that prints "hello" and exits 0 — **run on Windows**
-- [ ] `--asm` listing (address, bytes, mnemonic) for the report
+- [x] DOS header + stub, PE signature, COFF header, PE32+ optional header, data directories
+- [x] Sections `.text`, `.rdata`, `.data`, `.idata`; alignment (file 0x200, section 0x1000)
+- [x] Import table for `kernel32.dll`: `GetStdHandle`, `WriteFile`, `ExitProcess`, `VirtualAlloc`
+- [x] First milestone: hand-built `.exe` that prints "hello" and exits 0 — **run on Windows**
+- [x] `--asm` listing (address, bytes, mnemonic) for the report
 
 ### 4c. Codegen (`aqlc/codegen_x64.py`)
-- [ ] Stack frame per function, variables in stack slots, temps in fixed registers
-- [ ] Windows x64 ABI: 16-byte alignment, 32-byte shadow space, `RCX RDX R8 R9` / `XMM0–3`, return in `RAX`/`XMM0`
-- [ ] ints, floats, bools, short-circuit `and`/`or`, if/else if/while/for, calls, recursion
-- [ ] Runtime compiled to native too (printing works natively)
-- [ ] `aql build file.aql` → `build/file.exe`
-- [ ] Tests: scalar examples give identical output in both modes (run on Windows)
+- [x] Stack frame per function; variables and temps in stack slots, fixed scratch registers (SPEC "Registers", changed 27 Nov)
+- [x] Windows x64 ABI: 16-byte alignment, 32-byte shadow space, `RCX RDX R8 R9` / `XMM0–3`, return in `RAX`/`XMM0`
+- [x] ints, floats, bools, short-circuit `and`/`or`, if/else if/while/for, calls, recursion
+- [x] Runtime compiled to native too (printing works natively)
+- [x] `aql build file.aql` → `build/file.exe`
+- [x] Tests: scalar examples give identical output in both modes (run on Windows)
 
 **Acceptance:** `hello`, `phases`, `fact`, scalar loop examples print identical output natively.
 

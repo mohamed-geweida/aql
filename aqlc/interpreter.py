@@ -11,6 +11,7 @@ from .ir import TacProgram
 
 HEAP_CELLS = 64 * 1024 * 1024 // 8          # SPEC: 64 MB heap, 8-byte cells
 HEAP_START = 16                             # small addresses are never valid (0 is "null")
+MAX_DEPTH = 100000                          # SPEC "Recursion limit": nested calls below main
 
 
 class Frame:
@@ -99,6 +100,9 @@ def run(prog: TacProgram, check_types: bool = False) -> tuple[bytes, int]:
         elif op == "param":
             params.append(a1)
         elif op == "call":
+            if len(frames) > MAX_DEPTH:              # main + MAX_DEPTH calls already active
+                out += b"runtime error: stack overflow\n"
+                return bytes(out), 1
             fn = prog.functions[ins.a1]
             n = ins.a2
             args = params[len(params) - n:]

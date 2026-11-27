@@ -72,7 +72,7 @@ build/                 generated .exe files (git-ignored)
 ```
 python aql.py run   examples/hello.aql          # interpret
 python aql.py build examples/hello.aql          # -> build/hello.exe
-python aql.py --tokens|--grammar|--first-follow|--ll1-table|--tree|--trace|--slr|--ast|--symbols|--tac [-O0|-O1] file.aql
+python aql.py --tokens|--grammar|--first-follow|--ll1-table|--tree|--trace|--slr|--ast|--symbols|--tac|--asm [-O0|-O1] file.aql
 python -m unittest discover -s tests -v         # all tests
 ```
 
