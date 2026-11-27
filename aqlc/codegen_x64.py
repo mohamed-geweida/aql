@@ -81,6 +81,8 @@ class FunctionGen:
     def load(self, reg: int, x: object) -> None:
         if isinstance(x, float):
             self.a.mov_imm(reg, float_bits(x))
+            off, n, text = self.a.listing[-1]                 # show the float value in --asm
+            self.a.listing[-1] = (off, n, f"{text}  ; {x!r}")
         elif isinstance(x, int):
             self.a.mov_imm(reg, x)
         elif x[0] == "@":

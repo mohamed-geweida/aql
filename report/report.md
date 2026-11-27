@@ -787,13 +787,13 @@ fn:main:
   14000117A  48 89 B5 F0 FF FF FF              mov [rbp-16], rsi
   140001181  48 89 BD E8 FF FF FF              mov [rbp-24], rdi
   140001188  49 89 EE                          mov r14, rbp
-  14000118B  48 B8 00 00 00 00 00 00 24 40     mov rax, 4621819117588971520
+  14000118B  48 B8 00 00 00 00 00 00 24 40     mov rax, 4621819117588971520  ; 10.0
   140001195  48 89 C3                          mov rbx, rax
-  140001198  48 B8 00 00 00 00 00 00 04 40     mov rax, 4612811918334230528
+  140001198  48 B8 00 00 00 00 00 00 04 40     mov rax, 4612811918334230528  ; 2.5
   1400011A2  48 89 C6                          mov rsi, rax
-  1400011A5  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504
+  1400011A5  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504  ; 160.0
   1400011AF  48 89 C7                          mov rdi, rax
-  1400011B2  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504
+  1400011B2  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504  ; 160.0
   1400011BC  66 48 0F 6E C0                    movq xmm0, rax
   1400011C1  E8 26 00 00 00                    call fn:__print_float
   1400011C6  48 C7 C1 0A 00 00 00              mov rcx, 10
@@ -827,7 +827,7 @@ Every module has unit tests (standard library `unittest`). The most important te
 | `tests/test_x64_encoder.py` | 8 |
 | **total** | **101** |
 
-Result of `python -m unittest discover -s tests`: Ran 101 tests in 20.873s OK
+Result of `python -m unittest discover -s tests`: Ran 101 tests in 20.627s OK
 
 (test methods; many of them loop over dozens of programs as sub-tests)
 

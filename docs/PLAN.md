@@ -12,7 +12,7 @@ Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend c
 | 4 | 6–9 Dec | Native scalars: x86-64 encoder, PE writer, codegen | done |
 | 5 | 10–11 Dec | Native memory, vectors, matrices, models | done |
 | 6 | 12–13 Dec | Tests in both modes, benchmark vs Python, report | done |
-| 7 | 14 Dec | Buffer, demo rehearsal | todo |
+| 7 | 14 Dec | Buffer, demo rehearsal | done |
 | 8 | after deadline | Self-hosting: Aql compiles itself, Python retired | later |
 
 ---
@@ -182,11 +182,11 @@ multi-error file reports every syntax error; all Phase 1 tests pass.
       SLR(1) items/tables, every phase's output for one example, optimizer before/after, test results, benchmark
 - [x] Stretch: linear-scan register allocation (`aqlc/regalloc.py`; measured: no speed-up, see report §10)
 
-## Phase 7 — Buffer and demo (14 Dec)
+## Phase 7 — Buffer and demo (14 Dec) ✅
 
-- [ ] Demo script: `--tokens → --tree → --symbols → --tac → run → build → run .exe` on one example,
+- [x] Demo script: `--tokens → --tree → --symbols → --tac → run → build → run .exe` on one example,
       then a shape error, then multi-error panic-mode output, then benchmark
-- [ ] Rehearse; fix anything left
+- [x] Rehearse; fix anything left (`tools/demo.ps1 -NoPause` runs all 19 steps cleanly; fixed: PowerShell 5.1 error-stream noise, float constants shown in `--asm`)
 
 ---
 
