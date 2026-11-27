@@ -4,8 +4,8 @@
 #     aqlc --tree prog.aql        like `python aql.py --tree prog.aql`
 #     aqlc --ast prog.aql         like `python aql.py --ast prog.aql`
 #     aqlc --symbols prog.aql     like `python aql.py --symbols prog.aql` (and the semantic errors)
-#     aqlc --tac -O0 prog.aql     like `python aql.py --tac -O0 prog.aql`
-#     aqlc --tac-all -O0 prog.aql the same plus the code of every runtime routine (for tests)
+#     aqlc --tac prog.aql         like `python aql.py --tac prog.aql` (-O1, optimized; -O0 not)
+#     aqlc --tac-all prog.aql     the same plus the code of every runtime routine (for tests)
 #
 # Output goes to standard output; warnings and errors follow the listing in the standard format
 # (file:line:col: error: message, the source line, a caret). Exit code 1 if there were errors.
@@ -13,11 +13,13 @@
 
 import "lexer.aql"
 import "parser.aql"
+import "floats.aql"
 import "ast.aql"
 import "types.aql"
 import "symtab.aql"
 import "semantic.aql"
 import "ir.aql"
+import "optimize.aql"
 
 RUNTIME_PATH = "runtime/runtime.aql"
 
@@ -61,11 +63,13 @@ load_runtime_ast(g) = {
 MODES = ["--tokens", "--tree", "--ast", "--symbols", "--tac", "--tac-all"]
 
 a = args()
-if len(a) == 3 and (a[0] == "--tac" or a[0] == "--tac-all") and a[1] == "-O0" {
+optimized = true
+if len(a) == 3 and (a[0] == "--tac" or a[0] == "--tac-all") and (a[1] == "-O0" or a[1] == "-O1") {
+    optimized = a[1] == "-O1"
     a = [a[0], a[2]]
 }
 if len(a) != 2 or index_of(MODES, a[0]) < 0 {
-    print("usage: aqlc --tokens|--tree|--ast|--symbols file.aql   or   aqlc --tac -O0 file.aql")
+    print("usage: aqlc --tokens|--tree|--ast|--symbols file.aql   or   aqlc --tac [-O0|-O1] file.aql")
     exit(2)
 }
 mode = a[0]
@@ -93,8 +97,10 @@ if mode == "--tokens" {
             errs = an.errors
             if mode == "--symbols" {
                 print_symbols(an)
-            } else if len(errs) == 0 {                  # --tac -O0 (--tac-all: with the runtime's code)
-                print_tac(generate(an, program), mode == "--tac-all")
+            } else if len(errs) == 0 {                  # --tac (--tac-all: with the runtime's code)
+                tg = generate(an, program)
+                if optimized { optimize(tg) }
+                print_tac(tg, mode == "--tac-all")
             }
         }
     }

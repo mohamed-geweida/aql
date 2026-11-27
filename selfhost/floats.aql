@@ -1,0 +1,488 @@
+# Exact float <-> text conversions, written in Aql (Phase 8e), for constant folding and literals.
+#
+# The Python compiler uses float(text) and repr(x). Both are exact: float(text) gives the double
+# nearest to the decimal number (ties to the even one) and repr(x) gives the shortest decimal text
+# that converts back to x. Getting every digit right needs numbers far bigger than 64 bits
+# (a double's exact value can have 767 digits), so this file has a small "big number" library:
+# a big number is a list of base-10^9 digits ("limbs"), lowest first, never empty.
+#
+# Aql has no built-in to look inside a double, but multiplying by 2.0 or 0.5 is exact, so
+# fl_split scales a double into [2^52, 2^53) and reads its 53 bits off one comparison at a time.
+
+LIMB = 1000000000
+TWO52 = 4503599627370496
+TWO53 = 9007199254740992
+FZERO = 0.0
+INF = 1.0 / FZERO
+NAN = FZERO / FZERO
+
+record Dbl(m, e)         # a positive double m * 2^e: 2^52 <= m < 2^53, or e = -1074 (subnormal)
+
+# ---------- big numbers ----------
+
+no_limbs() = {
+    out = list()
+    if false { append(out, 0) }
+    return out
+}
+
+big_of(n) = {                                           # n >= 0
+    out = no_limbs()
+    append(out, n % LIMB)
+    n = n // LIMB
+    while n > 0 {
+        append(out, n % LIMB)
+        n = n // LIMB
+    }
+    return out
+}
+
+big_trim(a) = {
+    while len(a) > 1 and a[len(a) - 1] == 0 { z = pop(a) }
+    return a
+}
+
+# a * k + d for small k, d (k < 2^32)
+big_mul_add(a, k, d) = {
+    out = no_limbs()
+    carry = d
+    for i in 0..len(a) {
+        v = a[i] * k + carry
+        append(out, v % LIMB)
+        carry = v // LIMB
+    }
+    while carry > 0 {
+        append(out, carry % LIMB)
+        carry = carry // LIMB
+    }
+    return big_trim(out)
+}
+
+big_shl(a, n) = {                                       # a * 2^n
+    while n >= 30 {
+        a = big_mul_add(a, 1073741824, 0)
+        n = n - 30
+    }
+    return big_mul_add(a, shl(1, n), 0)
+}
+
+big_pow5(a, n) = {                                      # a * 5^n
+    while n >= 13 {
+        a = big_mul_add(a, 1220703125, 0)
+        n = n - 13
+    }
+    k = 1
+    for i in 0..n { k = k * 5 }
+    return big_mul_add(a, k, 0)
+}
+
+big_pow10(a, n) = {                                     # a * 10^n
+    while n >= 9 {
+        a = big_mul_add(a, LIMB, 0)
+        n = n - 9
+    }
+    k = 1
+    for i in 0..n { k = k * 10 }
+    return big_mul_add(a, k, 0)
+}
+
+big_cmp(a, b) = {                                       # -1, 0 or 1
+    if len(a) != len(b) {
+        if len(a) < len(b) { return -1 }
+        return 1
+    }
+    i = len(a) - 1
+    while i >= 0 {
+        if a[i] != b[i] {
+            if a[i] < b[i] { return -1 }
+            return 1
+        }
+        i = i - 1
+    }
+    return 0
+}
+
+big_minus(a, b) = {                                     # a - b, a >= b
+    out = no_limbs()
+    borrow = 0
+    for i in 0..len(a) {
+        v = a[i] - borrow
+        if i < len(b) { v = v - b[i] }
+        borrow = 0
+        if v < 0 {
+            v = v + LIMB
+            borrow = 1
+        }
+        append(out, v)
+    }
+    return big_trim(out)
+}
+
+big_plus(a, b) = {
+    out = no_limbs()
+    carry = 0
+    n = len(a)
+    if len(b) > n { n = len(b) }
+    for i in 0..n {
+        v = carry
+        if i < len(a) { v = v + a[i] }
+        if i < len(b) { v = v + b[i] }
+        append(out, v % LIMB)
+        carry = v // LIMB
+    }
+    if carry > 0 { append(out, carry) }
+    return out
+}
+
+big_from_text(s) = {                                    # decimal digits -> big number
+    a = big_of(0)
+    for i in 0..len(s) { a = big_mul_add(a, 10, s[i] - 48) }
+    return a
+}
+
+big_text(a) = {                                         # big number -> decimal digits
+    i = len(a) - 1
+    out = str(a[i])
+    i = i - 1
+    while i >= 0 {
+        t = str(a[i])
+        while len(t) < 9 { t = "0" + t }
+        out = out + t
+        i = i - 1
+    }
+    return out
+}
+
+# ---------- looking inside a double ----------
+
+fl_split(x) = {                                         # x positive and finite
+    y = x
+    e = 0
+    while y >= 9007199254740992.0 {
+        y = y * 0.5
+        e = e + 1
+    }
+    while y < 4503599627370496.0 and e > -1074 {
+        y = y * 2.0
+        e = e - 1
+    }
+    m = 0                                               # y is now a whole number below 2^53
+    b = 52
+    while b >= 0 {
+        p = m + shl(1, b)
+        if p + 0.0 <= y { m = p }
+        b = b - 1
+    }
+    return Dbl(m, e)
+}
+
+fl_join(m, e) = {                                       # m * 2^e, which must be exact (or overflow)
+    y = m + 0.0
+    while e > 0 {
+        y = y * 2.0
+        e = e - 1
+    }
+    while e < 0 {
+        y = y * 0.5
+        e = e + 1
+    }
+    return y
+}
+
+# ---------- text -> double (like Python's float(text)) ----------
+
+# the double nearest to digits * 10^k (ties to an even last bit); digits has no leading zeros
+fl_decimal(digits, k) = {
+    if len(digits) == 0 { return 0.0 }
+    top = len(digits) + k - 1                           # the power of ten of the first digit
+    if top > 309 { return INF }
+    if top < -325 { return 0.0 }
+    n = big_from_text(digits)
+    d = big_of(1)
+    if k >= 0 {
+        n = big_pow10(n, k)
+    } else {
+        d = big_pow10(d, -k)
+    }
+    # find s with 2^52 <= n * 2^s / d < 2^53 (or s = 1074 for the smallest numbers)
+    s = 52 - top * 33219 // 10000
+    if s > 1074 { s = 1074 }
+    a = n
+    b = d
+    looking = true
+    while looking {
+        a = n
+        b = d
+        if s > 0 { a = big_shl(n, s) }
+        if s < 0 { b = big_shl(d, -s) }
+        if s < 1074 and big_cmp(a, big_shl(b, 52)) < 0 {
+            s = s + 1
+        } else if big_cmp(a, big_shl(b, 53)) >= 0 {
+            s = s - 1
+        } else {
+            looking = false
+        }
+    }
+    # q = a // b, one bit at a time (long division in base 2)
+    parts = list()
+    append(parts, b)
+    for i in 1..53 { append(parts, big_plus(parts[i - 1], parts[i - 1])) }
+    q = 0
+    rest = a
+    i = 52
+    while i >= 0 {
+        if big_cmp(parts[i], rest) <= 0 {
+            rest = big_minus(rest, parts[i])
+            q = q + shl(1, i)
+        }
+        i = i - 1
+    }
+    c = big_cmp(big_plus(rest, rest), b)                # the rest against half of b: round
+    if c > 0 or (c == 0 and band(q, 1) == 1) { q = q + 1 }
+    e = -s
+    if q == TWO53 {
+        q = TWO52
+        e = e + 1
+    }
+    if e > 971 { return INF }
+    return fl_join(q, e)
+}
+
+# float(text) for "12.5", "007.25", "1e+20", "-2.5e-07", "inf", "-inf", "nan"
+fl_parse(text) = {
+    neg = len(text) > 0 and text[0] == 45
+    s = text
+    if neg { s = substr(text, 1, len(text)) }
+    if s == "inf" or s == "nan" {
+        v = NAN
+        if s == "inf" { v = INF }
+        if neg { return -v }
+        return v
+    }
+    digits = ""
+    frac = 0
+    seen_point = false
+    i = 0
+    while i < len(s) and s[i] != 101 {                  # up to "e"
+        c = s[i]
+        if c == 46 {
+            seen_point = true
+        } else {
+            if len(digits) > 0 or c != 48 { digits = digits + chr(c) }
+            if seen_point { frac = frac + 1 }
+        }
+        i = i + 1
+    }
+    ex = 0
+    if i < len(s) {
+        i = i + 1
+        exp_neg = s[i] == 45
+        if s[i] == 45 or s[i] == 43 { i = i + 1 }
+        while i < len(s) {
+            ex = ex * 10 + s[i] - 48
+            i = i + 1
+        }
+        if exp_neg { ex = -ex }
+    }
+    v = fl_decimal(digits, ex - frac)
+    if neg { return -v }
+    return v
+}
+
+int_of(text) = {                                        # "-123" -> -123 (also the smallest int)
+    neg = text[0] == 45
+    i = 0
+    if neg { i = 1 }
+    n = 0
+    while i < len(text) {
+        if neg {
+            n = n * 10 - (text[i] - 48)
+        } else {
+            n = n * 10 + (text[i] - 48)
+        }
+        i = i + 1
+    }
+    return n
+}
+
+# ---------- double -> text (like Python's repr(x)) ----------
+
+fl_zeros(n) = {
+    out = ""
+    for i in 0..n { out = out + "0" }
+    return out
+}
+
+# sig: digits without leading or trailing zeros; e: the power of ten of its first digit
+fl_format(sig, e) = {
+    if e >= -4 and e < 16 {
+        if e < 0 { return "0." + fl_zeros(-e - 1) + sig }
+        if len(sig) <= e + 1 { return sig + fl_zeros(e + 1 - len(sig)) + ".0" }
+        return substr(sig, 0, e + 1) + "." + substr(sig, e + 1, len(sig))
+    }
+    mant = substr(sig, 0, 1)
+    if len(sig) > 1 { mant = mant + "." + substr(sig, 1, len(sig)) }
+    esign = "+"
+    if e < 0 { esign = "-" }
+    ae = e
+    if ae < 0 { ae = -ae }
+    et = str(ae)
+    if len(et) < 2 { et = "0" + et }
+    return mant + "e" + esign + et
+}
+
+# does c * 10^t lie between lo * 2^p and hi * 2^p (ends included when closed)?
+fl_inside(c, t, lo, hi, p, closed) = {
+    v = big_of(c)
+    lb = big_of(lo)
+    hb = big_of(hi)
+    if t >= 0 {
+        v = big_pow10(v, t)
+    } else {
+        lb = big_pow10(lb, -t)
+        hb = big_pow10(hb, -t)
+    }
+    if p >= 0 {
+        lb = big_shl(lb, p)
+        hb = big_shl(hb, p)
+    } else {
+        v = big_shl(v, -p)
+    }
+    below = big_cmp(v, lb)
+    above = big_cmp(v, hb)
+    if closed { return below >= 0 and above <= 0 }
+    return below > 0 and above < 0
+}
+
+fl_show(c, t) = {                                       # c * 10^t as text
+    s = str(c)
+    while s[len(s) - 1] == 48 {
+        s = substr(s, 0, len(s) - 1)
+        t = t + 1
+    }
+    return fl_format(s, t + len(s) - 1)
+}
+
+fl_repr(x) = {
+    if x != x { return "nan" }
+    if x == INF { return "inf" }
+    if x == -INF { return "-inf" }
+    if x == 0.0 {
+        if 1.0 / x < 0.0 { return "-0.0" }
+        return "0.0"
+    }
+    sign = ""
+    if x < 0.0 {
+        sign = "-"
+        x = -x
+    }
+    p = fl_split(x)
+    m = p.m
+    e = p.e
+    # the exact value of x is ds * 10^t
+    t = 0
+    if e >= 0 {
+        ds = big_text(big_shl(big_of(m), e))
+    } else {
+        ds = big_text(big_pow5(big_of(m), -e))
+        t = e
+    }
+    while ds[len(ds) - 1] == 48 {
+        ds = substr(ds, 0, len(ds) - 1)
+        t = t + 1
+    }
+    # the numbers that convert back to x, in units of 2^(e-2): from 4m - 2 to 4m + 2
+    # (from 4m - 1 just above a power of two); the ends count only when m is even
+    lo = 4 * m - 2
+    if m == TWO52 and e > -1074 { lo = 4 * m - 1 }
+    hi = 4 * m + 2
+    closed = band(m, 1) == 0
+    # the shortest: try 1, 2, 3, ... digits, rounded correctly, and else the other neighbour
+    total = len(ds)
+    for n in 1..total {
+        c = int_of(substr(ds, 0, n))
+        tn = t + total - n
+        r = ds[n]
+        up = r > 53
+        if r == 53 {
+            up = band(c, 1) == 1
+            for j in n + 1..total {
+                if ds[j] != 48 { up = true }
+            }
+        }
+        near = c
+        far = c + 1
+        if up {
+            near = c + 1
+            far = c
+        }
+        if fl_inside(near, tn, lo, hi, e - 2, closed) { return sign + fl_show(near, tn) }
+        if fl_inside(far, tn, lo, hi, e - 2, closed) { return sign + fl_show(far, tn) }
+    }
+    return sign + fl_show(int_of(ds), t)
+}
+
+# a float value as a TAC operand: inf and nan get a "#" (see optimize.aql)
+fl_operand(x) = {
+    if x != x or x == INF or x == -INF { return "#" + fl_repr(x) }
+    return fl_repr(x)
+}
+
+# ---------- the two folds that need the bits ----------
+
+# float -> int like the CPU's cvttsd2si: toward zero; nan or out of range -> the smallest int
+fl_trunc(x) = {
+    if x != x or x >= 9223372036854775808.0 or x < -9223372036854775808.0 { return -9223372036854775807 - 1 }
+    if x == 0.0 { return 0 }
+    a = x
+    if x < 0.0 { a = -x }
+    p = fl_split(a)
+    v = 0
+    if p.e >= 0 {
+        v = shl(p.m, p.e)
+    } else if p.e > -53 {
+        v = shr(p.m, -p.e)
+    }
+    if x < 0.0 { return -v }
+    return v
+}
+
+# the square root, correctly rounded (like sqrtsd); negative -> nan
+fl_sqrt(x) = {
+    if x != x or x < 0.0 { return NAN }
+    if x == 0.0 or x == INF { return x }
+    p = fl_split(x)
+    m = p.m
+    e = p.e
+    while m < TWO52 {                                   # subnormal: make m normal, keep e even later
+        m = m * 4
+        e = e - 2
+    }
+    if band(e, 1) != 0 {
+        m = m * 2
+        e = e - 1
+    }
+    # q = the whole part of sqrt(m * 2^56), one bit at a time; 2^54 <= q < 2^55
+    goal = big_shl(big_of(m), 56)
+    q = 0
+    square = big_of(0)
+    b = 54
+    while b >= 0 {
+        trial = big_plus(big_plus(square, big_shl(big_of(q), b + 1)), big_shl(big_of(1), 2 * b))
+        if big_cmp(trial, goal) <= 0 {
+            q = q + shl(1, b)
+            square = trial
+        }
+        b = b - 1
+    }
+    exact = big_cmp(square, goal) == 0
+    low = band(q, 3)                                    # drop 2 bits: round to 53 bits
+    q = shr(q, 2)
+    if low > 2 or (low == 2 and (not exact or band(q, 1) == 1)) { q = q + 1 }
+    ie = (e - 56) // 2 + 2
+    if q == TWO53 {
+        q = TWO52
+        ie = ie + 1
+    }
+    return fl_join(q, ie)
+}

@@ -3,7 +3,8 @@
 # A translation of aqlc/ir.py: the same quadruples, temporaries, labels and runtime calls, in the
 # same order, so `aqlc --tac -O0` prints exactly what `aql --tac -O0` prints. Operands are strings:
 # variables, temporaries t1 t2 ..., `@name` for a global read in a function, int constants ("60")
-# and float constants already in Python's repr form ("10.0", "-1.0"); "" means "none".
+# and float constants already in Python's repr form ("10.0", "-1.0"; "#inf" "#-inf" "#nan" for
+# inf, -inf, nan, since a variable may be called inf); "" means "none".
 # Needs every earlier selfhost library imported first.
 
 record Instr(op, a1, a2, res)
@@ -252,7 +253,7 @@ copied(g, e) = {
 gen_expr(g, e) = {
     k = e.kind
     if k == "Num" {
-        if e.isfloat { return float_repr(e.text) }
+        if e.isfloat { return fl_operand(fl_parse(e.text)) }
         return lit(e.ival)
     }
     if k == "Bool" {
@@ -786,11 +787,16 @@ index_of_spec(tg, spec) = {
 
 # ---------- printing (like format_tac) ----------
 
+untag(x) = {
+    if len(x) > 0 and x[0] == 35 { return substr(x, 1, len(x)) }
+    return x
+}
+
 instr_text(ins) = {
     op = ins.op
     r = ins.res
-    a1 = ins.a1
-    a2 = ins.a2
+    a1 = untag(ins.a1)
+    a2 = untag(ins.a2)
     if op == "=" { return r + " = " + a1 }
     if (substr(op, 0, 1) == "i" or substr(op, 0, 1) == "f") and index_of(ARITH_OPS, substr(op, 1, len(op))) >= 0 {
         return r + " = " + a1 + " " + substr(op, 1, len(op)) + " " + a2

@@ -1,0 +1,314 @@
+# The optimizer (-O1) written in Aql (Phase 8e): a port of aqlc/optimize.py.
+#
+# Local optimizations on basic blocks, repeated until nothing changes:
+# 1. constant propagation + folding inside each block (exact: floats go through floats.aql);
+# 2. dead code: unreachable code, temporaries nobody reads, useless gotos and labels;
+# 3. copy merging: `t3 = a + b; x = t3` (t3 read once) becomes `x = a + b`.
+#
+# Operands are text. A constant starts with a digit or "-"; the float values inf, -inf and nan
+# are written "#inf", "#-inf", "#nan" inside the compiler (a variable may be called inf) and
+# printed without the "#".
+
+# Needs every earlier selfhost library imported first.
+
+BINARY_OPS = ["i+", "i-", "i*", "i//", "i%", "f+", "f-", "f*", "f/", "ishl", "ishr", "iand", "ior", "ixor",
+              "i<", "i<=", "i>", "i>=", "i==", "i!=", "f<", "f<=", "f>", "f>=", "f==", "f!="]
+UNARY_OPS = ["ineg", "fneg", "not", "itof", "ftoi", "sqrt"]
+
+is_const(x) = len(x) > 0 and (x[0] == 35 or x[0] == 45 or (x[0] >= 48 and x[0] <= 57))
+
+is_pure(op) = index_of(BINARY_OPS, op) >= 0 or index_of(UNARY_OPS, op) >= 0 or op == "=" or op == "load" or op == "loadi"
+
+fl_value(s) = {
+    if s[0] == 35 { return fl_parse(substr(s, 1, len(s))) }
+    return fl_parse(s)
+}
+
+truth(b) = {
+    if b { return "1" }
+    return "0"
+}
+
+fold_binary(op, a, b) = {
+    if op[0] == 102 {                                   # "f..."
+        x = fl_value(a)
+        y = fl_value(b)
+        if op == "f+" { return fl_operand(x + y) }
+        if op == "f-" { return fl_operand(x - y) }
+        if op == "f*" { return fl_operand(x * y) }
+        if op == "f/" { return fl_operand(x / y) }
+        if op == "f<" { return truth(x < y) }
+        if op == "f<=" { return truth(x <= y) }
+        if op == "f>" { return truth(x > y) }
+        if op == "f>=" { return truth(x >= y) }
+        if op == "f==" { return truth(x == y) }
+        return truth(x != y)
+    }
+    i = int_of(a)
+    j = int_of(b)
+    if op == "i+" { return str(i + j) }
+    if op == "i-" { return str(i - j) }
+    if op == "i*" { return str(i * j) }
+    if op == "i//" { return str(i // j) }
+    if op == "i%" { return str(i % j) }
+    if op == "ishl" { return str(shl(i, j)) }
+    if op == "ishr" { return str(shr(i, j)) }
+    if op == "iand" { return str(band(i, j)) }
+    if op == "ior" { return str(bor(i, j)) }
+    if op == "ixor" { return str(bxor(i, j)) }
+    if op == "i<" { return truth(i < j) }
+    if op == "i<=" { return truth(i <= j) }
+    if op == "i>" { return truth(i > j) }
+    if op == "i>=" { return truth(i >= j) }
+    if op == "i==" { return truth(i == j) }
+    return truth(i != j)
+}
+
+fold_unary(op, a) = {
+    if op == "ineg" { return str(-int_of(a)) }
+    if op == "not" { return str(1 - int_of(a)) }
+    if op == "itof" { return fl_operand(int_of(a) + 0.0) }
+    if op == "fneg" { return fl_operand(-fl_value(a)) }
+    if op == "ftoi" { return str(fl_trunc(fl_value(a))) }
+    return fl_operand(fl_sqrt(fl_value(a)))
+}
+
+# ---------- a small hash table: name -> count ----------
+
+record Counter(keys, vals)
+
+new_counter(size) = {
+    n = 16
+    while n < size { n = n * 2 }
+    keys = list()
+    vals = list()
+    for i in 0..n {
+        ks = list()
+        vs = list()
+        if false {
+            append(ks, "")
+            append(vs, 0)
+        }
+        append(keys, ks)
+        append(vals, vs)
+    }
+    return Counter(keys, vals)
+}
+
+slot_of(ct, name) = {
+    h = 0
+    mask = len(ct.keys) - 1
+    for i in 0..len(name) { h = band(h * 31 + name[i], mask) }
+    return h
+}
+
+times_seen(ct, name) = {
+    h = slot_of(ct, name)
+    ks = ct.keys[h]
+    for i in 0..len(ks) {
+        if ks[i] == name { return ct.vals[h][i] }
+    }
+    return 0
+}
+
+bump(ct, name) = {
+    h = slot_of(ct, name)
+    ks = ct.keys[h]
+    vs = ct.vals[h]
+    for i in 0..len(ks) {
+        if ks[i] == name {
+            vs[i] = vs[i] + 1
+            return 0
+        }
+    }
+    append(ks, name)
+    append(vs, 1)
+    return 0
+}
+
+temp_counter(fn) = {
+    ct = new_counter(len(fn.temps))
+    for i in 0..len(fn.temps) { z = bump(ct, fn.temps[i]) }
+    return ct
+}
+
+# ---------- the passes ----------
+
+fold_and_propagate(fn) = {
+    changed = false
+    out = list()
+    if false { append(out, fn.code[0]) }
+    blocks = basic_blocks(fn.code)
+    for bi in 0..len(blocks) {
+        blk = blocks[bi]
+        env_names = empty_strs()                         # variable -> known constant ("" = forgotten)
+        env_vals = empty_strs()
+        for k in 0..len(blk) {
+            ins = blk[k]
+            op = ins.op
+            if op != "label" and op != "goto" and op != "call" {
+                at = index_of(env_names, ins.a1)
+                if ins.a1 != "" and at >= 0 {
+                    ins.a1 = env_vals[at]
+                    changed = true
+                }
+                at = index_of(env_names, ins.a2)
+                if ins.a2 != "" and at >= 0 {
+                    ins.a2 = env_vals[at]
+                    changed = true
+                }
+            }
+            keep = true
+            if index_of(BINARY_OPS, op) >= 0 and is_const(ins.a1) and is_const(ins.a2) {
+                if not ((op == "i//" or op == "i%") and ins.a2 == "0") {
+                    ins.a1 = fold_binary(op, ins.a1, ins.a2)
+                    ins.op = "="
+                    ins.a2 = ""
+                    changed = true
+                }
+            } else if index_of(UNARY_OPS, op) >= 0 and is_const(ins.a1) {
+                ins.a1 = fold_unary(op, ins.a1)
+                ins.op = "="
+                changed = true
+            } else if op == "iffalse" and is_const(ins.a1) {
+                changed = true
+                if int_of(ins.a1) != 0 {
+                    keep = false                        # never jumps: drop it
+                } else {
+                    ins.op = "goto"
+                    ins.a1 = ""
+                }
+            }
+            if keep {
+                if ins.res != "" and ins.op != "label" and ins.op != "goto" and ins.op != "iffalse" {
+                    at = index_of(env_names, ins.res)
+                    if at >= 0 { env_names[at] = "" }
+                    if ins.op == "=" and is_const(ins.a1) {
+                        append(env_names, ins.res)
+                        append(env_vals, ins.a1)
+                    }
+                }
+                append(out, ins)
+            }
+        }
+    }
+    fn.code = out
+    return changed
+}
+
+remove_unreachable(fn) = {
+    code = fn.code
+    out = list()
+    if false { append(out, code[0]) }
+    dead = false
+    for i in 0..len(code) {
+        ins = code[i]
+        if ins.op == "label" { dead = false }
+        if not dead { append(out, ins) }
+        if ins.op == "goto" or ins.op == "return" or ins.op == "exit" { dead = true }
+    }
+    kept = list()
+    if false { append(kept, code[0]) }
+    for i in 0..len(out) {
+        ins = out[i]
+        jump_to_next = false
+        if ins.op == "goto" and i + 1 < len(out) {
+            jump_to_next = out[i + 1].op == "label" and out[i + 1].res == ins.res
+        }
+        if not jump_to_next { append(kept, ins) }
+    }
+    targets = new_counter(len(kept))
+    for i in 0..len(kept) {
+        if kept[i].op == "goto" or kept[i].op == "iffalse" { z = bump(targets, kept[i].res) }
+    }
+    final = list()
+    if false { append(final, code[0]) }
+    for i in 0..len(kept) {
+        if kept[i].op != "label" or times_seen(targets, kept[i].res) > 0 { append(final, kept[i]) }
+    }
+    changed = len(final) != len(code)
+    fn.code = final
+    return changed
+}
+
+use_counts(fn) = {
+    code = fn.code
+    ct = new_counter(len(code))
+    for i in 0..len(code) {
+        ins = code[i]
+        if ins.op != "label" and ins.op != "goto" and ins.op != "call" {
+            if ins.a1 != "" and not is_const(ins.a1) { z = bump(ct, ins.a1) }
+            if ins.a2 != "" and not is_const(ins.a2) { z = bump(ct, ins.a2) }
+        }
+    }
+    return ct
+}
+
+remove_dead_temps(fn) = {
+    counts = use_counts(fn)
+    temps = temp_counter(fn)
+    changed = false
+    out = list()
+    if false { append(out, fn.code[0]) }
+    for i in 0..len(fn.code) {
+        ins = fn.code[i]
+        keep = true
+        if ins.res != "" and times_seen(temps, ins.res) > 0 and times_seen(counts, ins.res) == 0 {
+            if is_pure(ins.op) {
+                changed = true
+                keep = false
+            } else if ins.op == "call" {
+                ins.res = ""
+                changed = true
+            }
+        }
+        if keep { append(out, ins) }
+    }
+    fn.code = out
+    return changed
+}
+
+merge_copies(fn) = {
+    counts = use_counts(fn)
+    temps = temp_counter(fn)
+    code = fn.code
+    out = list()
+    if false { append(out, code[0]) }
+    changed = false
+    i = 0
+    while i < len(code) {
+        ins = code[i]
+        merged = false
+        if i + 1 < len(code) {
+            nxt = code[i + 1]
+            if nxt.op == "=" and nxt.a1 == ins.res and ins.res != "" and times_seen(temps, ins.res) > 0
+                and times_seen(counts, ins.res) == 1 and (is_pure(ins.op) or ins.op == "call") {
+                ins.res = nxt.res
+                append(out, ins)
+                changed = true
+                merged = true
+                i = i + 2
+            }
+        }
+        if not merged {
+            append(out, ins)
+            i = i + 1
+        }
+    }
+    fn.code = out
+    return changed
+}
+
+optimize_function(fn) = {
+    changed = true
+    while changed {
+        changed = fold_and_propagate(fn)
+        changed = remove_unreachable(fn) or changed
+        changed = remove_dead_temps(fn) or changed
+        changed = merge_copies(fn) or changed
+    }
+}
+
+optimize(tg) = {
+    for i in 0..len(tg.fns) { optimize_function(tg.fns[i]) }
+}

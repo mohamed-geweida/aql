@@ -8,7 +8,7 @@
 #   a, b, c, d      one child each (a list of 0 or 1 nodes: Aql has no "none")
 #   xs, ys          child lists
 # format_node prints exactly like ast_nodes.format_ast (`--ast`).
-# Needs lexer.aql (Token, Diag, pyrepr) and parser.aql (Node, EPS) imported first.
+# Needs lexer.aql (Token, Diag, pyrepr), parser.aql (Node, EPS) and floats.aql imported first.
 
 record N(kind, line, col, name, op, text, ival, isfloat, flag, strs, a, b, c, d, xs, ys, id, last)
 
@@ -63,42 +63,8 @@ unescape(lexeme) = {
     return out
 }
 
-zeros(k) = {
-    s = ""
-    for i in 0..k { s = s + "0" }
-    return s
-}
-
-# Python's repr() of float(literal) for a literal `digits.digits`: the shortest digits, fixed
-# notation for exponents -4..15, otherwise 1.5e+16 / 1e-05.
-# shortcut: exact for literals with at most 15 significant digits (all floats round-trip there);
-# longer literals keep their digits instead of Python's rounded shortest form.
-float_repr(lexeme) = {
-    point = 0
-    while lexeme[point] != 46 { point = point + 1 }
-    digits = substr(lexeme, 0, point) + substr(lexeme, point + 1, len(lexeme))
-    z = 0
-    while z < len(digits) and digits[z] == 48 { z = z + 1 }
-    if z == len(digits) { return "0.0" }
-    last = len(digits)
-    while digits[last - 1] == 48 { last = last - 1 }
-    sig = substr(digits, z, last)
-    e = point - 1 - z                                   # the power of ten of the first significant digit
-    if e >= -4 and e < 16 {
-        if e < 0 { return "0." + zeros(-e - 1) + sig }
-        if len(sig) <= e + 1 { return sig + zeros(e + 1 - len(sig)) + ".0" }
-        return substr(sig, 0, e + 1) + "." + substr(sig, e + 1, len(sig))
-    }
-    mant = substr(sig, 0, 1)
-    if len(sig) > 1 { mant = mant + "." + substr(sig, 1, len(sig)) }
-    esign = "+"
-    if e < 0 { esign = "-" }
-    ae = e
-    if ae < 0 { ae = -ae }
-    ex = str(ae)
-    if len(ex) < 2 { ex = "0" + ex }
-    return mant + "e" + esign + ex
-}
+# Python's repr() of float(literal), exactly (floats.aql).
+float_repr(lexeme) = fl_repr(fl_parse(lexeme))
 
 # ---------- conversion (one function per non-terminal, like Converter in ast_nodes.py) ----------
 

@@ -2,7 +2,10 @@
 the Python compiler prints: --tokens like aqlc/lexer.py, --tree like aqlc/ll1_parser.py, and the
 same lexical/syntax errors in the standard format."""
 import glob
+import math
 import os
+import random
+import struct
 import subprocess
 import sys
 import unittest
@@ -52,11 +55,74 @@ return
 AST_CASES = b'''f(x + 1, y) = 2
 record R(a, b.c, 3)
 floats = [0.0, 10.0, 2.50, 007.25, 0.00001, 0.0001, 0.000123, 1234567890123456.0, 10000000000000000.0]
-more = [100000000000000000000.0, 123456789012345.0, 3.14159, 0.5]
+more = [100000000000000000000.0, 123456789012345.0, 3.14159, 0.5, 0.1000000000000000055511151231257827021181583404541015625]
+huge = [123456789.123456789123, 0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000247]
 s = ["tab\\n", "q'uote", "d\\"q", "both'\\"", "back\\\\slash"]
 g(v) = v |> h(2) |> k
 m[0:2, ::-1] = v[1:]
 '''
+
+# Constant folding on purpose: inf/nan results (and variables called inf and nan), -0.0, shortest
+# float text, int wrap-around, floor division, bits, comparisons, and `5 // 0` (never folded).
+FOLDS = b"""inf = 3
+nan = inf + 1
+a = 1.0 / 0.0
+b = 0.0 / 0.0
+c = -a
+d = -0.0
+e = 0.1 + 0.2
+f = 1.0 / 3.0
+g = 9223372036854775807 + 1
+h = -7 // 2
+k = -7 % 3
+m = shl(1, 70) + shr(-16, 2) + band(12, 10) + bor(12, 10) + bxor(12, 10)
+n = 2 < 3 and 2.5 >= 1.0 and not (a != a)
+p = b == b
+q = 100000000000000000000.0 * 3.0
+r = 0.000001 / 7.0 + 123456789.123456789
+s = inf * 2 + nan
+t = 5 // 0
+print(a, b, c, d, e, f, g, h, k, m, n, p, q, r, s, t)
+"""
+
+# selfhost/floats.aql on its own: float(text), repr(x), sqrt and float -> int, one line per input.
+FLOATS_DRIVER = b"""import "../../selfhost/floats.aql"
+text = read_file(args()[0])
+start = 0
+for i in 0..len(text) {
+    if text[i] == 10 {
+        x = fl_parse(substr(text, start, i))
+        start = i + 1
+        print(fl_repr(x) + " " + fl_repr(fl_sqrt(x)) + " " + str(fl_trunc(x)))
+    }
+}
+"""
+
+SELFHOST_FILES = ("lexer", "parser", "floats", "ast", "types", "symtab", "semantic", "ir", "optimize", "aqlc")
+
+
+def float_inputs() -> list[str]:
+    """Hard cases (ties, subnormals, the largest double, overflow, long literals) and random doubles."""
+    out = ["0.1", "0.3", "1e+16", "1e+22", "1e+23", "5e-324", "2.4e-324", "2.5e-324", "2.2250738585072014e-308",
+           "2.225073858507201e-308", "1.7976931348623157e+308", "1.7976931348623159e+308", "1.8e308", "0.0",
+           "-0.0", "inf", "-inf", "nan", "-2.5", "9007199254740993.0", "9007199254740995.0", "007.25", "1e-05",
+           "9223372036854775807.0", "-9223372036854775808.0", "0." + "0" * 330 + "247", "1" + "0" * 400 + ".0",
+           "0.1000000000000000055511151231257827021181583404541015625", "123.456e-3"]
+    rng = random.Random(7)
+    for _ in range(300):
+        x = struct.unpack("<d", struct.pack("<Q", rng.getrandbits(64)))[0]
+        if math.isfinite(x):
+            out.append(repr(x))
+        out.append(repr(rng.uniform(-1000, 1000)))
+        d = "".join(rng.choice("0123456789") for _ in range(rng.randint(1, 30)))
+        out.append(d[:3] + "." + d[3:] + "e" + str(rng.randint(-330, 310)))
+    return out
+
+
+def python_float_line(text: str) -> str:
+    x = float(text)
+    trunc = -2 ** 63 if x != x or x >= 2.0 ** 63 or x < -2.0 ** 63 else int(x)
+    return f"{x!r} {(math.nan if x < 0 else math.sqrt(x))!r} {trunc}"
 
 
 def compile_driver():
@@ -121,7 +187,8 @@ class TestSelfHosted(unittest.TestCase):
         cls.exe = os.path.join(BUILD, "aqlc.exe")
         build_exe(cls.tac, cls.exe)
         cls.extra = {}
-        for name, data in (("tricky.aql", TRICKY), ("broken.aql", BROKEN), ("ast_cases.aql", AST_CASES)):
+        for name, data in (("tricky.aql", TRICKY), ("broken.aql", BROKEN), ("ast_cases.aql", AST_CASES),
+                           ("folds.aql", FOLDS)):
             path = os.path.join(BUILD, name)
             with open(path, "wb") as fh:
                 fh.write(data)
@@ -141,7 +208,8 @@ class TestSelfHosted(unittest.TestCase):
         out = sorted(glob.glob(os.path.join(ROOT, "examples", "**", "*.aql"), recursive=True))
         out += sorted(glob.glob(os.path.join(ROOT, "tests", "programs", "*.aql")))
         out += [os.path.join(ROOT, "runtime", "runtime.aql")]
-        out += [os.path.join(ROOT, "selfhost", f) for f in ("lexer.aql", "parser.aql", "ast.aql", "types.aql", "symtab.aql")]
+        # (not semantic/ir.aql: their --tree is over 20 MB of text, and the heap never frees)
+        out += [os.path.join(ROOT, "selfhost", f + ".aql") for f in ("lexer", "parser", "floats", "ast", "types", "symtab", "optimize")]
         return out + list(self.extra.values())
 
     def test_tokens(self):
@@ -189,42 +257,70 @@ class TestSelfHosted(unittest.TestCase):
             self.assertFalse(s.provisional, s.scope.name)
             self.assertEqual([t for t in s.types.values() if t.kind in ("unknown", "error")], [], s.scope.name)
 
-    def tac_all(self, path: str) -> str:
+    def tac_all(self, path: str, opt: str) -> str:
         """What the Python compiler generates for `path`: every function, runtime included."""
         tokens, errors, smap = load_program(path)
         program, _ = build_ast(parse(tokens)[0])
         an = Analyzer(program, load_runtime(), smap.where)
         an.run()
-        return format_tac(generate(program, an, smap.real_line), include_runtime=True) + "\n"
+        tac = generate(program, an, smap.real_line)
+        if opt == "-O1":
+            optimize(tac)
+        return format_tac(tac, include_runtime=True) + "\n"
 
     def test_tac(self):
-        """--tac -O0, and the full code of every runtime routine (--tac-all), on every program."""
+        """--tac at -O0 and -O1, and the full code of every runtime routine (--tac-all), on every program."""
         files = sorted(glob.glob(os.path.join(ROOT, "examples", "*.aql")))
-        files += sorted(glob.glob(os.path.join(ROOT, "tests", "programs", "*.aql")))
+        files += sorted(glob.glob(os.path.join(ROOT, "tests", "programs", "*.aql"))) + [self.extra["folds.aql"]]
         for path in files:
             rel = os.path.relpath(path, ROOT).replace("\\", "/")
-            with self.subTest(path=rel):
-                r = subprocess.run([self.exe, "--tac-all", "-O0", rel], capture_output=True, cwd=ROOT, timeout=120)
-                self.assertEqual(r.stdout.decode("utf-8"), self.tac_all(path))
-                py = subprocess.run([sys.executable, "aql.py", "--tac", "-O0", rel], capture_output=True, cwd=ROOT)
-                r = subprocess.run([self.exe, "--tac", "-O0", rel], capture_output=True, cwd=ROOT, timeout=120)
-                self.assertEqual(r.stdout, py.stdout.replace(b"\r\n", b"\n"))
+            for opt in ("-O0", "-O1"):
+                with self.subTest(path=rel, opt=opt):
+                    r = subprocess.run([self.exe, "--tac-all", opt, rel], capture_output=True, cwd=ROOT, timeout=120)
+                    self.assertEqual(r.stdout.decode("utf-8"), self.tac_all(path, opt))
+                    py = subprocess.run([sys.executable, "aql.py", "--tac", opt, rel], capture_output=True, cwd=ROOT)
+                    r = subprocess.run([self.exe, "--tac", opt, rel], capture_output=True, cwd=ROOT, timeout=120)
+                    self.assertEqual(r.stdout, py.stdout.replace(b"\r\n", b"\n"))
+
+    def test_float_conversions(self):
+        """floats.aql against Python's float(), repr(), math.sqrt and int(), on hard and random values."""
+        driver = os.path.join(BUILD, "floats_driver.aql")
+        with open(driver, "wb") as fh:
+            fh.write(FLOATS_DRIVER)
+        tokens, errors, smap = load_program(driver)
+        program, _ = build_ast(parse(tokens)[0])
+        an = Analyzer(program, load_runtime(), smap.where)
+        self.assertEqual(an.run().errors, [])
+        tac = generate(program, an, smap.real_line)
+        optimize(tac)
+        exe = os.path.join(BUILD, "floats.exe")
+        build_exe(tac, exe)
+        inputs = float_inputs()
+        data = os.path.join(BUILD, "floats.txt")
+        with open(data, "w", encoding="utf-8", newline="") as fh:
+            fh.write("\n".join(inputs) + "\n")
+        r = subprocess.run([exe, data], capture_output=True, timeout=120)
+        got = r.stdout.decode("utf-8").splitlines()
+        self.assertEqual(len(got), len(inputs))
+        for text, line in zip(inputs, got):
+            self.assertEqual(line, python_float_line(text), text)
 
     def test_compiles_itself(self):
         """The self-hosted compiler's own source (its files joined, imports removed): same symbols
-        and the same complete TAC (about 53,000 lines) as the Python compiler."""
+        and the same complete TAC (about 60,000 lines), unoptimized and optimized, as the Python compiler."""
         flat = os.path.join(BUILD, "aqlc_flat.aql")
         with open(flat, "w", encoding="utf-8", newline="") as out:
-            for name in ("lexer", "parser", "ast", "types", "symtab", "semantic", "ir", "aqlc"):
+            for name in SELFHOST_FILES:
                 with open(os.path.join(ROOT, "selfhost", name + ".aql"), encoding="utf-8", newline="") as fh:
                     out.writelines(line for line in fh if not line.startswith('import "'))
                 out.write("\n")
         self.check("--symbols", flat)
         rel = os.path.relpath(flat, ROOT).replace("\\", "/")
-        r = subprocess.run([self.exe, "--tac-all", "-O0", rel], capture_output=True, cwd=ROOT, timeout=300)
-        mine = r.stdout.decode("utf-8")
-        self.assertGreater(mine.count("\n"), 40000)
-        self.assertEqual(mine, self.tac_all(flat))
+        for opt in ("-O0", "-O1"):
+            r = subprocess.run([self.exe, "--tac-all", opt, rel], capture_output=True, cwd=ROOT, timeout=300)
+            mine = r.stdout.decode("utf-8")
+            self.assertGreater(mine.count("\n"), 40000)
+            self.assertEqual(mine, self.tac_all(flat, opt), opt)
 
     def test_error_files_really_have_errors(self):
         self.assertGreaterEqual(len(lex(TRICKY.decode("utf-8"))[1]), 8)
