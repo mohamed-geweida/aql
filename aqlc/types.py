@@ -17,8 +17,11 @@ from dataclasses import dataclass
 class Type:
     kind: str
     dims: tuple[int, ...] = ()      # vector: (n,), matrix: (r, c), model: (n,) features
+    elem: "Type | None" = None      # list: the element type (UNKNOWN until something is added)
 
     def __str__(self) -> str:
+        if self.kind == "list":
+            return f"list[{'?' if self.elem == UNKNOWN else self.elem}]"
         if self.kind == "vector" or self.kind == "model":
             return f"{self.kind}[{self.dims[0]}]"
         if self.kind == "matrix":
@@ -47,6 +50,29 @@ def model(n: int) -> Type:
     return Type("model", (n,))
 
 
+def list_of(elem: Type) -> Type:
+    return Type("list", elem=elem)
+
+
+def has_unknown(t: Type) -> bool:
+    """True for UNKNOWN itself or a list whose element type is (partly) not inferred yet."""
+    return t == UNKNOWN or (t.kind == "list" and has_unknown(t.elem))
+
+
+def unify(a: Type, b: Type) -> Type | None:
+    """Fill in unknown list element types: list[?] and list[int] -> list[int]. None = conflict."""
+    if a == b:
+        return a
+    if a == UNKNOWN:
+        return b
+    if b == UNKNOWN:
+        return a
+    if a.kind == "list" and b.kind == "list":
+        e = unify(a.elem, b.elem)
+        return None if e is None else list_of(e)
+    return None
+
+
 def is_poison(t: Type) -> bool:
     return t.kind == "unknown" or t.kind == "error"
 
@@ -68,11 +94,12 @@ def merge(old: Type | None, new: Type) -> Type | None:
         return old
     if is_number(old) and is_number(new):
         return FLOAT
-    return None
+    return unify(old, new)
 
 
 def can_assign(var: Type, value: Type) -> bool:
-    return is_poison(var) or is_poison(value) or var == value or (var == FLOAT and value == INT)
+    return (is_poison(var) or is_poison(value) or var == value or (var == FLOAT and value == INT)
+            or unify(var, value) == var)
 
 
 def slice_length(n: int, start: int | None, stop: int | None, step: int | None) -> int:

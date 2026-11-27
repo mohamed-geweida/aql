@@ -189,6 +189,24 @@ class TestRun(unittest.TestCase):
             with self.subTest(src=src):
                 self.assertEqual(execute(src), (want, 1))
 
+    def test_lists(self):
+        with open(os.path.join(ROOT, "tests", "programs", "lists.aql"), encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertEqual(execute(src)[0],
+                         "10 0 81 81\n81 9 100\n3 cy! adabob\n5.000000 0.333333 5.333333 0\ntrue false\n"
+                         "[1.000000, 2.000000] [9.000000, 2.000000] [1.000000, 7.000000]\n0 1 x\n1 true true\n"
+                         "2 3 11 3\n")
+
+    def test_list_runtime_errors(self):
+        cases = {
+            "xs = list()\nappend(xs, 1)\nk = pop(xs)\nk = pop(xs)": "runtime error line 4: pop from an empty list\n",
+            "xs = [\"a\"]\ni = 1\nprint(xs[i])": "runtime error line 3: index 1 is out of range for size 1\n",
+            "xs = [\"a\"]\ni = -2\nxs[i] = \"b\"": "runtime error line 3: index -2 is out of range for size 1\n",
+        }
+        for src, want in cases.items():
+            with self.subTest(src=src):
+                self.assertEqual(execute(src), (want, 1))
+
     def test_index_error(self):
         out, code = execute("v = [1, 2, 3]\ni = 5\nprint(\"before\")\nprint(v[i])")
         self.assertEqual(code, 1)

@@ -1,0 +1,38 @@
+xs = list()
+for i in 0..10 { append(xs, i * i) }
+print(len(xs), xs[0], xs[9], xs[-1])
+xs[0] = 100
+print(pop(xs), len(xs), xs[0])
+names = ["ada", "bob"]
+add(t, s) = { append(t, s + "!") }
+add(names, "cy")
+print(len(names), names[2], names[0] + names[1])
+fs = list()
+append(fs, 2.5)
+append(fs, 1.0 / 3.0)
+fs[0] = fs[0] * 2.0
+print(fs[0], fs[1], pop(fs) + pop(fs), len(fs))
+flags = list()
+append(flags, true)
+append(flags, 3 > 4)
+print(flags[0], flags[1])
+vs = list()
+v = [1, 2]
+append(vs, v)
+v[0] = 9
+w = vs[0]
+w[1] = 7
+print(vs[0], v, w)
+grid = [list(), list()]
+append(grid[1], "x")
+print(len(grid[0]), len(grid[1]), grid[1][0])
+a = list()
+b = a
+append(b, 1)
+print(len(a), a == b, a != list())
+g = list()
+append(g, 0)
+bump(k) = { g[0] = g[0] + k
+append(g, k)
+return len(g) }
+print(bump(5), bump(6), g[0], len(g))

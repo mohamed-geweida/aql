@@ -273,7 +273,15 @@ record, list). `list()` creates an empty list whose element type is inferred fro
 (look-ahead rule, like int→float). A bracket literal whose elements are not numbers is a list
 (`["a", "b"]` → `list[str]`); number literals stay vectors. `append(xs, x)`, `pop(xs)` (removes
 and returns the last element), `len(xs)`, `xs[i]` read/write (bounds-checked, `-1` = last).
-Mixing element types = compile error.
+Mixing element types = compile error (also int with float: `append(fs, 1)` on a `list[float]`).
+Clarified 27 Nov while implementing (Phase 8b): the element type is also learned through calls
+(`add(ts, "k")` makes `ts` a `list[str]`) and through indexes (`append(grid[1], "x")` makes `grid`
+a `list[list[str]]`); a function may change a global *list* (`append(g, x)`, `g[i] = x`), because
+passing it as an argument would allow that anyway, but still never reassigns a global; vectors
+and matrices are copied when stored in or read from a list (copy semantics); lists take one int
+index, no slices; `pop` on an empty list is a runtime error; `print(list)` is a compile error
+until Phase 8d. Layout: `l+0` length, `l+1` capacity (doubles when full), `l+2` address of the
+element cells.
 
 **Records.** Top-level statement `record Name(field1, field2, ...)`; construct with
 `Name(e1, e2, ...)`; read `r.field`; assign `r.field = e`. Field types are inferred from all

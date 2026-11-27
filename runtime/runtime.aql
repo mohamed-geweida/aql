@@ -345,6 +345,64 @@ __str_bool(v) = {
     return __buf_str(b)
 }
 
+# ---------- lists (SPEC §7a): l+0 length, l+1 capacity, l+2 address of the element cells ----------
+# Elements are 8-byte cells: ints, bools and addresses (str, vector, list, ...) use the int
+# routines; float elements use the ...f routines (they need the float load/store intrinsics).
+
+__list_new() = {
+    l = __alloc(3)
+    __storei(l, 0)
+    __storei(l + 1, 4)
+    __storei(l + 2, __alloc(4))
+    return l
+}
+
+# make room for one more element: double the capacity when full; returns the cell address
+__list_slot(l) = {
+    n = __loadi(l)
+    cap = __loadi(l + 1)
+    data = __loadi(l + 2)
+    if n == cap {
+        bigger = __alloc(cap * 2)
+        for i in 0..n { __storei(bigger + i, __loadi(data + i)) }
+        __storei(l + 1, cap * 2)
+        __storei(l + 2, bigger)
+        data = bigger
+    }
+    __storei(l, n + 1)
+    return data + n
+}
+
+__list_append(l, x) = { __storei(__list_slot(l), x) }
+
+__list_appendf(l, x) = { __store(__list_slot(l), x) }
+
+__list_cell(l, i, line) = __loadi(l + 2) + __index(i, __loadi(l), line)
+
+__list_get(l, i, line) = __loadi(__list_cell(l, i, line))
+
+__list_getf(l, i, line) = __load(__list_cell(l, i, line))
+
+__list_set(l, i, x, line) = { __storei(__list_cell(l, i, line), x) }
+
+__list_setf(l, i, x, line) = { __store(__list_cell(l, i, line), x) }
+
+# remove the last element; returns the address of its cell (still readable until the next append)
+__list_take(l, line) = {
+    n = __loadi(l)
+    if n == 0 {
+        __fail(line)
+        __write("pop from an empty list\n")
+        __exit(1)
+    }
+    __storei(l, n - 1)
+    return __loadi(l + 2) + n - 1
+}
+
+__list_pop(l, line) = __loadi(__list_take(l, line))
+
+__list_popf(l, line) = __load(__list_take(l, line))
+
 # ---------- element-wise arithmetic (op: 0 +, 1 -, 2 *, 3 /) ----------
 
 __arith(x, y, op) = {

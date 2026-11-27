@@ -19,12 +19,13 @@ from . import ast_nodes as A
 from .errors import Diagnostic
 from .symtab import Scope, Symbol
 from .types import (BOOL, ERROR, FLOAT, INT, NONE, STR, UNKNOWN, Type, can_assign, is_array, is_number,
-                    is_poison, matrix, merge, model, slice_length, vector)
+                    has_unknown, is_poison, list_of, matrix, merge, model, slice_length, unify, vector)
 
-BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear", "len", "substr", "chr", "str"]
+BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear", "len", "substr", "chr", "str",
+            "list", "append", "pop"]
+LIST_BUILTINS = ("list", "append", "pop", "len")
 # string built-ins (SPEC §7a): name -> (allowed types per argument, result type)
 STRING_BUILTINS: dict[str, tuple[tuple[tuple[Type, ...], ...], Type]] = {
-    "len": (((STR,),), INT),
     "substr": (((STR,), (INT,), (INT,)), STR),
     "chr": (((INT,),), STR),
     "str": (((INT, FLOAT, BOOL, STR),), STR),
@@ -375,8 +376,30 @@ class Analyzer:
         name = s.target.base.name
         value_t = self.value(ctx, s.value)
         sym = ctx.scope.lookup_local(name)
+        g = self.globals.lookup_local(name) if ctx.spec is not None else None
+        local_list = sym is not None and sym.kind != "function" and sym.type is not None and sym.type.kind == "list"
+        global_list = sym is None and g is not None and g.type is not None and g.type.kind == "list"
+        if local_list or global_list:                 # xs[i] = v changes the shared list, not the variable
+            xs = self.expr(ctx, s.target.base)            # (expr records the type for the TAC generator)
+            if is_poison(xs):
+                return
+            items = s.target.items
+            if len(items) != 1 or isinstance(items[0], A.Slice):
+                self.error(ctx, s.target, "a list takes one index (no slices)")
+                return
+            t = self.value(ctx, items[0])
+            if not is_poison(t) and t != INT:
+                self.error(ctx, items[0], f"index must be int, found {t}")
+            if is_poison(value_t):
+                return
+            u = unify(xs.elem, value_t)
+            if u is None:
+                self.error(ctx, s.value, f"cannot put {value_t} into {xs}")
+            elif u != xs.elem:
+                self.refine(ctx, s.target.base, list_of(u))
+            return
         if sym is None or sym.kind == "function":
-            if ctx.spec is not None and self.globals.lookup_local(name) is not None:
+            if ctx.spec is not None and g is not None:
                 self.error(ctx, s, f"functions cannot change the global '{name}'")
             elif name in BUILTINS or name in self.funcs_for(ctx):
                 self.error(ctx, s, f"cannot assign to '{name}': it is a function name")
@@ -551,6 +574,12 @@ class Analyzer:
         spec = self.specialize(ctx, fdef, argtypes, e)
         if spec is None:
             return ERROR
+        for a, t, p in zip(e.args, argtypes, fdef.params):  # the callee filled a list[?] in: learn it here
+            if has_unknown(t):
+                sym = spec.scope.lookup_local(p)
+                u = unify(t, sym.type) if sym is not None and sym.type is not None else None
+                if u is not None and u != t:
+                    self.refine(ctx, a, u)
         if ctx.report:
             ctx.callees[id(e)] = spec
         if ctx.spec is not None and spec is not ctx.spec:
@@ -598,9 +627,13 @@ class Analyzer:
                     t = self.value(ctx, a)
                     if t.kind == "model":
                         self.error(ctx, a, "cannot print a model; print its .w and .b")
+                    elif t.kind == "list":
+                        self.error(ctx, a, "cannot print a list yet (decided in Phase 8d); print its elements")
             return NONE
         if name == "linear":
             return self.error(ctx, e, "'linear' can only be used in a model declaration")
+        if name in LIST_BUILTINS:
+            return self.list_builtin(ctx, e)
         if name in STRING_BUILTINS:
             return self.string_builtin(ctx, e)
         want = 2 if name == "dot" else 1
@@ -622,6 +655,52 @@ class Analyzer:
         if t.kind == "matrix":
             return vector(t.dims[1])
         return self.error(ctx, e, f"'{name}' needs a vector or matrix, found {t}")
+
+    def refine(self, ctx: Ctx, node: A.AST, t: Type) -> None:
+        """A list[?] has learned its element type (from append, xs[i] = v or a call): tell the
+        variable that holds it. `grid[1]` learning list[str] means grid is list[list[str]]."""
+        if isinstance(node, A.Name):
+            sym = ctx.scope.lookup_local(node.name)
+            if sym is not None and sym.kind in ("variable", "parameter"):
+                self.set_type(ctx, sym, t, node)
+        elif isinstance(node, A.Index) and len(node.items) == 1:
+            self.refine(ctx, node.base, list_of(t))
+
+    def element(self, ctx: Ctx, node: A.AST, xs: Type) -> Type:
+        if xs.elem == UNKNOWN:
+            self.error(ctx, node, f"the element type of this list is not known (nothing is ever added to it)")
+            return UNKNOWN
+        return xs.elem
+
+    def list_builtin(self, ctx: Ctx, e: A.Call) -> Type:
+        """list(), append(xs, x), pop(xs), len(s or xs)  (SPEC §7a)."""
+        name = e.name
+        if name == "list":
+            if e.args:
+                return self.error(ctx, e, "list() takes no arguments; append to it")
+            return list_of(UNKNOWN)
+        args = [self.value(ctx, a) for a in e.args]
+        want = 2 if name == "append" else 1
+        if len(args) != want:
+            return self.error(ctx, e, f"'{name}' takes {want} argument(s), got {len(args)}")
+        for t in args:
+            if is_poison(t):
+                return t
+        xs = args[0]
+        if name == "len":
+            if xs == STR or xs.kind == "list":
+                return INT
+            return self.error(ctx, e.args[0], f"'len' needs str or list, found {xs}")
+        if xs.kind != "list":
+            return self.error(ctx, e.args[0], f"'{name}' needs a list, found {xs}")
+        if name == "pop":
+            return self.element(ctx, e, xs)
+        u = unify(xs.elem, args[1])
+        if u is None:
+            return self.error(ctx, e.args[1], f"cannot append {args[1]} to {xs}")
+        if u != xs.elem:
+            self.refine(ctx, e.args[0], list_of(u))
+        return NONE
 
     def string_builtin(self, ctx: Ctx, e: A.Call) -> Type:
         """len(s), substr(s, a, b), chr(n), str(x)  (SPEC §7a)."""
@@ -649,7 +728,8 @@ class Analyzer:
                 return BOOL
             return self.error(ctx, e, f"'{op}' needs bool operands, found {pair}")
         if op in ("==", "!="):
-            if (is_number(left) and is_number(right)) or (left == BOOL and right == BOOL) or (left == STR == right):
+            if ((is_number(left) and is_number(right)) or (left == BOOL and right == BOOL) or (left == STR == right)
+                    or (left.kind == "list" and unify(left, right) is not None)):    # lists: the same object?
                 return BOOL
             return self.error(ctx, e, f"cannot compare {pair}")
         if op in ("<", ">", "<=", ">="):
@@ -701,6 +781,13 @@ class Analyzer:
 
     def index(self, ctx: Ctx, e: A.Index) -> Type:
         base = self.value(ctx, e.base)
+        if base.kind == "list":                   # xs[i] -> an element
+            if len(e.items) != 1 or isinstance(e.items[0], A.Slice):
+                return self.error(ctx, e, "a list takes one index (no slices)")
+            t = self.value(ctx, e.items[0])
+            if not is_poison(t) and t != INT:
+                return self.error(ctx, e.items[0], f"index must be int, found {t}")
+            return self.element(ctx, e, base)
         if base == STR:                           # s[i] -> the byte as an int
             if len(e.items) != 1:
                 return self.error(ctx, e, "a string takes one index")
@@ -784,10 +871,15 @@ class Analyzer:
                     return self.error(ctx, e.elements[i],
                                       f"ragged matrix: row {i + 1} has {t.dims[0]} elements, expected {n}")
             return matrix(len(ts), n)
-        for x, t in zip(e.elements, ts):
-            if not is_number(t) and t.kind != "vector":
-                return self.error(ctx, x, f"vector elements must be numbers, found {t}" if t != BOOL else "bool is not a number")
-        return self.error(ctx, e, "cannot mix numbers and vectors in one literal")
+        if not any(is_number(t) for t in ts):          # a list literal (SPEC §7a): ["a", "b"]
+            elem = ts[0]
+            for x, t in zip(e.elements, ts):
+                u = unify(elem, t)
+                if u is None:
+                    return self.error(ctx, x, f"list elements must all have one type: {elem} and {t}")
+                elem = u
+            return list_of(elem)
+        return self.error(ctx, e, "cannot mix numbers and other values in one literal")
 
 
     def runtime_spec(self, name: str, argtypes: tuple[Type, ...]) -> Spec:

@@ -248,6 +248,14 @@ class FuncGen:
         base_t = self.ty(target.base)
         base = self.var(target.base.name)
         line = s.line
+        if base_t.kind == "list":                          # xs[i] = v
+            i = self.expr(target.items[0])
+            x = self.copied(s.value)
+            if base_t.elem == FLOAT:
+                self.rt("__list_setf", (base, INT), (i, INT), (x, FLOAT), (line, INT))
+            else:
+                self.rt("__list_set", (base, INT), (i, INT), (x, INT), (line, INT))
+            return
         if self.is_element(target, base_t):
             x = self.to_float(self.expr(s.value), self.ty(s.value))
             idx = [self.expr(i) for i in target.items]
@@ -268,7 +276,11 @@ class FuncGen:
     def copied(self, e: A.AST) -> object:
         """Value of e; arrays read straight from a variable or a model are copied (copy semantics)."""
         v = self.expr(e)
-        if is_array(self.ty(e)) and isinstance(e, (A.Name, A.Field)) and not (isinstance(e, A.Field) and e.name == "T"):
+        if not is_array(self.ty(e)):
+            return v
+        from_list = isinstance(e, A.Index) and self.ty(e.base).kind == "list"     # a vector kept in a list
+        if (isinstance(e, A.Name) or from_list
+                or (isinstance(e, A.Field) and e.name != "T")):
             return self.rt("__copy", (v, INT))
         return v
 
@@ -336,6 +348,8 @@ class FuncGen:
         lt, rt_ = self.ty(e.left), self.ty(e.right)
         a = self.expr(e.left)
         b = self.expr(e.right)
+        if lt.kind == "list":                              # == / != : the same list?
+            return self.op3("i" + op, a, b)
         if lt == STR:
             if op == "+":
                 return self.rt("__str_cat", (a, INT), (b, INT))
@@ -394,7 +408,17 @@ class FuncGen:
                 self.emit(op, args[0])
                 return None
             return self.op3(op, args[0], None)
-        if name == "len":
+        if name == "list":
+            return self.rt("__list_new")
+        if name in ("append", "pop"):
+            xs = self.expr(e.args[0])
+            floats = self.ty(e.args[0]).elem == FLOAT
+            if name == "pop":
+                return self.rt("__list_popf" if floats else "__list_pop", (xs, INT), (e.line, INT))
+            x = self.copied(e.args[1])
+            self.rt("__list_appendf" if floats else "__list_append", (xs, INT), (x, FLOAT if floats else INT))
+            return None
+        if name == "len":                                  # str and list both keep their length at +0
             return self.op3("loadi", self.expr(e.args[0]), None)          # a string's length is at s+0
         if name == "substr":
             s, a, b = (self.expr(x) for x in e.args)
@@ -449,6 +473,10 @@ class FuncGen:
     def index(self, e: A.Index) -> object:
         base_t = self.ty(e.base)
         base = self.expr(e.base)
+        if base_t.kind == "list":
+            i = self.expr(e.items[0])
+            routine = "__list_getf" if base_t.elem == FLOAT else "__list_get"
+            return self.rt(routine, (base, INT), (i, INT), (e.line, INT))
         if base_t == STR:
             return self.rt("__str_get", (base, INT), (self.expr(e.items[0]), INT), (e.line, INT))
         if self.is_element(e, base_t):
@@ -462,6 +490,13 @@ class FuncGen:
 
     def vector_lit(self, e: A.VectorLit) -> object:
         t = self.ty(e)
+        if t.kind == "list":                               # ["a", "b"]: a new list, appended in order
+            xs = self.rt("__list_new")
+            floats = t.elem == FLOAT
+            for el in e.elements:
+                self.rt("__list_appendf" if floats else "__list_append", (xs, INT),
+                        (self.copied(el), FLOAT if floats else INT))
+            return xs
         if t.kind == "vector":
             q = self.rt("__new", (1, INT), (len(e.elements), INT))
             for i, el in enumerate(e.elements):

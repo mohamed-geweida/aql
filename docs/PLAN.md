@@ -203,11 +203,11 @@ then retired. See SPEC §7 and §7a.
 - [x] Runtime layout + routines in `runtime.aql`; interpreter and native identical
 - [x] Tests: one passing and one failing program per rule; both-modes programs
 
-### 8b. Lists
-- [ ] Semantic: `list[T]`, `list()` with look-ahead element type, non-number literals, `append`,
+### 8b. Lists ✅
+- [x] Semantic: `list[T]`, `list()` with look-ahead element type, non-number literals, `append`,
       `pop`, `len`, index read/write; shared-reference rule; identity `==`
-- [ ] Runtime: growable storage (capacity doubling) in `runtime.aql`
-- [ ] Tests (both modes)
+- [x] Runtime: growable storage (capacity doubling) in `runtime.aql`
+- [x] Tests (both modes)
 
 ### 8c. Records
 - [ ] Grammar: keyword `record`, statement rule, field assignment `id . id = Expr`; recheck LL(1)
