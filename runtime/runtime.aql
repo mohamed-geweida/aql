@@ -53,41 +53,92 @@ __div_zero(line) = {
     __exit(1)
 }
 
-# ---------- printing ----------
+# ---------- formatting: one routine for print and for str(x) ----------
+# A "sink" is where characters go: 0 = standard output (via __putc, nothing allocated),
+# otherwise a growable byte buffer: b+0 length, b+1 capacity, b+2 address of its cells.
 
-__print_digits(n) = {
-    if n >= 10 { __print_digits(n // 10) }
-    __putc(48 + n % 10)
+__buf_new() = {
+    b = __alloc(3)
+    __storei(b, 0)
+    __storei(b + 1, 16)
+    __storei(b + 2, __alloc(16))
+    return b
 }
 
-__print_int(n) = {
-    if n < 0 {
-        if -n < 0 {
-            __write("-9223372036854775808")
-        } else {
-            __putc(45)
-            __print_digits(-n)
-        }
+__emit(sink, c) = {
+    if sink == 0 {
+        __putc(c)
     } else {
-        __print_digits(n)
+        n = __loadi(sink)
+        cap = __loadi(sink + 1)
+        data = __loadi(sink + 2)
+        if n == cap {
+            bigger = __alloc(cap * 2)
+            for i in 0..n { __storei(bigger + i, __loadi(data + i)) }
+            __storei(sink + 1, cap * 2)
+            __storei(sink + 2, bigger)
+            data = bigger
+        }
+        __storei(data + n, c)
+        __storei(sink, n + 1)
     }
 }
 
-__print_bool(b) = {
-    if b { __write("true") } else { __write("false") }
+# the buffer's bytes as a new string
+__buf_str(b) = {
+    n = __loadi(b)
+    data = __loadi(b + 2)
+    s = __str_new(n)
+    for i in 0..n { __storei(s + 1 + i, __loadi(data + i)) }
+    return s
+}
+
+__fmt_digits(n, sink) = {
+    if n >= 10 { __fmt_digits(n // 10, sink) }
+    __emit(sink, 48 + n % 10)
+}
+
+__fmt_int(n, sink) = {
+    if n < 0 {
+        __emit(sink, 45)
+        if -n < 0 {
+            # the minimum int has no positive partner: print 922337203685477580 and then 8
+            __fmt_digits(-(n + 1) // 10, sink)
+            __emit(sink, 56)
+        } else {
+            __fmt_digits(-n, sink)
+        }
+    } else {
+        __fmt_digits(n, sink)
+    }
+}
+
+__fmt_bool(b, sink) = {
+    if b {
+        __emit(sink, 116)          # t r u e
+        __emit(sink, 114)
+        __emit(sink, 117)
+        __emit(sink, 101)
+    } else {
+        __emit(sink, 102)          # f a l s e
+        __emit(sink, 97)
+        __emit(sink, 108)
+        __emit(sink, 115)
+        __emit(sink, 101)
+    }
 }
 
 # six digits after the point, with leading zeros
-__print_frac(f) = {
+__fmt_frac(f, sink) = {
     d = 100000
     while d > 0 {
-        __putc(48 + f // d % 10)
+        __emit(sink, 48 + f // d % 10)
         d = d // 10
     }
 }
 
 # integer digits of a huge float (>= 9e12); the far digits are approximate
-__print_big(x) = {
+__fmt_big(x, sink) = {
     a = x
     p = 1.0
     while p * 10.0 <= a { p = p * 10.0 }
@@ -95,7 +146,7 @@ __print_big(x) = {
         d = __trunc(a / p)
         if d > 9 { d = 9 }
         if d < 0 { d = 0 }
-        __putc(48 + d)
+        __emit(sink, 48 + d)
         a = a - __float(d) * p
         p = p / 10.0
     }
@@ -137,30 +188,42 @@ __round6(a) = {
     return n
 }
 
-__print_float(x) = {
+__fmt_float(x, sink) = {
     if x != x {
-        __write("nan")
+        __emit(sink, 110)          # n a n
+        __emit(sink, 97)
+        __emit(sink, 110)
     } else if x - x != 0.0 {
-        if x > 0.0 { __write("inf") } else { __write("-inf") }
+        if x < 0.0 { __emit(sink, 45) }
+        __emit(sink, 105)          # i n f
+        __emit(sink, 110)
+        __emit(sink, 102)
     } else {
         neg = x < 0.0
         if x == 0.0 { neg = 1.0 / x < 0.0 }
         a = x
         if neg {
             a = -x
-            __putc(45)
+            __emit(sink, 45)
         }
         if a < 9000000000000.0 {
             n = __round6(a)
-            __print_digits(n // 1000000)
-            __putc(46)
-            __print_frac(n % 1000000)
+            __fmt_digits(n // 1000000, sink)
+            __emit(sink, 46)
+            __fmt_frac(n % 1000000, sink)
         } else {
-            __print_big(a)
-            __write(".000000")
+            __fmt_big(a, sink)
+            __emit(sink, 46)
+            __fmt_frac(0, sink)
         }
     }
 }
+
+__print_int(n) = { __fmt_int(n, 0) }
+
+__print_bool(b) = { __fmt_bool(b, 0) }
+
+__print_float(x) = { __fmt_float(x, 0) }
 
 __print_vector(p) = {
     n = __loadi(p + 1)
@@ -186,6 +249,100 @@ __print_matrix(p) = {
         __putc(93)
     }
     __putc(93)
+}
+
+# ---------- strings (SPEC §7a): s+0 length, s+1... one byte per cell ----------
+# shortcut: one byte per 8-byte cell (simple, 8x memory); pack 8 bytes per cell if memory gets tight.
+
+__str_new(n) = {
+    s = __alloc(n + 1)
+    __storei(s, n)
+    return s
+}
+
+__print_str(s) = {
+    n = __loadi(s)
+    for i in 0..n { __putc(__loadi(s + 1 + i)) }
+}
+
+__str_get(s, i, line) = __loadi(s + 1 + __index(i, __loadi(s), line))
+
+__str_cat(a, b) = {
+    na = __loadi(a)
+    nb = __loadi(b)
+    s = __str_new(na + nb)
+    for i in 0..na { __storei(s + 1 + i, __loadi(a + 1 + i)) }
+    for i in 0..nb { __storei(s + 1 + na + i, __loadi(b + 1 + i)) }
+    return s
+}
+
+# -1, 0 or 1, comparing bytes in order (a shorter prefix comes first)
+__str_cmp(a, b) = {
+    na = __loadi(a)
+    nb = __loadi(b)
+    n = na
+    if nb < n { n = nb }
+    i = 0
+    result = 0
+    while i < n and result == 0 {
+        x = __loadi(a + 1 + i)
+        y = __loadi(b + 1 + i)
+        if x < y { result = -1 }
+        if x > y { result = 1 }
+        i = i + 1
+    }
+    if result == 0 and na < nb { result = -1 }
+    if result == 0 and na > nb { result = 1 }
+    return result
+}
+
+__substr(s, a, b, line) = {
+    n = __loadi(s)
+    if a < 0 or b < a or b > n {
+        __fail(line)
+        __write("substr(s, ")
+        __print_int(a)
+        __write(", ")
+        __print_int(b)
+        __write(") is out of range for length ")
+        __print_int(n)
+        __write("\n")
+        __exit(1)
+    }
+    r = __str_new(b - a)
+    for i in 0..b - a { __storei(r + 1 + i, __loadi(s + 1 + a + i)) }
+    return r
+}
+
+__chr(c, line) = {
+    if c < 0 or c > 255 {
+        __fail(line)
+        __write("chr(")
+        __print_int(c)
+        __write(") needs a byte value 0..255\n")
+        __exit(1)
+    }
+    s = __str_new(1)
+    __storei(s + 1, c)
+    return s
+}
+
+__str_int(n) = {
+    b = __buf_new()
+    __fmt_int(n, b)
+    return __buf_str(b)
+}
+
+__str_float(x) = {
+    b = __buf_new()
+    __fmt_float(x, b)
+    return __buf_str(b)
+}
+
+__str_bool(v) = {
+    b = __buf_new()
+    __fmt_bool(v, b)
+    return __buf_str(b)
 }
 
 # ---------- element-wise arithmetic (op: 0 +, 1 -, 2 *, 3 /) ----------

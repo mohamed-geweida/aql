@@ -42,6 +42,11 @@ PROGRAMS = {
                  + "return " + " + ".join(f"x{i}" for i in range(0, 700, 100)) + " }\nprint(f(2))",
     "long_expression": "f(a) = " + " + ".join(["a"] * 700) + "\nprint(f(2))",
     "long_output": "for i in 0..3000 { print(i, i * 0.5) }",
+    "strings": 's = "position"\nw = substr(s, 0, 3) + "!"\nprint(s, w, len(s), s[0], s[-1], chr(65) + chr(66))\n'
+               'print(s == "position", "abc" < "abd", "b" > "abc", "" < "a", str(-7) + "/" + str(2.5) + "/" + str(true))\n'
+               'f(t) = t + t\nprint(f("ha"), f(2))\nacc = ""\nfor i in 0..200 { acc = acc + str(i % 10) }\n'
+               'print(len(acc), substr(acc, 190, 200), str(0.1234565), str(-1.0 / 0.0))',
+    "string_error": 's = "abc"\nprint(substr(s, 2, 1))',
     # each linear(5000000) takes 5 million heap cells; the heap has 8 million (64 MB)
     "out_of_memory": "print(\"start\")\nfor i in 0..3 { model m = linear(5000000) }\nprint(\"never\")",
 }

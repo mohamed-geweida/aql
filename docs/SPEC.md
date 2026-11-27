@@ -65,7 +65,7 @@ Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matr
 | Training | Full-batch gradient descent on MSE. Silent (loss printing postponed). Learning rate keyword is `alpha` (not `rate`, so the book example `position = initial + rate * 60` stays valid; agreed 27 Nov). |
 | Predict | `matrix[k,n]` → `vector[k]`; `vector[n]` → float. |
 | Model fields | `m.w` (vector[n]), `m.b` (float). |
-| Strings | Literals only, only as `print` arguments. |
+| Strings | Real byte-string values since Phase 8a (see §7a); originally literals only, as `print` arguments. |
 | Float printing | Fixed 6 decimals (`0.100000`), `inf`, `-inf`, `nan`; done in `runtime.aql`. |
 | Division by zero | int `//`/`%` by 0 → runtime error; float → inf/nan. |
 | Error recovery | Panic mode; sync tokens: `if while for return model train` and `}`. |
@@ -79,7 +79,7 @@ Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matr
 | Arrays at run time | (agreed 27 Nov) Copy semantics: `b = a` and passing an argument copy a vector/matrix, so `b[0] = 9` never changes `a` and a function never changes a caller's array. |
 | Runtime model | (agreed 27 Nov) A vector/matrix is an int address into one flat heap of 8-byte cells: `addr+0` rows (1 for a vector), `addr+1` cols, `addr+2…` elements row-major. A model is `addr+0` n, `addr+1` address of `w`, `addr+2` `b`. `runtime.aql` sees addresses as ints and uses intrinsics (runtime only): `__alloc(n)` (zeroed cells), `__load(p)`/`__store(p, x)` float cells, `__loadi(p)`/`__storei(p, i)` int cells, `__putc(c)`, `__exit(code)`, `__float(i)`, `__trunc(x)` (toward 0; nan/out of range → minimum int), `__sqrt(x)`, `__write("text")` (prints a literal, no spaces/newline). User code may not define or call names starting with `__`. |
 | Print format | (agreed 27 Nov) int `3`; float `3.500000`; bool `true`/`false`; vector `[1.000000, 2.000000]`; matrix on one line `[[1.000000, 2.000000], [3.000000, 4.000000]]`; empty vector `[]`; `print(model)` = compile error. Arguments separated by one space, then newline. Strings printed one character at a time via `__putc`. |
-| Phase 3 defaults | (agreed 27 Nov) 1. int is 64-bit and wraps on overflow. 2. `//` rounds toward minus infinity (`-7 // 2` = -4). 3. Floats print like Python `'%.6f'` (incl. `-0.000000`, `inf`, `-inf`, `nan`) for magnitude < 9e12 (exact rounding via Dekker's product; tested against Python on thousands of values); beyond that the far digits may differ from Python. 4. Empty vector: `sum` = 0.0, `mean`/`std` = nan. 5. Heap: 64 MB fixed, bump allocator, never frees; out of space → `runtime error: out of memory`; same limit in both back ends. 6. Runtime errors print `runtime error line N: msg`, flush output, exit code 1. 7. Names starting with `__` are reserved for the runtime. 8. `print("...")` strings go through `__putc`. |
+| Phase 3 defaults | (agreed 27 Nov) 1. int is 64-bit and wraps on overflow. 2. `//` rounds toward minus infinity (`-7 // 2` = -4). 3. Floats print like Python `'%.6f'` (incl. `-0.000000`, `inf`, `-inf`, `nan`) for magnitude < 9e12 (exact rounding via Dekker's product; tested against Python on thousands of values); beyond that the far digits may differ from Python. 4. Empty vector: `sum` = 0.0, `mean`/`std` = nan. 5. Heap: 64 MB fixed (to become 4 GB committed in chunks in Phase 8, see §7a), bump allocator, never frees; out of space → `runtime error: out of memory`; same limit in both back ends. 6. Runtime errors print `runtime error line N: msg`, flush output, exit code 1. 7. Names starting with `__` are reserved for the runtime. 8. `print("...")` strings go through `__putc`. |
 | Statistics | (agreed 27 Nov) `std` = population standard deviation (divide by n, like NumPy). `normalize(v)` = unit length `v / sqrt(sum of squares)` (zero vector → nan). `minmax(v)` = `(v - min) / (max - min)` into [0, 1] (constant vector → nan). Both take a vector. |
 | Training rules | (27 Nov, student left the choice to Claude: true MSE gradient) `linear(n)` starts with w = zeros, b = 0. `train … seed S` (default 42): x = S; for each weight in order x = x * 48271 mod 2147483647, w[i] = x / 2147483647 * 0.2 - 0.1; b = 0.0. Each epoch over the k rows: err = x @ w + b - y; w = w - alpha * (2/k) * (x.T @ err); b = b - alpha * (2/k) * sum(err). Training again restarts from fresh random weights. |
 
@@ -245,13 +245,56 @@ stage 1:  aqlc1.exe compiler.aql            ->  aqlc2.exe
 check:    aqlc1.exe and aqlc2.exe give identical output  ->  Python no longer needed
 ```
 
-Language additions needed first (each must be designed and agreed): strings/characters,
-growable lists (a new type alongside fixed-shape vectors), records, file read/write and
-command-line arguments (kernel32 `CreateFileA`, `ReadFile`, `GetCommandLineA`), bit operations
-(`<< >> & |`). Then `compiler.aql` is written phase by phase (lexer first).
+Language additions needed first (agreed 27 Nov, see §7a), then `compiler.aql` is written phase
+by phase (lexer first).
 
-Until then, keep the Python compiler simple and close to what Aql could express later
-(plain loops, explicit tables, own hash table) so translating it to Aql is straightforward.
+Keep the Python compiler simple and close to what Aql can express (plain loops, explicit tables,
+own hash table) so translating it to Aql is straightforward.
+
+### 7a. Language additions for self-hosting (agreed 27 Nov)
+
+**Sharing.** Lists and records are *shared references* (like Python): `b = a` names the same
+object; a function may append to a list or set a field of a record it receives, and the caller
+sees it. Functions still cannot reassign globals. Vectors and matrices keep copy semantics.
+`==` / `!=` on lists and records compare *identity* (same object, like Python's `is`).
+
+**Strings.** `str` is a real immutable type of bytes. Literals `"..."` anywhere (no longer only in
+`print`). `len(s)`; `s[i]` → int (the byte, 0–255; bounds-checked, negative counts from the end);
+`substr(s, a, b)` → str with variable bounds (slice syntax keeps its literal-only rule);
+`a + b` concatenates; `== != < > <= >=` compare by content (byte order); `chr(n)` → 1-byte string;
+`str(x)` formats an int/float/bool exactly like `print` (`str` of a str is the same str). `print` accepts str
+values. Clarified 27 Nov while implementing: slice syntax on a string is a compile error (use
+`substr`; string lengths are not known at compile time); `substr(s, a, b)` needs
+`0 <= a <= b <= len(s)`, otherwise a runtime error; strings cannot be changed (`s[0] = 65` is a
+compile error); storage is one byte per 8-byte heap cell (`s+0` length, `s+1...` bytes).
+
+**Lists.** `list[T]`, homogeneous, any element type (int, float, bool, str, vector, matrix,
+record, list). `list()` creates an empty list whose element type is inferred from later uses
+(look-ahead rule, like int→float). A bracket literal whose elements are not numbers is a list
+(`["a", "b"]` → `list[str]`); number literals stay vectors. `append(xs, x)`, `pop(xs)` (removes
+and returns the last element), `len(xs)`, `xs[i]` read/write (bounds-checked, `-1` = last).
+Mixing element types = compile error.
+
+**Records.** Top-level statement `record Name(field1, field2, ...)`; construct with
+`Name(e1, e2, ...)`; read `r.field`; assign `r.field = e`. Field types are inferred from all
+constructions and assignments (look-ahead); records may contain themselves through lists
+(e.g. `record Node(kind, text, kids)` with `kids: list[Node]`). Grammar: keyword `record`, one new
+statement rule, and field assignment `id . id = Expr`.
+
+**Bits.** Built-in functions, no new operators (the expression grammar is unchanged):
+`shl(a, n)`, `shr(a, n)` (arithmetic, keeps the sign, like `sar`), `band`, `bor`, `bxor`.
+
+**Files, arguments, exit.** `read_file(path)` → str (runtime error if missing),
+`write_file(path, s)` (raw bytes, used to write `.exe` files), `args()` → `list[str]` (program
+arguments, parsed from the command line like Windows does), `exit(code)`. Native: kernel32
+`CreateFileA`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetCommandLineA`. No dictionary type:
+hash tables are written in Aql.
+
+**Memory.** The heap grows to 4 GB: the .exe reserves 4 GB of address space and commits it in
+chunks as needed (`VirtualAlloc` MEM_RESERVE, then MEM_COMMIT); the interpreter uses the same
+limit. Still a bump allocator that never frees (a garbage collector may come later).
+
+Still open (decide while implementing): what `print` shows for a list or record.
 
 ## 8. Course mapping
 

@@ -21,7 +21,14 @@ from .symtab import Scope, Symbol
 from .types import (BOOL, ERROR, FLOAT, INT, NONE, STR, UNKNOWN, Type, can_assign, is_array, is_number,
                     is_poison, matrix, merge, model, slice_length, vector)
 
-BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear"]
+BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear", "len", "substr", "chr", "str"]
+# string built-ins (SPEC §7a): name -> (allowed types per argument, result type)
+STRING_BUILTINS: dict[str, tuple[tuple[tuple[Type, ...], ...], Type]] = {
+    "len": (((STR,),), INT),
+    "substr": (((STR,), (INT,), (INT,)), STR),
+    "chr": (((INT,),), STR),
+    "str": (((INT, FLOAT, BOOL, STR),), STR),
+}
 # Intrinsics: only runtime.aql may call them. name -> (parameter types, result type)
 INTRINSICS: dict[str, tuple[tuple[Type, ...], Type]] = {
     "__alloc": ((INT,), INT), "__load": ((INT,), FLOAT), "__loadi": ((INT,), INT),
@@ -376,6 +383,9 @@ class Analyzer:
             else:
                 self.error(ctx, s, f"'{name}' is not defined")
             return
+        if sym.type == STR:
+            self.error(ctx, s, f"strings cannot be changed; build a new one (e.g. with substr and +)")
+            return
         target_t = self.expr(ctx, s.target)
         if not is_poison(target_t) and not can_assign(target_t, value_t):
             if not (target_t == FLOAT and value_t == INT):
@@ -451,7 +461,7 @@ class Analyzer:
         if isinstance(e, A.Bool):
             return BOOL
         if isinstance(e, A.Str):
-            return self.error(ctx, e, "strings can only be used as print arguments")
+            return STR
         if isinstance(e, A.Name):
             return self.read_name(ctx, e)
         if isinstance(e, A.Call):
@@ -591,6 +601,8 @@ class Analyzer:
             return NONE
         if name == "linear":
             return self.error(ctx, e, "'linear' can only be used in a model declaration")
+        if name in STRING_BUILTINS:
+            return self.string_builtin(ctx, e)
         want = 2 if name == "dot" else 1
         args = [self.value(ctx, a) for a in e.args]
         if len(args) != want:
@@ -611,6 +623,20 @@ class Analyzer:
             return vector(t.dims[1])
         return self.error(ctx, e, f"'{name}' needs a vector or matrix, found {t}")
 
+    def string_builtin(self, ctx: Ctx, e: A.Call) -> Type:
+        """len(s), substr(s, a, b), chr(n), str(x)  (SPEC §7a)."""
+        name = e.name
+        params, result = STRING_BUILTINS[name]
+        args = [self.value(ctx, a) for a in e.args]
+        if len(args) != len(params):
+            return self.error(ctx, e, f"'{name}' takes {len(params)} argument(s), got {len(args)}")
+        for a, t, want in zip(e.args, args, params):
+            if is_poison(t):
+                return t
+            if t not in want:
+                return self.error(ctx, a, f"'{name}' needs {' or '.join(map(str, want))}, found {t}")
+        return result
+
     def binary(self, ctx: Ctx, e: A.Binary) -> Type:
         op = e.op
         left = self.value(ctx, e.left)
@@ -623,15 +649,21 @@ class Analyzer:
                 return BOOL
             return self.error(ctx, e, f"'{op}' needs bool operands, found {pair}")
         if op in ("==", "!="):
-            if (is_number(left) and is_number(right)) or (left == BOOL and right == BOOL):
+            if (is_number(left) and is_number(right)) or (left == BOOL and right == BOOL) or (left == STR == right):
                 return BOOL
             return self.error(ctx, e, f"cannot compare {pair}")
         if op in ("<", ">", "<=", ">="):
-            if is_number(left) and is_number(right):
+            if (is_number(left) and is_number(right)) or left == STR == right:
                 return BOOL
             if BOOL in (left, right):
                 return self.error(ctx, e, "bool is not a number")
             return self.error(ctx, e, f"cannot compare {pair}")
+        if STR in (left, right):
+            if op == "+" and left == STR == right:
+                return STR
+            if op == "+":
+                return self.error(ctx, e, f"cannot add {pair} (use str(x) to turn a number into a string)")
+            return self.error(ctx, e, f"cannot use '{op}' on str")
         if BOOL in (left, right):
             return self.error(ctx, e, "bool is not a number")
         if left.kind == "model" or right.kind == "model":
@@ -669,6 +701,16 @@ class Analyzer:
 
     def index(self, ctx: Ctx, e: A.Index) -> Type:
         base = self.value(ctx, e.base)
+        if base == STR:                           # s[i] -> the byte as an int
+            if len(e.items) != 1:
+                return self.error(ctx, e, "a string takes one index")
+            item = e.items[0]
+            if isinstance(item, A.Slice):
+                return self.error(ctx, item, "slices do not work on strings; use substr(s, a, b)")
+            t = self.value(ctx, item)
+            if not is_poison(t) and t != INT:
+                return self.error(ctx, item, f"index must be int, found {t}")
+            return INT
         lengths: list[int | None] = []            # None = a plain index (removes that dimension)
         bad = False
         for i, item in enumerate(e.items):

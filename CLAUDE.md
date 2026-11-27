@@ -33,7 +33,8 @@ explicit tables and data structures, no clever Python-only tricks.
   main lexer — the lexer is a hand-written DFA). Python's `re` may be used in tests/tools only.
 - Python 3.11+, **standard library only** (no pip dependencies) so it runs on any Windows machine.
 - The native backend writes its own x86-64 machine code and its own PE `.exe`, importing only
-  `kernel32.dll` (`WriteFile`, `GetStdHandle`, `ExitProcess`, `VirtualAlloc`). No C runtime.
+  `kernel32.dll` (`WriteFile`, `GetStdHandle`, `ExitProcess`, `VirtualAlloc`; Phase 8 adds `CreateFileA`,
+  `ReadFile`, `CloseHandle`, `GetCommandLineA`). No C runtime.
 - The interpreter (`aql run`) and the native `.exe` (`aql build`) must print **identical output**
   for every example. Any difference is a bug.
 

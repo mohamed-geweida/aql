@@ -13,7 +13,7 @@ Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend c
 | 5 | 10–11 Dec | Native memory, vectors, matrices, models | done |
 | 6 | 12–13 Dec | Tests in both modes, benchmark vs Python, report | done |
 | 7 | 14 Dec | Buffer, demo rehearsal | done |
-| 8 | after deadline | Self-hosting: Aql compiles itself, Python retired | later |
+| 8 | started 27 Nov | Self-hosting: Aql compiles itself, Python retired | in progress |
 
 ---
 
@@ -190,14 +190,38 @@ multi-error file reports every syntax error; all Phase 1 tests pass.
 
 ---
 
-## Phase 8 — Self-hosting (after the deadline)
+## Phase 8 — Self-hosting (started 27 Nov, ahead of the original "after the deadline")
 
 Goal: the Aql compiler is written in Aql; the Python version (stage 0) is used once to bootstrap and
-then retired. See SPEC §7.
+then retired. See SPEC §7 and §7a.
 
-- [ ] Design + agree language additions: strings/chars, growable lists, records, file I/O,
-      command-line args, bit operations (`<< >> & |`)
-- [ ] Implement those additions in the Python compiler (both back ends)
+- [x] Design + agree language additions (SPEC §7a, agreed 27 Nov): shared lists/records, byte
+      strings, records, bit functions, files/args/exit, 4 GB heap
+
+### 8a. Strings (`str` as a real type) ✅
+- [x] Semantic: `str` values anywhere; `len`, `s[i]`, `substr`, `+`, comparisons, `chr`, `str(x)`
+- [x] Runtime layout + routines in `runtime.aql`; interpreter and native identical
+- [x] Tests: one passing and one failing program per rule; both-modes programs
+
+### 8b. Lists
+- [ ] Semantic: `list[T]`, `list()` with look-ahead element type, non-number literals, `append`,
+      `pop`, `len`, index read/write; shared-reference rule; identity `==`
+- [ ] Runtime: growable storage (capacity doubling) in `runtime.aql`
+- [ ] Tests (both modes)
+
+### 8c. Records
+- [ ] Grammar: keyword `record`, statement rule, field assignment `id . id = Expr`; recheck LL(1)
+      (zero conflicts) and SLR; update the non-terminal count everywhere it is asserted
+- [ ] Semantic: field types by look-ahead, recursive records via lists, identity `==`
+- [ ] Runtime layout; tests (both modes)
+
+### 8d. Bits, files, arguments, exit, memory
+- [ ] `shl shr band bor bxor`; `read_file`, `write_file`, `args`, `exit`
+- [ ] Native: kernel32 `CreateFileA`, `ReadFile`, `CloseHandle`, `GetCommandLineA`
+- [ ] Heap: 4 GB reserved, committed in chunks; same limit in the interpreter
+- [ ] Decide and record what `print` shows for lists and records
+
+### 8e. The compiler in Aql
 - [ ] `selfhost/lexer.aql` → tokenizes any `.aql` file, output identical to `--tokens`
 - [ ] `selfhost/parser.aql`, `semantic.aql`, `ir.aql`, `x64.aql`, `pe.aql`
 - [ ] Bootstrap: stage 0 builds `aqlc1.exe`; `aqlc1.exe` builds `aqlc2.exe`; outputs identical

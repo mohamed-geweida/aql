@@ -24,13 +24,14 @@ from .lexer import lex
 from .ll1_parser import parse
 from .semantic import Analyzer, Spec, literal_int
 from .symtab import Scope
-from .types import BOOL, FLOAT, INT, NONE, Type, is_array
+from .types import BOOL, FLOAT, INT, NONE, STR, Type, is_array
 
 RUNTIME_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "runtime.aql")
 EW_OPS = {"+": 0, "-": 1, "*": 2, "/": 3}
 REDUCE_KIND = {"sum": 0, "mean": 1, "std": 2}
 PRINTERS = {"int": "__print_int", "float": "__print_float", "bool": "__print_bool",
-            "vector": "__print_vector", "matrix": "__print_matrix"}
+            "vector": "__print_vector", "matrix": "__print_matrix", "str": "__print_str"}
+STR_OF = {"int": "__str_int", "float": "__str_float", "bool": "__str_bool"}
 INTRINSIC_OPS = {"__alloc": "alloc", "__load": "load", "__loadi": "loadi", "__store": "store",
                  "__storei": "storei", "__putc": "putc", "__exit": "exit", "__float": "itof",
                  "__trunc": "ftoi", "__sqrt": "sqrt"}
@@ -276,6 +277,12 @@ class FuncGen:
             return e.value
         if isinstance(e, A.Bool):
             return 1 if e.value else 0
+        if isinstance(e, A.Str):                           # a new string: length, then one byte per cell
+            data = e.value.encode("utf-8")
+            s = self.rt("__str_new", (len(data), INT))
+            for i, byte in enumerate(data):
+                self.emit("storei", self.op3("i+", s, 1 + i), byte)
+            return s
         if isinstance(e, A.Name):
             return self.var(e.name)
         if isinstance(e, A.Call):
@@ -329,6 +336,11 @@ class FuncGen:
         lt, rt_ = self.ty(e.left), self.ty(e.right)
         a = self.expr(e.left)
         b = self.expr(e.right)
+        if lt == STR:
+            if op == "+":
+                return self.rt("__str_cat", (a, INT), (b, INT))
+            order = self.rt("__str_cmp", (a, INT), (b, INT))  # -1, 0 or 1
+            return self.op3("i" + op, order, 0)
         if op == "@":
             if lt.kind == "vector" and rt_.kind == "vector":
                 return self.rt("__dot", (a, INT), (b, INT))
@@ -382,6 +394,17 @@ class FuncGen:
                 self.emit(op, args[0])
                 return None
             return self.op3(op, args[0], None)
+        if name == "len":
+            return self.op3("loadi", self.expr(e.args[0]), None)          # a string's length is at s+0
+        if name == "substr":
+            s, a, b = (self.expr(x) for x in e.args)
+            return self.rt("__substr", (s, INT), (a, INT), (b, INT), (e.line, INT))
+        if name == "chr":
+            return self.rt("__chr", (self.expr(e.args[0]), INT), (e.line, INT))
+        if name == "str":
+            t = self.ty(e.args[0])
+            x = self.expr(e.args[0])
+            return x if t == STR else self.rt(STR_OF[t.kind], (x, t))
         if name in REDUCE_KIND:
             v = self.expr(e.args[0])
             routine = "__vreduce" if self.ty(e.args[0]).kind == "vector" else "__mreduce"
@@ -426,6 +449,8 @@ class FuncGen:
     def index(self, e: A.Index) -> object:
         base_t = self.ty(e.base)
         base = self.expr(e.base)
+        if base_t == STR:
+            return self.rt("__str_get", (base, INT), (self.expr(e.items[0]), INT), (e.line, INT))
         if self.is_element(e, base_t):
             idx = [self.expr(i) for i in e.items]
             if base_t.kind == "vector":

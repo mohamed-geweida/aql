@@ -170,6 +170,25 @@ class TestRun(unittest.TestCase):
         self.assertEqual(out[0], "[0.000000] 0.000000")
         self.assertEqual(out[1], "7.000000")
 
+    def test_strings(self):
+        src = ('s = "position"\nw = substr(s, 0, 3) + "!"\nprint(s, w, len(s), s[0], s[-1], chr(65) + chr(66))\n'
+               'print(s == "position", "abc" < "abd", "b" > "abc", "" < "a", str(-7) + "/" + str(2.5) + "/" + str(true))\n'
+               'f(t) = t + t\nprint(f("ha"), f(2), len(""), str("x"))\n'
+               'x = str(-9223372036854775807 - 1)\nprint(x, len(x), str(1.0 / 0.0), str(0.1234565), str(-0.0))')
+        self.assertEqual(execute(src)[0],
+                         "position pos! 8 112 110 AB\ntrue true true true -7/2.500000/true\nhaha 4 0 x\n"
+                         "-9223372036854775808 20 inf 0.123456 -0.000000\n")
+
+    def test_string_runtime_errors(self):
+        cases = {
+            's = "abc"\nprint(substr(s, 1, 9))': "runtime error line 2: substr(s, 1, 9) is out of range for length 3\n",
+            'n = 300\nprint(chr(n))': "runtime error line 2: chr(300) needs a byte value 0..255\n",
+            's = "abc"\ni = 3\nprint(s[i])': "runtime error line 3: index 3 is out of range for size 3\n",
+        }
+        for src, want in cases.items():
+            with self.subTest(src=src):
+                self.assertEqual(execute(src), (want, 1))
+
     def test_index_error(self):
         out, code = execute("v = [1, 2, 3]\ni = 5\nprint(\"before\")\nprint(v[i])")
         self.assertEqual(code, 1)
