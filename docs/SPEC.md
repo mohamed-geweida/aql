@@ -75,6 +75,12 @@ Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matr
 | Optimizer | Constant folding + propagation, dead code elimination on basic blocks; `-O0`/`-O1`. |
 | Registers | v1: variables on stack, temps in fixed registers; linear-scan only if time remains. |
 | Tests | Every example in both modes; identical output required. |
+| Arrays at run time | (agreed 27 Nov) Copy semantics: `b = a` and passing an argument copy a vector/matrix, so `b[0] = 9` never changes `a` and a function never changes a caller's array. |
+| Runtime model | (agreed 27 Nov) A vector/matrix is an int address into one flat heap of 8-byte cells: `addr+0` rows (1 for a vector), `addr+1` cols, `addr+2…` elements row-major. A model is `addr+0` n, `addr+1` address of `w`, `addr+2` `b`. `runtime.aql` sees addresses as ints and uses intrinsics (runtime only): `__alloc(n)` (zeroed cells), `__load(p)`/`__store(p, x)` float cells, `__loadi(p)`/`__storei(p, i)` int cells, `__putc(c)`, `__exit(code)`, `__float(i)`, `__trunc(x)` (toward 0; nan/out of range → minimum int), `__sqrt(x)`, `__write("text")` (prints a literal, no spaces/newline). User code may not define or call names starting with `__`. |
+| Print format | (agreed 27 Nov) int `3`; float `3.500000`; bool `true`/`false`; vector `[1.000000, 2.000000]`; matrix on one line `[[1.000000, 2.000000], [3.000000, 4.000000]]`; empty vector `[]`; `print(model)` = compile error. Arguments separated by one space, then newline. Strings printed one character at a time via `__putc`. |
+| Phase 3 defaults | (agreed 27 Nov) 1. int is 64-bit and wraps on overflow. 2. `//` rounds toward minus infinity (`-7 // 2` = -4). 3. Floats print like Python `'%.6f'` (incl. `-0.000000`, `inf`, `-inf`, `nan`) for magnitude < 9e12 (exact rounding via Dekker's product; tested against Python on thousands of values); beyond that the far digits may differ from Python. 4. Empty vector: `sum` = 0.0, `mean`/`std` = nan. 5. Heap: 64 MB fixed, bump allocator, never frees; out of space → `runtime error: out of memory`; same limit in both back ends. 6. Runtime errors print `runtime error line N: msg`, flush output, exit code 1. 7. Names starting with `__` are reserved for the runtime. 8. `print("...")` strings go through `__putc`. |
+| Statistics | (agreed 27 Nov) `std` = population standard deviation (divide by n, like NumPy). `normalize(v)` = unit length `v / sqrt(sum of squares)` (zero vector → nan). `minmax(v)` = `(v - min) / (max - min)` into [0, 1] (constant vector → nan). Both take a vector. |
+| Training rules | (27 Nov, student left the choice to Claude: true MSE gradient) `linear(n)` starts with w = zeros, b = 0. `train … seed S` (default 42): x = S; for each weight in order x = x * 48271 mod 2147483647, w[i] = x / 2147483647 * 0.2 - 0.1; b = 0.0. Each epoch over the k rows: err = x @ w + b - y; w = w - alpha * (2/k) * (x.T @ err); b = b - alpha * (2/k) * sum(err). Training again restarts from fresh random weights. |
 
 ## 4. Language
 
@@ -136,7 +142,7 @@ print(lr.w, lr.b)
 - Slice shapes from literal bounds/steps (Python semantics): `vector[5]` `[1:4]` → `vector[3]`, `[::2]` → `vector[3]`.
 
 ### Built-ins
-`print sum mean std dot normalize linear`; operators `+ - * / // % @`, unary `-`,
+`print sum mean std dot normalize minmax linear`; operators `+ - * / // % @`, unary `-`,
 `== != < > <= >=`, `and or not`, `|>`, indexing, slicing, `.T`, `.w`, `.b`.
 
 ### Lexical notes

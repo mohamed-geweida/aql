@@ -1,0 +1,533 @@
+"""Three-address code (quadruples) and basic blocks (Phase 3a).
+
+Each instruction is a quadruple (op, arg1, arg2, result), e.g. ("f*", "rate", "t1", "t2") printed as
+`t2 = rate * t1`. Operands are variable names, temporaries (t1, t2, ...), constants (Python int
+or float; true/false are 1/0), and in functions `@name` for a global the function reads.
+
+Ops:  =  (copy)
+      i+ i- i* i// i%  f+ f- f* f/        (typed arithmetic: i = int, f = float)
+      i< i<= i> i>= i== i!=  f< ... f!=    (comparisons give 1 or 0)
+      ineg fneg not itof ftoi sqrt         (unary)
+      alloc load loadi store storei putc exit   (memory/output intrinsics)
+      label goto iffalse param call return
+Vector/matrix operations are single `call`s of runtime routines (`__matmul`, `__ew`, ...).
+Each specialized function becomes one TAC function; the top-level program is `main`.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from functools import cache
+
+from . import ast_nodes as A
+from .lexer import lex
+from .ll1_parser import parse
+from .semantic import Analyzer, Spec, literal_int
+from .symtab import Scope
+from .types import BOOL, FLOAT, INT, NONE, Type, is_array
+
+RUNTIME_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "runtime.aql")
+EW_OPS = {"+": 0, "-": 1, "*": 2, "/": 3}
+REDUCE_KIND = {"sum": 0, "mean": 1, "std": 2}
+PRINTERS = {"int": "__print_int", "float": "__print_float", "bool": "__print_bool",
+            "vector": "__print_vector", "matrix": "__print_matrix"}
+INTRINSIC_OPS = {"__alloc": "alloc", "__load": "load", "__loadi": "loadi", "__store": "store",
+                 "__storei": "storei", "__putc": "putc", "__exit": "exit", "__float": "itof",
+                 "__trunc": "ftoi", "__sqrt": "sqrt"}
+
+
+@dataclass
+class Instr:
+    op: str
+    a1: object = None
+    a2: object = None
+    res: object = None
+
+    def __str__(self) -> str:
+        a1, a2, r, op = show(self.a1), show(self.a2), self.res, self.op
+        if op == "=":
+            return f"{r} = {a1}"
+        if op[0] in "if" and op[1:] in ("+", "-", "*", "/", "//", "%", "<", "<=", ">", ">=", "==", "!="):
+            return f"{r} = {a1} {op[1:]} {a2}"
+        if op == "itof":
+            return f"{r} = inttofloat({a1})"
+        if op in ("ineg", "fneg"):
+            return f"{r} = -{a1}"
+        if op == "not":
+            return f"{r} = not {a1}"
+        if op in ("ftoi", "sqrt", "alloc", "load", "loadi"):
+            return f"{r} = {op}({a1})"
+        if op in ("store", "storei"):
+            return f"{op}({a1}, {a2})"
+        if op in ("putc", "exit"):
+            return f"{op}({a1})"
+        if op == "label":
+            return f"{r}:"
+        if op == "goto":
+            return f"goto {r}"
+        if op == "iffalse":
+            return f"if_false {a1} goto {r}"
+        if op == "param":
+            return f"param {a1}"
+        if op == "call":
+            return f"{r} = call {self.a1}, {a2}" if r is not None else f"call {self.a1}, {a2}"
+        if op == "return":
+            return "return" if self.a1 is None else f"return {a1}"
+        raise AssertionError(op)
+
+
+def show(x: object) -> str:
+    return repr(x) if isinstance(x, float) else str(x)
+
+
+@dataclass
+class TacFunction:
+    name: str
+    params: list[str]
+    code: list[Instr] = field(default_factory=list)
+    temps: set[str] = field(default_factory=set)
+    runtime: bool = False
+
+
+@dataclass
+class TacProgram:
+    functions: dict[str, TacFunction]      # "main" first
+
+
+# ---------- the runtime, compiled by the same front end ----------
+
+@cache
+def load_runtime() -> A.Program:
+    with open(RUNTIME_PATH, encoding="utf-8") as fh:
+        source = fh.read()
+    tokens, errors = lex(source)
+    tree, syntax = parse(tokens)
+    assert not errors and not syntax, f"runtime.aql: {errors + syntax}"
+    program, errors = A.build_ast(tree)
+    assert not errors, errors
+    return program
+
+
+# ---------- generation ----------
+
+class FuncGen:
+    """Generates the TAC of one function (or of main)."""
+
+    def __init__(self, gen: TacGen, fn: TacFunction, types: dict[int, Type], callees: dict[int, Spec],
+                 scope: Scope, is_main: bool) -> None:
+        self.gen = gen
+        self.fn = fn
+        self.types = types
+        self.callees = callees
+        self.scope = scope
+        self.is_main = is_main
+        self.var_names = {s.name for s in scope.table.symbols()}
+        self.n_temps = 0
+        self.n_labels = 0
+
+    def emit(self, op: str, a1: object = None, a2: object = None, res: object = None) -> None:
+        self.fn.code.append(Instr(op, a1, a2, res))
+
+    def temp(self) -> str:
+        while True:
+            self.n_temps += 1
+            name = f"t{self.n_temps}"
+            if name not in self.var_names:
+                self.fn.temps.add(name)
+                return name
+
+    def label(self) -> str:
+        self.n_labels += 1
+        return f"L{self.n_labels}"
+
+    def op3(self, op: str, a: object, b: object) -> str:
+        t = self.temp()
+        self.emit(op, a, b, t)
+        return t
+
+    def to_float(self, x: object, t: Type) -> object:
+        if t == INT:
+            r = self.temp()
+            self.emit("itof", x, None, r)
+            return r
+        return x
+
+    def rt(self, name: str, *args: tuple[object, Type]) -> str | None:
+        """Call a runtime.aql routine."""
+        spec = self.gen.an.runtime_spec(name, tuple(t for _, t in args))
+        return self.call_spec(spec, [a for a, _ in args])
+
+    def call_spec(self, spec: Spec, args: list[object]) -> str | None:
+        for a in args:
+            self.emit("param", a)
+        r = self.temp() if spec.ret != NONE else None
+        self.emit("call", self.gen.name_of(spec), len(args), r)
+        return r
+
+    def var(self, name: str) -> str:
+        if self.is_main or self.scope.lookup_local(name) is not None:
+            return name
+        return "@" + name                                 # a global read inside a function
+
+    def var_type(self, name: str) -> Type:
+        return self.scope.lookup_local(name).type
+
+    # ---- statements ----
+
+    def stmts(self, body: list[A.AST]) -> None:
+        for s in body:
+            self.stmt(s)
+
+    def stmt(self, s: A.AST) -> None:
+        if isinstance(s, A.Assign):
+            v = self.copied(s.value)
+            if self.var_type(s.target) == FLOAT:
+                v = self.to_float(v, self.ty(s.value))
+            self.emit("=", v, None, s.target)
+        elif isinstance(s, A.IndexAssign):
+            self.index_assign(s)
+        elif isinstance(s, A.ExprStmt):
+            self.expr(s.call)
+        elif isinstance(s, A.FuncDef):
+            pass
+        elif isinstance(s, A.If):
+            c = self.expr(s.cond)
+            else_l = self.label()
+            self.emit("iffalse", c, None, else_l)
+            self.stmts(s.then)
+            if s.orelse is None:
+                self.emit("label", res=else_l)
+            else:
+                end = self.label()
+                self.emit("goto", res=end)
+                self.emit("label", res=else_l)
+                self.stmts(s.orelse)
+                self.emit("label", res=end)
+        elif isinstance(s, A.While):
+            top, end = self.label(), self.label()
+            self.emit("label", res=top)
+            c = self.expr(s.cond)
+            self.emit("iffalse", c, None, end)
+            self.stmts(s.body)
+            self.emit("goto", res=top)
+            self.emit("label", res=end)
+        elif isinstance(s, A.For):
+            self.emit("=", self.expr(s.start), None, s.var)
+            stop = self.temp()
+            self.emit("=", self.expr(s.stop), None, stop)
+            top, end = self.label(), self.label()
+            self.emit("label", res=top)
+            c = self.op3("i<", s.var, stop)
+            self.emit("iffalse", c, None, end)
+            self.stmts(s.body)
+            self.emit("i+", s.var, 1, s.var)
+            self.emit("goto", res=top)
+            self.emit("label", res=end)
+        elif isinstance(s, A.Return):
+            v = self.copied(s.value)
+            if self.gen.current.ret == FLOAT:
+                v = self.to_float(v, self.ty(s.value))
+            self.emit("return", v)
+        elif isinstance(s, A.ModelDecl):
+            self.emit("=", self.rt("__linear", (literal_int(s.args[0]), INT)), None, s.name)
+        elif isinstance(s, A.Train):
+            seed = self.expr(s.seed) if s.seed is not None else 42
+            alpha = self.to_float(self.expr(s.alpha), self.ty(s.alpha))
+            self.rt("__train", (self.var(s.model), INT), (self.expr(s.x), INT), (self.expr(s.y), INT),
+                    (self.expr(s.epochs), INT), (alpha, FLOAT), (seed, INT))
+        elif isinstance(s, A.BlockStmt):
+            self.stmts(s.body)
+        else:
+            raise AssertionError(s)
+
+    def index_assign(self, s: A.IndexAssign) -> None:
+        target = s.target
+        base_t = self.ty(target.base)
+        base = self.var(target.base.name)
+        line = s.line
+        if self.is_element(target, base_t):
+            x = self.to_float(self.expr(s.value), self.ty(s.value))
+            idx = [self.expr(i) for i in target.items]
+            if base_t.kind == "vector":
+                self.rt("__set1", (base, INT), (idx[0], INT), (x, FLOAT), (line, INT))
+            else:
+                self.rt("__set2", (base, INT), (idx[0], INT), (idx[1], INT), (x, FLOAT), (line, INT))
+            return
+        src = self.expr(s.value)
+        parts = self.block_parts(target, base_t, line)
+        self.rt("__scatter", (base, INT), *[(p, INT) for p in parts], (src, INT))
+
+    # ---- expressions ----
+
+    def ty(self, e: A.AST) -> Type:
+        return self.types[id(e)]
+
+    def copied(self, e: A.AST) -> object:
+        """Value of e; arrays read straight from a variable or a model are copied (copy semantics)."""
+        v = self.expr(e)
+        if is_array(self.ty(e)) and isinstance(e, (A.Name, A.Field)) and not (isinstance(e, A.Field) and e.name == "T"):
+            return self.rt("__copy", (v, INT))
+        return v
+
+    def expr(self, e: A.AST) -> object:
+        if isinstance(e, A.Num):
+            return e.value
+        if isinstance(e, A.Bool):
+            return 1 if e.value else 0
+        if isinstance(e, A.Name):
+            return self.var(e.name)
+        if isinstance(e, A.Call):
+            return self.call(e)
+        if isinstance(e, A.Binary):
+            return self.binary(e)
+        if isinstance(e, A.Unary):
+            x = self.expr(e.operand)
+            t = self.ty(e.operand)
+            if e.op == "not":
+                return self.op3("not", x, None)
+            if is_array(t):
+                return self.rt("__ews", (x, INT), (-1.0, FLOAT), (EW_OPS["*"], INT), (0, INT))
+            return self.op3("ineg" if t == INT else "fneg", x, None)
+        if isinstance(e, A.Predict):
+            x = self.expr(e.x)
+            m = self.var(e.model)
+            if self.ty(e.x).kind == "vector":
+                return self.rt("__predict1", (m, INT), (x, INT))
+            return self.rt("__predictm", (m, INT), (x, INT))
+        if isinstance(e, A.Index):
+            return self.index(e)
+        if isinstance(e, A.Field):
+            base = self.expr(e.base)
+            if e.name == "T":
+                return self.rt("__transpose", (base, INT))
+            addr = self.op3("i+", base, 1 if e.name == "w" else 2)
+            return self.op3("loadi" if e.name == "w" else "load", addr, None)
+        if isinstance(e, A.VectorLit):
+            return self.vector_lit(e)
+        raise AssertionError(e)
+
+    def binary(self, e: A.Binary) -> object:
+        op = e.op
+        if op in ("and", "or"):
+            r = self.temp()
+            self.emit("=", self.expr(e.left), None, r)
+            skip = self.label()
+            if op == "and":
+                self.emit("iffalse", r, None, skip)
+                self.emit("=", self.expr(e.right), None, r)
+                self.emit("label", res=skip)
+            else:
+                do_right, end = self.label(), skip
+                self.emit("iffalse", r, None, do_right)
+                self.emit("goto", res=end)
+                self.emit("label", res=do_right)
+                self.emit("=", self.expr(e.right), None, r)
+                self.emit("label", res=end)
+            return r
+        lt, rt_ = self.ty(e.left), self.ty(e.right)
+        a = self.expr(e.left)
+        b = self.expr(e.right)
+        if op == "@":
+            if lt.kind == "vector" and rt_.kind == "vector":
+                return self.rt("__dot", (a, INT), (b, INT))
+            r_, k = (1, lt.dims[0]) if lt.kind == "vector" else lt.dims
+            c = 1 if rt_.kind == "vector" else rt_.dims[1]
+            vec = 1 if self.ty(e).kind == "vector" else 0
+            return self.rt("__matmul", (a, INT), (b, INT), (r_, INT), (k, INT), (c, INT), (vec, INT))
+        if is_array(lt) and is_array(rt_):
+            return self.rt("__ew", (a, INT), (b, INT), (EW_OPS[op], INT))
+        if is_array(lt):
+            return self.rt("__ews", (a, INT), (self.to_float(b, rt_), FLOAT), (EW_OPS[op], INT), (0, INT))
+        if is_array(rt_):
+            return self.rt("__ews", (b, INT), (self.to_float(a, lt), FLOAT), (EW_OPS[op], INT), (1, INT))
+        if op in ("//", "%"):
+            if not (isinstance(b, int) and b != 0):
+                z = self.op3("i==", b, 0)
+                ok = self.label()
+                self.emit("iffalse", z, None, ok)
+                self.rt("__div_zero", (e.line, INT))
+                self.emit("label", res=ok)
+            return self.op3("i" + op, a, b)
+        if lt == BOOL or (op != "/" and lt == INT and rt_ == INT):
+            return self.op3("i" + op, a, b)
+        return self.op3("f" + op, self.to_float(a, lt), self.to_float(b, rt_))
+
+    def call(self, e: A.Call) -> object:
+        name = e.name
+        if name == "print":
+            for i, arg in enumerate(e.args):
+                if i > 0:
+                    self.emit("putc", 32)
+                if isinstance(arg, A.Str):
+                    self.write(arg.value)
+                else:
+                    t = self.ty(arg)
+                    self.rt(PRINTERS[t.kind], (self.expr(arg), BOOL if t == BOOL else t if t in (INT, FLOAT) else INT))
+            self.emit("putc", 10)
+            return None
+        if name == "__write":
+            self.write(e.args[0].value)
+            return None
+        if name in INTRINSIC_OPS:
+            op = INTRINSIC_OPS[name]
+            args = [self.expr(a) for a in e.args]
+            if op == "store":
+                args[1] = self.to_float(args[1], self.ty(e.args[1]))
+            if op in ("store", "storei"):
+                self.emit(op, args[0], args[1])
+                return None
+            if op in ("putc", "exit"):
+                self.emit(op, args[0])
+                return None
+            return self.op3(op, args[0], None)
+        if name in REDUCE_KIND:
+            v = self.expr(e.args[0])
+            routine = "__vreduce" if self.ty(e.args[0]).kind == "vector" else "__mreduce"
+            return self.rt(routine, (v, INT), (REDUCE_KIND[name], INT))
+        if name == "dot":
+            return self.rt("__dot", (self.expr(e.args[0]), INT), (self.expr(e.args[1]), INT))
+        if name in ("normalize", "minmax"):
+            return self.rt("__" + name, (self.expr(e.args[0]), INT))
+        spec = self.callees[id(e)]                         # a user function (or runtime routine)
+        args = []
+        for a, t in zip(e.args, spec.argtypes):
+            args.append(self.copied(a))
+        return self.call_spec(spec, args)
+
+    def write(self, text: str) -> None:
+        for byte in text.encode("utf-8"):
+            self.emit("putc", byte)
+
+    # ---- indexing ----
+
+    def is_element(self, e: A.Index, base_t: Type) -> bool:
+        return len(e.items) == len(base_t.dims) and not any(isinstance(i, A.Slice) for i in e.items)
+
+    def part(self, item: A.AST | None, size: int, line: int) -> list[object]:
+        """(start, step, count) of one dimension: a whole dimension, a slice, or one checked index."""
+        if item is None:
+            return [0, 1, size]
+        if isinstance(item, A.Slice):
+            bounds = [None if p is None else literal_int(p) for p in (item.start, item.stop, item.step)]
+            r = range(size)[slice(bounds[0], bounds[1], bounds[2])]
+            return [r.start if len(r) else 0, r.step, len(r)]
+        k = self.rt("__index", (self.expr(item), INT), (size, INT), (line, INT))
+        return [k, 1, 1]
+
+    def block_parts(self, e: A.Index, base_t: Type, line: int) -> list[object]:
+        if base_t.kind == "vector":
+            return [0, 1, 1] + self.part(e.items[0], base_t.dims[0], line)
+        r, c = base_t.dims
+        second = e.items[1] if len(e.items) > 1 else None
+        return self.part(e.items[0], r, line) + self.part(second, c, line)
+
+    def index(self, e: A.Index) -> object:
+        base_t = self.ty(e.base)
+        base = self.expr(e.base)
+        if self.is_element(e, base_t):
+            idx = [self.expr(i) for i in e.items]
+            if base_t.kind == "vector":
+                return self.rt("__get1", (base, INT), (idx[0], INT), (e.line, INT))
+            return self.rt("__get2", (base, INT), (idx[0], INT), (idx[1], INT), (e.line, INT))
+        parts = self.block_parts(e, base_t, e.line)
+        vec = 1 if self.ty(e).kind == "vector" else 0
+        return self.rt("__gather", (base, INT), *[(p, INT) for p in parts], (vec, INT))
+
+    def vector_lit(self, e: A.VectorLit) -> object:
+        t = self.ty(e)
+        if t.kind == "vector":
+            q = self.rt("__new", (1, INT), (len(e.elements), INT))
+            for i, el in enumerate(e.elements):
+                x = self.to_float(self.expr(el), self.ty(el))
+                addr = self.op3("i+", q, 2 + i)
+                self.emit("store", addr, x)
+            return q
+        rows, cols = t.dims
+        q = self.rt("__new", (rows, INT), (cols, INT))
+        for i, el in enumerate(e.elements):
+            row = self.expr(el)
+            self.rt("__scatter", (q, INT), (i, INT), (1, INT), (1, INT), (0, INT), (1, INT), (cols, INT), (row, INT))
+        return q
+
+
+class TacGen:
+    def __init__(self, an: Analyzer) -> None:
+        self.an = an
+        self.functions: dict[str, TacFunction] = {}
+        self.names: dict[int, str] = {}
+        self.todo: list[Spec] = []
+        self.current: Spec | None = None
+
+    def name_of(self, spec: Spec) -> str:
+        if id(spec) not in self.names:
+            if spec.runtime:
+                name = spec.fdef.name
+                assert name not in self.names.values(), f"runtime routine {name} used with two type tuples"
+            else:
+                name = f"{spec.fdef.name}({', '.join(str(t) for t in spec.argtypes)})"
+            self.names[id(spec)] = name
+            self.todo.append(spec)
+        return self.names[id(spec)]
+
+    def generate(self, program: A.Program) -> TacProgram:
+        main = TacFunction("main", [])
+        g = FuncGen(self, main, self.an.main_types, self.an.main_callees, self.an.globals, True)
+        g.stmts(program.body)
+        g.emit("return")
+        self.functions["main"] = main
+        while self.todo:
+            spec = self.todo.pop(0)
+            fn = TacFunction(self.names[id(spec)], list(spec.fdef.params), runtime=spec.runtime)
+            self.current = spec
+            g = FuncGen(self, fn, spec.types, spec.callees, spec.scope, False)
+            for p, t in zip(spec.fdef.params, spec.argtypes):
+                if t == INT and spec.scope.lookup_local(p).type == FLOAT:   # look-ahead widened it
+                    g.emit("itof", p, None, p)
+            g.stmts(spec.fdef.body)
+            if spec.ret == NONE:
+                g.emit("return")
+            self.functions[fn.name] = fn
+        user = {k: f for k, f in self.functions.items() if not f.runtime}
+        rest = {k: f for k, f in self.functions.items() if f.runtime}
+        return TacProgram({**user, **rest})
+
+
+def generate(program: A.Program, an: Analyzer) -> TacProgram:
+    return TacGen(an).generate(program)
+
+
+# ---------- basic blocks ----------
+
+def basic_blocks(code: list[Instr]) -> list[list[Instr]]:
+    """Split at leaders: the first instruction, every label, and every instruction after a jump,
+    a return or an exit."""
+    blocks: list[list[Instr]] = []
+    cur: list[Instr] = []
+    for ins in code:
+        if ins.op == "label" and cur:
+            blocks.append(cur)
+            cur = []
+        cur.append(ins)
+        if ins.op in ("goto", "iffalse", "return", "exit"):
+            blocks.append(cur)
+            cur = []
+    if cur:
+        blocks.append(cur)
+    return blocks
+
+
+def format_tac(prog: TacProgram, include_runtime: bool = False) -> str:
+    out: list[str] = []
+    for fn in prog.functions.values():
+        if fn.runtime and not include_runtime:
+            continue
+        out.append(f"function {fn.name}" + (f"  params: {', '.join(fn.params)}" if fn.params else ""))
+        for i, block in enumerate(basic_blocks(fn.code)):
+            out.append(f"  B{i + 1}:")
+            for ins in block:
+                out.append(("    " if ins.op != "label" else "  ") + str(ins))
+        out.append("")
+    used = sorted(f.name for f in prog.functions.values() if f.runtime)
+    if not include_runtime and used:
+        out.append("runtime routines used: " + ", ".join(used))
+    return "\n".join(out)

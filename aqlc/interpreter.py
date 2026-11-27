@@ -1,0 +1,125 @@
+"""TAC interpreter (Phase 3d): `aql run`.
+
+It executes three-address code, not the AST, including the compiled runtime.aql. It is a
+small machine like the native back end: a flat heap of cells (vectors/matrices are addresses),
+an explicit stack of call frames (no Python recursion), and output produced only by `putc`.
+"""
+from __future__ import annotations
+
+from .arith import BINARY, UNARY
+from .ir import TacProgram
+
+HEAP_CELLS = 64 * 1024 * 1024 // 8          # SPEC: 64 MB heap, 8-byte cells
+HEAP_START = 16                             # small addresses are never valid (0 is "null")
+
+
+class Frame:
+    def __init__(self, fn_name: str, code: list, labels: dict[str, int], variables: dict, ret_to: object) -> None:
+        self.fn_name = fn_name
+        self.code = code
+        self.labels = labels
+        self.vars = variables
+        self.ret_to = ret_to
+        self.pc = 0
+
+
+FLOAT_IN = {"fneg", "ftoi", "sqrt"}
+INT_IN = {"ineg", "not", "itof"}
+
+
+def check_operands(op: str, a1: object, a2: object, fn_name: str) -> None:
+    """Debug check (tests): typed TAC ops must get exactly the right Python type, because the
+    native back end will not convert silently like Python does."""
+    if op in BINARY:
+        want = float if op[0] == "f" else int
+        ok = type(a1) is want and type(a2) is want
+    elif op in UNARY:
+        ok = type(a1) is (float if op in FLOAT_IN else int)
+    elif op == "store":
+        ok = type(a2) is float
+    elif op == "storei":
+        ok = type(a2) is int
+    else:
+        return
+    assert ok, f"TAC type error in {fn_name}: {op} {a1!r} {a2!r}"
+
+
+def run(prog: TacProgram, check_types: bool = False) -> tuple[bytes, int]:
+    """Run `main`. Returns (everything printed, exit code)."""
+    labels: dict[str, dict[str, int]] = {}
+    for name, fn in prog.functions.items():
+        table: dict[str, int] = {}
+        for i, ins in enumerate(fn.code):
+            if ins.op == "label":
+                table[ins.res] = i
+        labels[name] = table
+
+    out = bytearray()
+    heap: list = [0] * HEAP_START
+    main = prog.functions["main"]
+    globals_: dict = {}
+    frames = [Frame("main", main.code, labels["main"], globals_, None)]
+    params: list = []
+
+    while True:
+        f = frames[-1]
+        ins = f.code[f.pc]
+        f.pc += 1
+        op = ins.op
+        a1 = ins.a1
+        if isinstance(a1, str) and op != "call":
+            a1 = globals_[a1[1:]] if a1[0] == "@" else f.vars[a1]
+        a2 = ins.a2
+        if isinstance(a2, str):
+            a2 = globals_[a2[1:]] if a2[0] == "@" else f.vars[a2]
+        if check_types:
+            check_operands(op, a1, a2, f.fn_name)
+
+        if op in BINARY:
+            f.vars[ins.res] = BINARY[op](a1, a2)
+        elif op == "=":
+            f.vars[ins.res] = a1
+        elif op == "iffalse":
+            if a1 == 0:
+                f.pc = f.labels[ins.res]
+        elif op == "goto":
+            f.pc = f.labels[ins.res]
+        elif op == "label":
+            pass
+        elif op == "load":
+            f.vars[ins.res] = float(heap[a1])
+        elif op == "loadi":
+            f.vars[ins.res] = int(heap[a1])
+        elif op == "store":
+            heap[a1] = float(a2)
+        elif op == "storei":
+            heap[a1] = int(a2)
+        elif op in UNARY:
+            f.vars[ins.res] = UNARY[op](a1)
+        elif op == "param":
+            params.append(a1)
+        elif op == "call":
+            fn = prog.functions[ins.a1]
+            n = ins.a2
+            args = params[len(params) - n:]
+            del params[len(params) - n:]
+            frames.append(Frame(fn.name, fn.code, labels[fn.name], dict(zip(fn.params, args)), ins.res))
+        elif op == "return":
+            frames.pop()
+            if not frames:
+                return bytes(out), 0
+            if f.ret_to is not None:
+                frames[-1].vars[f.ret_to] = a1
+        elif op == "putc":
+            out.append(a1 & 255)
+        elif op == "alloc":
+            addr = len(heap)
+            if addr + a1 > HEAP_CELLS:
+                out += b"runtime error: out of memory\n"
+                return bytes(out), 1
+            heap.extend([0] * a1)
+            f.vars[ins.res] = addr
+        elif op == "exit":
+            return bytes(out), a1
+        else:
+            raise AssertionError(f"unknown TAC op {op} in {f.fn_name}")

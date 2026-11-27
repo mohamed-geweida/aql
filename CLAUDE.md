@@ -53,6 +53,7 @@ aqlc/                  the compiler package
   semantic.py          type inference, shape checking, per-call specialization
   errors.py            diagnostics: file:line:col + source line + caret
   ir.py                three-address code (quadruples), basic blocks
+  arith.py             exact int/float arithmetic shared by interpreter and optimizer
   optimize.py          constant folding + propagation, dead code elimination (-O1)
   interpreter.py       runs TAC
   x64_encoder.py       x86-64 instruction encoder (our assembler)

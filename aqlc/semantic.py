@@ -21,7 +21,14 @@ from .symtab import Scope, Symbol
 from .types import (BOOL, ERROR, FLOAT, INT, NONE, STR, UNKNOWN, Type, can_assign, is_array, is_number,
                     is_poison, matrix, merge, model, slice_length, vector)
 
-BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "linear"]
+BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear"]
+# Intrinsics: only runtime.aql may call them. name -> (parameter types, result type)
+INTRINSICS: dict[str, tuple[tuple[Type, ...], Type]] = {
+    "__alloc": ((INT,), INT), "__load": ((INT,), FLOAT), "__loadi": ((INT,), INT),
+    "__store": ((INT, FLOAT), NONE), "__storei": ((INT, INT), NONE), "__putc": ((INT,), NONE),
+    "__exit": ((INT,), NONE), "__float": ((INT,), FLOAT), "__trunc": ((FLOAT,), INT),
+    "__sqrt": ((FLOAT,), FLOAT), "__write": ((STR,), NONE),
+}
 MAX_SPECS = 50
 MAX_PASSES = 50
 VERBS = {"+": "add", "-": "subtract", "*": "multiply", "/": "divide"}
@@ -39,6 +46,12 @@ class Spec:
     in_progress: bool = True
     used: bool = False
     provisional: bool = False   # built from a not-yet-known return type: rebuild on the next pass
+    types: dict[int, Type] = field(default_factory=dict)      # id(expression) -> its type in this copy
+    callees: dict[int, "Spec"] = field(default_factory=dict)  # id(call) -> the copy it calls
+
+    @property
+    def runtime(self) -> bool:
+        return self.fdef.name.startswith("__")
 
     @property
     def label(self) -> str:
@@ -56,6 +69,8 @@ class Ctx:
         self.changed = False
         self.definite: set[str] = set()     # names definitely assigned at this point
         self.seen: list[str] = []           # names created so far (for the typo warning)
+        self.types: dict[int, Type] = {}    # filled in the reporting walk, used by the TAC generator
+        self.callees: dict[int, Spec] = {}
 
 
 @dataclass
@@ -111,7 +126,7 @@ def literal_int(e: A.AST | None) -> int | None:
 
 
 class Analyzer:
-    def __init__(self, program: A.Program) -> None:
+    def __init__(self, program: A.Program, runtime: A.Program | None = None) -> None:
         self.program = program
         self.builtins = Scope("builtins")
         for name in BUILTINS:
@@ -123,6 +138,13 @@ class Analyzer:
         self.spec_counts: dict[str, int] = {}
         self.errors: list[Diagnostic] = []
         self.warnings: list[Diagnostic] = []
+        self.rt_funcs: dict[str, A.FuncDef] = {}      # runtime.aql: a separate namespace
+        self.main_types: dict[int, Type] = {}
+        self.main_callees: dict[int, Spec] = {}
+        if runtime is not None:
+            for s in runtime.body:
+                assert isinstance(s, A.FuncDef) and s.name.startswith("__"), "runtime.aql: only __ functions"
+                self.rt_funcs[s.name] = s
 
     # ---- driver ----
 
@@ -131,7 +153,10 @@ class Analyzer:
         for s in body:
             if isinstance(s, A.FuncDef):
                 self.top_defs.add(id(s))
-                if s.name in BUILTINS:
+                if s.name.startswith("__"):
+                    self.errors.append(Diagnostic("semantic", "names starting with __ are reserved for the runtime",
+                                                  s.line, s.col))
+                elif s.name in BUILTINS:
                     self.errors.append(Diagnostic("semantic", f"'{s.name}' is a built-in and cannot be redefined", s.line, s.col))
                 elif s.name in self.funcs:
                     self.errors.append(Diagnostic("semantic", f"function '{s.name}' is defined twice", s.line, s.col))
@@ -149,16 +174,23 @@ class Analyzer:
         self.memo, self.spec_counts = {}, {}
         ctx = Ctx(self.globals, None, True, self.errors)
         self.block(ctx, body, set())
+        self.main_types, self.main_callees = ctx.types, ctx.callees
 
         scopes = [self.builtins, self.globals] + [s.scope for s in self.memo.values() if s.used]
         return Result(unique_sorted(self.errors), unique_sorted(self.warnings), scopes)
 
-    def declare(self, scope: Scope, stmts: list[A.AST]) -> None:
+    def funcs_for(self, ctx: Ctx) -> dict[str, A.FuncDef]:
+        """The functions visible here: runtime code sees only runtime functions."""
+        return self.rt_funcs if ctx.spec is not None and ctx.spec.runtime else self.funcs
+
+    def declare(self, scope: Scope, stmts: list[A.AST], funcs: dict[str, A.FuncDef] | None = None) -> None:
+        if funcs is None:
+            funcs = self.funcs
         found: list[A.AST] = []
         assigned_names(stmts, found)
         for s in found:
             name = s.var if isinstance(s, A.For) else s.name if isinstance(s, A.ModelDecl) else s.target
-            if name in BUILTINS or name in self.funcs:
+            if name in BUILTINS or name in funcs:
                 continue                              # reported by the assignment itself
             kind = "model" if isinstance(s, A.ModelDecl) else "variable"
             scope.insert(Symbol(name, kind, None, s.line, s.col))
@@ -181,7 +213,7 @@ class Analyzer:
             if not spec.scope.insert(Symbol(p, "parameter", t, fdef.line, fdef.col)):
                 spec.errors.append(Diagnostic("semantic", f"parameter '{p}' appears twice", fdef.line, fdef.col))
             params.add(p)
-        self.declare(spec.scope, fdef.body)
+        self.declare(spec.scope, fdef.body, self.rt_funcs if spec.runtime else self.funcs)
 
         for _ in range(MAX_PASSES):
             spec.provisional = False
@@ -191,6 +223,7 @@ class Analyzer:
                 break
         spec.provisional = False
         c = Ctx(spec.scope, spec, True, spec.errors)
+        c.types, c.callees = spec.types, spec.callees
         c.seen = list(fdef.params)
         _, terminates = self.block(c, fdef.body, set(params))
         if contains_return(fdef.body):
@@ -214,7 +247,7 @@ class Analyzer:
         return ERROR
 
     def warn(self, ctx: Ctx, node: A.AST, msg: str) -> None:
-        if ctx.report:
+        if ctx.report and not (ctx.spec is not None and ctx.spec.runtime):
             self.warnings.append(Diagnostic("semantic", msg, node.line, node.col, "warning"))
 
     def set_type(self, ctx: Ctx, sym: Symbol, t: Type, node: A.AST) -> None:
@@ -250,7 +283,10 @@ class Analyzer:
         ctx.definite = d
         if isinstance(s, A.Assign):
             t = self.value(ctx, s.value)
-            if s.target in BUILTINS or s.target in self.funcs:
+            if s.target.startswith("__") and (ctx.spec is None or not ctx.spec.runtime):
+                self.error(ctx, s, "names starting with __ are reserved for the runtime")
+                return d, False
+            if s.target in BUILTINS or s.target in self.funcs_for(ctx):
                 self.error(ctx, s, f"cannot assign to '{s.target}': it is a function name")
                 return d, False
             sym = ctx.scope.lookup_local(s.target)
@@ -291,7 +327,7 @@ class Analyzer:
                 t = self.value(ctx, bound)
                 if not is_poison(t) and t != INT:
                     self.error(ctx, bound, f"for-loop bounds must be int, found {t}")
-            if s.var in BUILTINS or s.var in self.funcs:
+            if s.var in BUILTINS or s.var in self.funcs_for(ctx):
                 self.error(ctx, s, f"cannot assign to '{s.var}': it is a function name")
             else:
                 if ctx.report:
@@ -335,7 +371,7 @@ class Analyzer:
         if sym is None or sym.kind == "function":
             if ctx.spec is not None and self.globals.lookup_local(name) is not None:
                 self.error(ctx, s, f"functions cannot change the global '{name}'")
-            elif name in BUILTINS or name in self.funcs:
+            elif name in BUILTINS or name in self.funcs_for(ctx):
                 self.error(ctx, s, f"cannot assign to '{name}': it is a function name")
             else:
                 self.error(ctx, s, f"'{name}' is not defined")
@@ -349,7 +385,7 @@ class Analyzer:
         if ctx.spec is not None:
             self.error(ctx, s, "models can only be declared at the top level")
             return
-        if s.name in BUILTINS or s.name in self.funcs:
+        if s.name in BUILTINS or s.name in self.funcs_for(ctx):
             self.error(ctx, s, f"cannot assign to '{s.name}': it is a function name")
             return
         sym = ctx.scope.lookup_local(s.name)
@@ -370,9 +406,8 @@ class Analyzer:
         self.set_type(ctx, sym, model(n), s)
 
     def train(self, ctx: Ctx, s: A.Train) -> None:
-        sym = ctx.scope.lookup_local(s.model)
-        if sym is None and ctx.spec is not None and self.globals.lookup_local(s.model) is not None:
-            self.error(ctx, s, f"functions cannot change the global model '{s.model}'")
+        if ctx.spec is not None:            # models live at top level, so this would change the caller's model
+            self.error(ctx, s, "'train' is only allowed at the top level (functions cannot change models)")
             return
         m = self.read_name(ctx, A.Name(s.line, s.col, s.model))
         x = self.value(ctx, s.x)
@@ -405,6 +440,12 @@ class Analyzer:
         return t
 
     def expr(self, ctx: Ctx, e: A.AST) -> Type:
+        t = self.expr_type(ctx, e)
+        if ctx.report:
+            ctx.types[id(e)] = t
+        return t
+
+    def expr_type(self, ctx: Ctx, e: A.AST) -> Type:
         if isinstance(e, A.Num):
             return INT if isinstance(e.value, int) else FLOAT
         if isinstance(e, A.Bool):
@@ -464,9 +505,9 @@ class Analyzer:
             if ctx.report and e.name not in ctx.definite:
                 return self.error(ctx, e, f"'{e.name}' may be used before it is assigned")
             return sym.type or UNKNOWN
-        if e.name in self.funcs or e.name in BUILTINS:
+        if e.name in self.funcs_for(ctx) or e.name in BUILTINS:
             return self.error(ctx, e, f"'{e.name}' is a function; call it with ( )")
-        if ctx.spec is not None:
+        if ctx.spec is not None and not ctx.spec.runtime:
             g = self.globals.lookup_local(e.name)
             if g is not None:
                 ctx.spec.global_reads.add(e.name)
@@ -476,7 +517,14 @@ class Analyzer:
     def call(self, ctx: Ctx, e: A.Call) -> Type:
         if e.name in BUILTINS:
             return self.builtin(ctx, e)
-        fdef = self.funcs.get(e.name)
+        in_runtime = ctx.spec is not None and ctx.spec.runtime
+        if e.name.startswith("__") and not in_runtime:
+            for a in e.args:
+                self.expr(ctx, a)
+            return self.error(ctx, e, "names starting with __ are reserved for the runtime")
+        if e.name in INTRINSICS:
+            return self.intrinsic(ctx, e)
+        fdef = self.funcs_for(ctx).get(e.name)
         if fdef is None:
             for a in e.args:
                 self.expr(ctx, a)
@@ -493,6 +541,8 @@ class Analyzer:
         spec = self.specialize(ctx, fdef, argtypes, e)
         if spec is None:
             return ERROR
+        if ctx.report:
+            ctx.callees[id(e)] = spec
         if ctx.spec is not None and spec is not ctx.spec:
             if spec.in_progress and spec.ret is None:
                 ctx.spec.provisional = True           # mutual recursion: callee's type not known yet
@@ -516,12 +566,28 @@ class Analyzer:
             ctx.spec.global_reads |= spec.global_reads
         return spec.ret or UNKNOWN
 
+    def intrinsic(self, ctx: Ctx, e: A.Call) -> Type:
+        params, result = INTRINSICS[e.name]
+        if len(e.args) != len(params):
+            return self.error(ctx, e, f"'{e.name}' takes {len(params)} argument(s), got {len(e.args)}")
+        for a, want in zip(e.args, params):
+            if want == STR:
+                if not isinstance(a, A.Str):
+                    self.error(ctx, a, f"'{e.name}' needs a string literal")
+                continue
+            t = self.value(ctx, a)
+            if not is_poison(t) and t != want and not (want == FLOAT and t == INT):
+                self.error(ctx, a, f"'{e.name}' needs {want}, found {t}")
+        return result
+
     def builtin(self, ctx: Ctx, e: A.Call) -> Type:
         name = e.name
         if name == "print":
             for a in e.args:
                 if not isinstance(a, A.Str):
-                    self.value(ctx, a)
+                    t = self.value(ctx, a)
+                    if t.kind == "model":
+                        self.error(ctx, a, "cannot print a model; print its .w and .b")
             return NONE
         if name == "linear":
             return self.error(ctx, e, "'linear' can only be used in a model declaration")
@@ -537,8 +603,8 @@ class Analyzer:
             if t.kind == "vector" and t == args[1]:
                 return FLOAT
             return self.error(ctx, e, f"dot needs two vectors of the same size, found {t} and {args[1]}")
-        if name == "normalize":
-            return t if t.kind == "vector" else self.error(ctx, e, f"normalize needs a vector, found {t}")
+        if name == "normalize" or name == "minmax":
+            return t if t.kind == "vector" else self.error(ctx, e, f"{name} needs a vector, found {t}")
         if t.kind == "vector":                                       # sum, mean, std
             return FLOAT
         if t.kind == "matrix":
@@ -680,6 +746,19 @@ class Analyzer:
             if not is_number(t) and t.kind != "vector":
                 return self.error(ctx, x, f"vector elements must be numbers, found {t}" if t != BOOL else "bool is not a number")
         return self.error(ctx, e, "cannot mix numbers and vectors in one literal")
+
+
+    def runtime_spec(self, name: str, argtypes: tuple[Type, ...]) -> Spec:
+        """The checked copy of a runtime.aql function for these argument types (used by the TAC
+        generator). An error here is a bug in runtime.aql, not in the user's program."""
+        ctx = Ctx(self.globals, None, True, [])
+        spec = self.specialize(ctx, self.rt_funcs[name], argtypes, A.Call(0, 0, name, []))
+        problems = (spec.errors if spec else []) + ctx.errors
+        if spec is None or problems:
+            raise AssertionError(f"runtime.aql {name}{argtypes}: " + "; ".join(
+                f"line {d.line}: {d.message}" for d in problems))
+        spec.used = True
+        return spec
 
 
 def unique_sorted(ds: list[Diagnostic]) -> list[Diagnostic]:

@@ -8,7 +8,7 @@ Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend c
 | 0 | 27 Nov | Project setup | done |
 | 1 | 27–29 Nov | Front end: lexer, grammar tools, LL(1) parser, panic mode, SLR(1) | done |
 | 2 | 30 Nov–3 Dec | Semantic analysis: AST, symbol table, types, shapes, specialization | done |
-| 3 | 4–5 Dec | TAC, optimizer, runtime.aql, interpreter — **`aql run` works end to end** | todo |
+| 3 | 4–5 Dec | TAC, optimizer, runtime.aql, interpreter — **`aql run` works end to end** | done |
 | 4 | 6–9 Dec | Native scalars: x86-64 encoder, PE writer, codegen | todo |
 | 5 | 10–11 Dec | Native memory, vectors, matrices, models | todo |
 | 6 | 12–13 Dec | Tests in both modes, benchmark vs Python, report | todo |
@@ -103,32 +103,32 @@ multi-error file reports every syntax error; all Phase 1 tests pass.
 
 ---
 
-## Phase 3 — IR, optimizer, interpreter (4–5 Dec) · code generation overview
+## Phase 3 — IR, optimizer, interpreter (4–5 Dec) · code generation overview ✅
 
 ### 3a. TAC (`aqlc/ir.py`)
-- [ ] Quadruples `(op, arg1, arg2, result)`; temps `t1, t2…`; labels; `if_false x goto L`; `param`, `call f n`, `return`
-- [ ] Vector/matrix ops are single instructions that call runtime routines (`matmul`, `ew_add`, …) with shapes noted
-- [ ] One TAC function per specialized function; `main` for top level
-- [ ] Basic block construction (leaders) — printed for the report
-- [ ] CLI: `--tac` (book example should look like the textbook's)
+- [x] Quadruples `(op, arg1, arg2, result)`; temps `t1, t2…`; labels; `if_false x goto L`; `param`, `call f n`, `return`
+- [x] Vector/matrix ops are single instructions that call runtime routines (`matmul`, `ew_add`, …) with shapes noted
+- [x] One TAC function per specialized function; `main` for top level
+- [x] Basic block construction (leaders) — printed for the report
+- [x] CLI: `--tac` (book example should look like the textbook's)
 
 ### 3b. Optimizer (`aqlc/optimize.py`)
-- [ ] Constant folding + constant propagation within basic blocks
-- [ ] Dead code elimination (unused temps, code after `return`, `if false` branches)
-- [ ] `-O0` / `-O1` (default `-O1`); `--tac -O0` vs `-O1` shows before/after
-- [ ] Tests: folding, propagation, DCE; optimized and unoptimized programs give identical output
+- [x] Constant folding + constant propagation within basic blocks
+- [x] Dead code elimination (unused temps, code after `return`, `if false` branches)
+- [x] `-O0` / `-O1` (default `-O1`); `--tac -O0` vs `-O1` shows before/after
+- [x] Tests: folding, propagation, DCE; optimized and unoptimized programs give identical output
 
 ### 3c. Runtime (`runtime/runtime.aql`)
-- [ ] Internal intrinsics (only callable from the runtime, prefixed `__`): `__alloc(n)`, `__putc(c)`, `__load`, `__store` — exact set decided here, recorded in SPEC
-- [ ] Printing: int, float with 6 decimals (correct rounding), `inf`, `nan`, `-`, strings, spaces between args, newline
-- [ ] Vector/matrix routines: element-wise ops, scalar broadcast, `@` (all variants), transpose, sum/mean/std (per column on matrices), slicing copies, bounds-check helper
-- [ ] Park–Miller RNG; `linear`, `train` (full-batch gradient descent, MSE), `predict`
-- [ ] Runtime errors: index out of range, int division/modulo by zero → `runtime error line N: ...`, exit code 1
+- [x] Internal intrinsics (only callable from the runtime, prefixed `__`): `__alloc(n)`, `__putc(c)`, `__load`, `__store` — exact set decided here, recorded in SPEC
+- [x] Printing: int, float with 6 decimals (correct rounding), `inf`, `nan`, `-`, strings, spaces between args, newline
+- [x] Vector/matrix routines: element-wise ops, scalar broadcast, `@` (all variants), transpose, sum/mean/std (per column on matrices), slicing copies, bounds-check helper
+- [x] Park–Miller RNG; `linear`, `train` (full-batch gradient descent, MSE), `predict`
+- [x] Runtime errors: index out of range, int division/modulo by zero → `runtime error line N: ...`, exit code 1
 
 ### 3d. Interpreter (`aqlc/interpreter.py`)
-- [ ] Executes TAC (not the AST) including the compiled runtime
-- [ ] `aql run file.aql`
-- [ ] Golden tests: each `examples/*.aql` output saved to `tests/golden/*.out`
+- [x] Executes TAC (not the AST) including the compiled runtime
+- [x] `aql run file.aql`
+- [x] Golden tests: each `examples/*.aql` output saved to `tests/golden/*.out`
 
 **Acceptance (milestone):** every example runs with `aql run` and matches its golden output.
 

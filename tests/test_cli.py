@@ -34,6 +34,32 @@ class TestCLI(unittest.TestCase):
                         self.assertIn("many_syntax.aql:5:1: error: expected ')'", r.stderr)
                         self.assertIn("3 error(s)", r.stderr)
 
+    def test_run_command(self):
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "aql.py"), "run", "-O0",
+                            os.path.join(ROOT, "examples", "hello.aql")], capture_output=True, cwd=ROOT)
+        with open(os.path.join(ROOT, "tests", "golden", "hello.out"), "rb") as fh:
+            self.assertEqual((r.returncode, r.stdout), (0, fh.read()))
+        r = run("run", os.path.join(ROOT, "examples", "errors", "types.aql"))
+        self.assertEqual((r.returncode, r.stdout), (1, ""))             # compile errors: nothing runs
+        self.assertIn("2 error(s)", r.stderr)
+
+    def test_run_time_error_exit_code(self):
+        path = os.path.join(ROOT, "build", "_runtime_error_test.aql")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("x = 0\nprint(1)\nprint(5 % x)\n")
+        try:
+            r = run("run", path)
+        finally:
+            os.remove(path)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout.replace("\r\n", "\n"), "1\nruntime error line 3: integer division or modulo by zero\n")
+
+    def test_tac_flag(self):
+        r = run("--tac", "-O0", os.path.join(ROOT, "examples", "phases.aql"))
+        self.assertIn("t1 = inttofloat(60)", r.stdout)
+        self.assertIn("position = 160.0", run("--tac", os.path.join(ROOT, "examples", "phases.aql")).stdout)
+
     def test_slr_traces_book_example(self):
         r = run("--slr", os.path.join(ROOT, "examples", "phases.aql"))
         self.assertIn("SLR(1) parse of: initial + rate * 60", r.stdout)

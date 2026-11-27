@@ -12,6 +12,9 @@ Phase 2 flags:
   --ast          abstract syntax tree
   --symbols      symbol table: every scope's hash buckets and entries
 Semantic checks run whenever the file parses without errors.
+Phase 3:
+  python aql.py run file.aql     interpret the program (three-address code + runtime.aql)
+  --tac          three-address code split into basic blocks; -O0 unoptimized, -O1 optimized (default)
 """
 from __future__ import annotations
 
@@ -21,11 +24,14 @@ import sys
 from aqlc import grammar, slr_generator
 from aqlc.ast_nodes import build_ast, format_ast
 from aqlc.lexer import lex
-from aqlc.semantic import check
+from aqlc.semantic import Analyzer
+from aqlc import interpreter
+from aqlc.ir import format_tac, generate, load_runtime
+from aqlc.optimize import optimize
 from aqlc.ll1_parser import Node, parse
 
-FLAGS = ["tokens", "grammar", "first-follow", "ll1-table", "tree", "trace", "slr", "ast", "symbols"]
-NEEDS_FILE = {"tokens", "tree", "trace", "ast", "symbols"}
+FLAGS = ["tokens", "grammar", "first-follow", "ll1-table", "tree", "trace", "slr", "ast", "symbols", "tac"]
+NEEDS_FILE = {"tokens", "tree", "trace", "ast", "symbols", "tac"}
 
 
 def assignment_exprs(node: Node) -> list[Node]:
@@ -42,15 +48,21 @@ def main(argv: list[str]) -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")   # the Windows console default (cp1252) has no ε or •
 
-    ap = argparse.ArgumentParser(prog="aql", description="The Aql compiler (Phase 1: front end).")
+    ap = argparse.ArgumentParser(prog="aql", description="The Aql compiler.")
     for f in FLAGS:
         ap.add_argument(f"--{f}", action="store_true")
-    ap.add_argument("file", nargs="?")
-    args = ap.parse_args(argv)
+    ap.add_argument("-O", dest="opt", choices=["0", "1"], default="1", help="-O0 or -O1 (default)")
+    ap.add_argument("words", nargs="*", metavar="[run] file.aql")
+    args = ap.parse_intermixed_args(argv)            # allows `run -O0 file.aql`
+    words = args.words
+    command = words.pop(0) if words and words[0] == "run" else None
+    if len(words) > 1:
+        ap.error("give one .aql file")
+    args.file = words[0] if words else None
     chosen = [f for f in FLAGS if getattr(args, f.replace("-", "_"))]
-    if not chosen:
-        ap.error("choose at least one flag")
-    if not args.file and any(f in NEEDS_FILE for f in chosen):
+    if not chosen and not command:
+        ap.error("choose a command (run) or at least one flag")
+    if not args.file and (command or any(f in NEEDS_FILE for f in chosen)):
         ap.error("this flag needs a .aql file")
 
     g = grammar.aql_grammar()
@@ -89,15 +101,23 @@ def main(argv: list[str]) -> int:
             toks = expr.leaves() + [tokens[-1]]
             print("\nSLR(1) parse of: " + " ".join(t.lexeme for t in toks[:-1]))
             print("\n".join(slr_generator.parse(slr, toks)[1]))
+    tac = None
     if not errors:                       # semantic phase only after a clean lex + parse
         program, errors = build_ast(tree)
         if "ast" in chosen:
             print(format_ast(program))
         if not errors:
-            result = check(program)
+            analyzer = Analyzer(program, load_runtime())
+            result = analyzer.run()
             errors = result.warnings + result.errors
             if "symbols" in chosen:
                 print("\n\n".join(scope.format() for scope in result.scopes))
+            if not result.errors and ("tac" in chosen or command):
+                tac = generate(program, analyzer)
+                if args.opt == "1":
+                    optimize(tac)
+                if "tac" in chosen:
+                    print(format_tac(tac))
 
     for e in errors:
         print(e.format(args.file, source), file=sys.stderr)
@@ -105,6 +125,12 @@ def main(argv: list[str]) -> int:
     if count:
         print(f"{count} error(s)", file=sys.stderr)
         return 1
+    if command == "run" and tac is not None:
+        sys.stdout.flush()
+        output, code = interpreter.run(tac)
+        sys.stdout.buffer.write(output)
+        sys.stdout.flush()
+        return code
     return 0
 
 

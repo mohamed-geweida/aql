@@ -1,2 +1,4 @@
 * text=auto eol=lf
 *.exe binary
+# Golden outputs are compared byte for byte: never convert their line endings.
+tests/golden/*.out -text
