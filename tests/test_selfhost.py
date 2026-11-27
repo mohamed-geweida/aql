@@ -75,6 +75,18 @@ def compile_driver():
     return tac
 
 
+def reachable_copies(an, roots) -> list:
+    """Every function copy the TAC generator reaches from `roots`, through the live copies."""
+    seen = {}
+    todo = [an.current(s) for s in roots]
+    while todo:
+        s = todo.pop()
+        if id(s) not in seen:
+            seen[id(s)] = s
+            todo += [an.current(c) for c in s.callees.values()]
+    return list(seen.values())
+
+
 def expected(mode: str, path_arg: str, source: str) -> str:
     """What the Python compiler prints for --tokens / --tree, then the lexical and syntax errors."""
     tokens, errors = lex(source)
@@ -84,13 +96,18 @@ def expected(mode: str, path_arg: str, source: str) -> str:
         tree, syntax = parse(tokens)
         lines = [tree.format()]
         errors = errors + syntax
-    else:                                                 # --ast: only from a clean lex + parse
+    else:                                                 # --ast / --symbols: only from a clean lex + parse
         tree, syntax = parse(tokens)
         errors = errors + syntax
         lines = []
         if not errors:
             program, errors = py_build_ast(tree)
-            lines = [format_ast(program)]
+            if mode == "--ast":
+                lines = [format_ast(program)]
+            elif not errors:                              # --symbols: scopes, then warnings and errors
+                result = Analyzer(program).run()
+                lines = ["\n\n".join(s.format() for s in result.scopes)]
+                errors = result.warnings + result.errors
     lines += [e.format(path_arg, source) for e in errors]
     return "\n".join(lines) + "\n"
 
@@ -124,7 +141,7 @@ class TestSelfHosted(unittest.TestCase):
         out = sorted(glob.glob(os.path.join(ROOT, "examples", "**", "*.aql"), recursive=True))
         out += sorted(glob.glob(os.path.join(ROOT, "tests", "programs", "*.aql")))
         out += [os.path.join(ROOT, "runtime", "runtime.aql")]
-        out += [os.path.join(ROOT, "selfhost", f) for f in ("lexer.aql", "parser.aql", "ast.aql")]   # no imports in them
+        out += [os.path.join(ROOT, "selfhost", f) for f in ("lexer.aql", "parser.aql", "ast.aql", "types.aql", "symtab.aql")]
         return out + list(self.extra.values())
 
     def test_tokens(self):
@@ -141,6 +158,36 @@ class TestSelfHosted(unittest.TestCase):
         for path in self.files():
             with self.subTest(path=path):
                 self.check("--ast", path)
+
+    def test_symbols(self):
+        for path in self.files():
+            with self.subTest(path=path):
+                self.check("--symbols", path)
+
+    def test_semantic_rules(self):
+        """Every passing and failing program of the semantic rule table, through the Aql checker."""
+        from test_semantic import RULES
+        path = os.path.join(BUILD, "rule.aql")
+        for rule, good, bad, _ in RULES:
+            for case, src in (("passes", good), ("fails", bad)):
+                with open(path, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(src + "\n")
+                with self.subTest(rule=rule, case=case):
+                    self.check("--symbols", path)
+
+    def test_no_stale_function_copies(self):
+        """Regression (found by compiling this compiler): with long mutual recursion a call site
+        could keep a provisional copy with stale `unknown` types; code must use live copies."""
+        tokens, errors, smap = load_program(os.path.join(ROOT, "selfhost", "aqlc.aql"))
+        program, _ = build_ast(parse(tokens)[0])
+        an = Analyzer(program, load_runtime(), smap.where)
+        an.run()
+        copies = reachable_copies(an, an.main_callees.values())
+        self.assertGreater(len(copies), 100)
+        for s in copies:
+            self.assertIs(an.current(s), s)
+            self.assertFalse(s.provisional, s.scope.name)
+            self.assertEqual([t for t in s.types.values() if t.kind in ("unknown", "error")], [], s.scope.name)
 
     def test_error_files_really_have_errors(self):
         self.assertGreaterEqual(len(lex(TRICKY.decode("utf-8"))[1]), 8)

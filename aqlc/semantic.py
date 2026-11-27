@@ -993,6 +993,12 @@ class Analyzer:
         return self.error(ctx, e, "cannot mix numbers and other values in one literal")
 
 
+    def current(self, spec: Spec) -> Spec:
+        """The live copy for spec's key. A call site records the copy it saw; with mutual recursion
+        that copy may later be found provisional (built from a not-yet-known return type) and
+        rebuilt, so the TAC generator must use the rebuilt one, never the stale one."""
+        return self.memo.get((spec.fdef.name, spec.argtypes), spec)
+
     def runtime_spec(self, name: str, argtypes: tuple[Type, ...]) -> Spec:
         """The checked copy of a runtime.aql function for these argument types (used by the TAC
         generator). An error here is a bug in runtime.aql, not in the user's program."""

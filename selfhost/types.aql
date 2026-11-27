@@ -1,0 +1,120 @@
+# Aql types, written in Aql (Phase 8e). A library, imported by selfhost/aqlc.aql.
+# A translation of aqlc/types.py. A type is a record Ty; "no type yet" (Python's None) is a Ty
+# whose kind is "" (NOTYPE). Records compare by identity in Aql, so types are compared with ty_eq.
+
+record Ty(kind, d1, d2, elem, rname)          # elem: list of 0 or 1 Ty (a list's element type)
+
+simple_ty(kind) = Ty(kind, 0, 0, list(), "")
+
+T_INT = simple_ty("int")
+T_FLOAT = simple_ty("float")
+T_BOOL = simple_ty("bool")
+T_STR = simple_ty("str")
+T_NONE = simple_ty("none")
+T_UNKNOWN = simple_ty("unknown")
+T_ERROR = simple_ty("error")
+NOTYPE = simple_ty("")
+
+vector_ty(n) = Ty("vector", n, 0, list(), "")
+matrix_ty(r, c) = Ty("matrix", r, c, list(), "")
+model_ty(n) = Ty("model", n, 0, list(), "")
+record_ty(name) = Ty("record", 0, 0, list(), name)
+
+list_ty(e) = {
+    es = list()
+    append(es, e)
+    return Ty("list", 0, 0, es, "")
+}
+
+elem_of(t) = t.elem[0]
+
+is_none_ty(t) = t.kind == ""
+
+ty_eq(a, b) = {
+    if a.kind != b.kind or a.d1 != b.d1 or a.d2 != b.d2 or a.rname != b.rname { return false }
+    if a.kind == "list" { return ty_eq(elem_of(a), elem_of(b)) }
+    return true
+}
+
+ty_str(t) = {
+    if t.kind == "record" { return t.rname }
+    if t.kind == "list" {
+        if elem_of(t).kind == "unknown" { return "list[?]" }
+        return "list[" + ty_str(elem_of(t)) + "]"
+    }
+    if t.kind == "vector" or t.kind == "model" { return t.kind + "[" + str(t.d1) + "]" }
+    if t.kind == "matrix" { return "matrix[" + str(t.d1) + "," + str(t.d2) + "]" }
+    if t.kind == "" { return "None" }
+    return t.kind
+}
+
+# Python's `t or '?'` for an optional type
+ty_or_q(t) = {
+    if is_none_ty(t) { return "?" }
+    return ty_str(t)
+}
+
+is_poison(t) = t.kind == "unknown" or t.kind == "error"
+is_number(t) = t.kind == "int" or t.kind == "float"
+is_array(t) = t.kind == "vector" or t.kind == "matrix"
+
+# (written with separate returns: a recursive function's type comes from its non-recursive returns)
+has_unknown(t) = {
+    if t.kind == "unknown" { return true }
+    if t.kind != "list" { return false }
+    return has_unknown(elem_of(t))
+}
+
+# fill in unknown list element types: list[?] and list[int] -> list[int]; NOTYPE = conflict
+unify(a, b) = {
+    if ty_eq(a, b) { return a }
+    if a.kind == "unknown" { return b }
+    if b.kind == "unknown" { return a }
+    if a.kind == "list" and b.kind == "list" {
+        e = unify(elem_of(a), elem_of(b))
+        if is_none_ty(e) { return NOTYPE }
+        return list_ty(e)
+    }
+    return NOTYPE
+}
+
+# combine two assignments to one variable (look-ahead rule); NOTYPE = conflict
+merge(old, new) = {
+    if is_none_ty(old) or is_poison(old) { return new }
+    if is_poison(new) or ty_eq(old, new) { return old }
+    if is_number(old) and is_number(new) { return T_FLOAT }
+    return unify(old, new)
+}
+
+can_assign(var, value) = is_poison(var) or is_poison(value) or ty_eq(var, value)
+    or (var.kind == "float" and value.kind == "int") or ty_eq(unify(var, value), var)
+
+# len(range(n)[a:b:c]) with Python's slice rules (has_x = false means the part was left out)
+slice_length(n, has_start, start, has_stop, stop, has_step, step) = {
+    st = 1
+    if has_step { st = step }
+    lower = 0
+    upper = n
+    if st < 0 {
+        lower = -1
+        upper = n - 1
+    }
+    a = lower
+    if st < 0 { a = upper }
+    if has_start {
+        a = start
+        if a < 0 { a = a + n }
+        if a < lower { a = lower } else if a > upper { a = upper }
+    }
+    b = upper
+    if st < 0 { b = lower }
+    if has_stop {
+        b = stop
+        if b < 0 { b = b + n }
+        if b < lower { b = lower } else if b > upper { b = upper }
+    }
+    count = 0
+    if st > 0 and b > a { count = (b - a + st - 1) // st }
+    if st < 0 and a > b { count = (a - b - st - 1) // (-st) }
+    return count
+}

@@ -490,7 +490,7 @@ class FuncGen:
             for k, arg in enumerate(e.args):
                 self.store_field(r, k, fields[k], self.copied(arg), self.ty(arg))
             return r
-        spec = self.callees[id(e)]                         # a user function (or runtime routine)
+        spec = self.gen.an.current(self.callees[id(e)])    # a user function (or runtime routine), live copy
         args = []
         for a, t in zip(e.args, spec.argtypes):
             args.append(self.copied(a))

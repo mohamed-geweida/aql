@@ -228,8 +228,11 @@ then retired. See SPEC §7 and §7a.
       panic mode, all in Aql; `aqlc --tree` prints exactly what `aql --tree` prints (plus errors)
 - [x] Imports (SPEC §7a): `selfhost/aqlc.aql` is the driver; it imports `lexer.aql` and `parser.aql`
 - [x] `selfhost/ast.aql`: parse tree -> AST; `aqlc --ast` prints exactly what `aql --ast` prints
-- [ ] `selfhost/symtab.aql` (own hash table, scopes) and `semantic.aql` (types, shapes,
-      specialization); `aqlc --symbols` identical, same semantic errors and warnings
+- [x] `selfhost/types.aql`, `symtab.aql` (own hash table, scopes) and `semantic.aql` (types, shapes,
+      specialization); `aqlc --symbols` identical, same semantic errors and warnings (every file and
+      the whole semantic rule table). Runtime-only parts (intrinsics, expression types for TAC) come
+      with the IR step. Found and fixed a Python-compiler bug on the way: with long mutual recursion
+      the TAC generator could use a stale provisional function copy (`Analyzer.current`)
 - [ ] `selfhost/ir.aql`, `optimize.aql`, `x64.aql`, `pe.aql`
 - [ ] Bootstrap: stage 0 builds `aqlc1.exe`; `aqlc1.exe` builds `aqlc2.exe`; outputs identical
 - [ ] `aql.exe` built by itself becomes the official compiler

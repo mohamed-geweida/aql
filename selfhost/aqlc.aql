@@ -3,13 +3,17 @@
 #     aqlc --tokens prog.aql      like `python aql.py --tokens prog.aql`
 #     aqlc --tree prog.aql        like `python aql.py --tree prog.aql`
 #     aqlc --ast prog.aql         like `python aql.py --ast prog.aql`
+#     aqlc --symbols prog.aql     like `python aql.py --symbols prog.aql` (and the semantic errors)
 #
-# Output goes to standard output; errors follow the listing in the standard format
+# Output goes to standard output; warnings and errors follow the listing in the standard format
 # (file:line:col: error: message, the source line, a caret). Exit code 1 if there were errors.
 
 import "lexer.aql"
 import "parser.aql"
 import "ast.aql"
+import "types.aql"
+import "symtab.aql"
+import "semantic.aql"
 
 print_tokens(toks) = {
     tab = chr(9)
@@ -20,23 +24,25 @@ print_tokens(toks) = {
     }
 }
 
-print_errors(path, source, errs) = {
+print_diags(path, source, diags, severity) = {
     lines = split_lines(source)
-    for i in 0..len(errs) {
-        e = errs[i]
+    for i in 0..len(diags) {
+        e = diags[i]
         text = ""
         if e.line > 0 and e.line <= len(lines) { text = lines[e.line - 1] }
         caret = ""
         for c in 1..e.col { caret = caret + " " }
-        print(path + ":" + str(e.line) + ":" + str(e.col) + ": error: " + e.message)
+        print(path + ":" + str(e.line) + ":" + str(e.col) + ": " + severity + ": " + e.message)
         print(text)
         print(caret + "^")
     }
 }
 
+MODES = ["--tokens", "--tree", "--ast", "--symbols"]
+
 a = args()
-if len(a) != 2 or (a[0] != "--tokens" and a[0] != "--tree" and a[0] != "--ast") {
-    print("usage: aqlc --tokens|--tree|--ast file.aql")
+if len(a) != 2 or index_of(MODES, a[0]) < 0 {
+    print("usage: aqlc --tokens|--tree|--ast|--symbols file.aql")
     exit(2)
 }
 mode = a[0]
@@ -44,6 +50,8 @@ path = a[1]
 source = read_file(path)
 toks = list()
 errs = list()
+warnings = list()
+if false { append(warnings, Diag("", 0, 0)) }
 lex(source, toks, errs)
 if mode == "--tokens" {
     print_tokens(toks)
@@ -54,8 +62,16 @@ if mode == "--tokens" {
         print_tree(tree, 0)
     } else if len(errs) == 0 {                          # the AST is built only from a clean parse
         program = build_ast(tree, errs)
-        format_node(program, 0)
+        if mode == "--ast" {
+            format_node(program, 0)
+        } else if len(errs) == 0 {                      # semantic checks only after a clean AST
+            an = analyze(program)
+            print_symbols(an)
+            warnings = an.warnings
+            errs = an.errors
+        }
     }
 }
-print_errors(path, source, errs)
+print_diags(path, source, warnings, "warning")
+print_diags(path, source, errs, "error")
 if len(errs) > 0 { exit(1) }

@@ -1,0 +1,1304 @@
+# Semantic analysis, written in Aql (Phase 8e). A library, imported by selfhost/aqlc.aql.
+#
+# A translation of aqlc/semantic.py (same algorithm, same messages, same order of errors):
+#   1. collect top-level functions and records; declare every variable of a scope;
+#   2. look-ahead typing: walk silently until no variable or record field type changes;
+#   3. walk once more reporting errors. Functions are checked once per tuple of argument
+#      types (specialization); their errors are reported at the call.
+# Optional values use lists of 0 or 1 element (Aql has no None); a missing type is NOTYPE.
+# shortcut: runtime-only parts (intrinsics, runtime.aql functions, the expression types kept for
+# the TAC generator) come with the IR step; user programs never reach them.
+# Needs lexer.aql, parser.aql, ast.aql, types.aql and symtab.aql imported first.
+
+record Spec(fdef, argtypes, scope, ret, errors, reads, in_progress, used, provisional)
+record Ctx(scope, spec, report, errors, changed, definite, seen)
+record DR(definite, returns)
+record An(func_names, funcs, rec_names, recs, field_types, fields_changed, memo_keys, memo,
+          count_names, counts, errors, warnings, builtins, globals)
+
+BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear", "len", "substr", "chr",
+            "str", "list", "append", "pop", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
+            "args", "exit"]
+LIST_BUILTINS = ["list", "append", "pop", "len"]
+STRING_BUILTINS = ["substr", "chr", "str", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
+                   "exit", "args"]
+MAX_SPECS = 50
+MAX_PASSES = 50
+
+# ---------- small helpers ----------
+
+empty_strs() = {
+    out = list()
+    if false { append(out, "") }
+    return out
+}
+
+starts_with(s, prefix) = len(s) >= len(prefix) and substr(s, 0, len(prefix)) == prefix
+
+copy_strs(xs) = {
+    out = list()
+    if false { append(out, "") }
+    for i in 0..len(xs) { append(out, xs[i]) }
+    return out
+}
+
+with_name(xs, x) = {
+    out = copy_strs(xs)
+    add_to(out, x)
+    return out
+}
+
+union_strs(a, b) = {
+    out = copy_strs(a)
+    for i in 0..len(b) { add_to(out, b[i]) }
+    return out
+}
+
+common_strs(a, b) = {
+    out = list()
+    if false { append(out, "") }
+    for i in 0..len(a) { if index_of(b, a[i]) >= 0 { append(out, a[i]) } }
+    return out
+}
+
+sort_strs(xs) = {
+    out = copy_strs(xs)
+    for i in 1..len(out) {
+        x = out[i]
+        j = i - 1
+        while j >= 0 and out[j] > x {
+            out[j + 1] = out[j]
+            j = j - 1
+        }
+        out[j + 1] = x
+    }
+    return out
+}
+
+join_strs(xs, sep) = {
+    out = ""
+    for i in 0..len(xs) {
+        if i > 0 { out = out + sep }
+        out = out + xs[i]
+    }
+    return out
+}
+
+# Python's str.isupper(): some cased letter, and no lower-case letter
+is_upper_name(s) = {
+    upper = false
+    lower = false
+    for i in 0..len(s) {
+        if s[i] >= 65 and s[i] <= 90 { upper = true }
+        if s[i] >= 97 and s[i] <= 122 { lower = true }
+    }
+    return upper and not lower
+}
+
+edit_distance(a, b) = {
+    prev = list()
+    for j in 0..len(b) + 1 { append(prev, j) }
+    for i in 1..len(a) + 1 {
+        cur = list()
+        append(cur, i)
+        for j in 1..len(b) + 1 {
+            cost = 1
+            if a[i - 1] == b[j - 1] { cost = 0 }
+            best = prev[j] + 1
+            if cur[j - 1] + 1 < best { best = cur[j - 1] + 1 }
+            if prev[j - 1] + cost < best { best = prev[j - 1] + cost }
+            append(cur, best)
+        }
+        prev = cur
+    }
+    return prev[len(b)]
+}
+
+# `3` or `-3` as an int literal?
+is_int_literal(e) = (e.kind == "Num" and not e.isfloat)
+    or (e.kind == "Unary" and e.op == "-" and e.a[0].kind == "Num" and not e.a[0].isfloat)
+
+int_literal(e) = {
+    if e.kind == "Num" { return e.ival }
+    return -e.a[0].ival
+}
+
+assigned_names(stmts, out) = {
+    for i in 0..len(stmts) {
+        s = stmts[i]
+        if s.kind == "Assign" or s.kind == "For" or s.kind == "ModelDecl" { append(out, s) }
+        if s.kind == "If" {
+            assigned_names(s.xs, out)
+            assigned_names(s.ys, out)
+        } else if s.kind == "While" or s.kind == "For" or s.kind == "BlockStmt" {
+            assigned_names(s.xs, out)
+        }
+    }
+}
+
+contains_return(stmts) = {
+    found = false
+    for i in 0..len(stmts) {
+        s = stmts[i]
+        if s.kind == "Return" { found = true }
+        if s.kind == "If" and (contains_return(s.xs) or contains_return(s.ys)) { found = true }
+        if (s.kind == "While" or s.kind == "For" or s.kind == "BlockStmt") and contains_return(s.xs) { found = true }
+    }
+    return found
+}
+
+# ---------- the analyzer ----------
+
+new_ctx(scope, specs, report, errs) = {
+    d = list()
+    if false { append(d, "") }
+    return Ctx(scope, specs, report, errs, false, d, copy_strs(d))
+}
+
+has_spec(ctx) = len(ctx.spec) > 0
+
+func_index(an, name) = index_of(an.func_names, name)
+rec_index(an, name) = index_of(an.rec_names, name)
+
+is_callable(an, ctx, name) = index_of(BUILTINS, name) >= 0 or func_index(an, name) >= 0
+    or rec_index(an, name) >= 0
+
+err(ctx, node, msg) = {
+    if ctx.report { append(ctx.errors, Diag(msg, node.line, node.col)) }
+    return T_ERROR
+}
+
+warn(an, ctx, node, msg) = {
+    if ctx.report { append(an.warnings, Diag(msg, node.line, node.col)) }
+}
+
+set_type(ctx, s, t, node) = {
+    new = merge(s.type, t)
+    if is_none_ty(new) {
+        e = err(ctx, node, "'" + s.name + "' is " + ty_str(s.type) + "; cannot assign " + ty_str(t) + " to it")
+    } else if not ty_eq(new, s.type) {
+        s.type = new
+        ctx.changed = true
+    }
+}
+
+typo_check(an, ctx, node, name) = {
+    if index_of(ctx.seen, name) < 0 {
+        if len(name) >= 4 and not is_upper_name(name) {
+            warned = false
+            for i in 0..len(ctx.seen) {
+                if not warned and edit_distance(name, ctx.seen[i]) == 1 {
+                    warn(an, ctx, node, "'" + name + "' is a new variable; did you mean '" + ctx.seen[i] + "'?")
+                    warned = true
+                }
+            }
+        }
+        seen = ctx.seen
+        append(seen, name)
+    }
+}
+
+declare(an, sc, stmts) = {
+    found = list()
+    if false { append(found, mk("", 0, 0)) }
+    assigned_names(stmts, found)
+    for i in 0..len(found) {
+        s = found[i]
+        if index_of(BUILTINS, s.name) < 0 and func_index(an, s.name) < 0 and rec_index(an, s.name) < 0 {
+            kind = "variable"
+            if s.kind == "ModelDecl" { kind = "model" }
+            ok = scope_insert(sc, Sym(s.name, kind, NOTYPE, s.line, s.col))
+        }
+    }
+}
+
+spec_label(fdef, argtypes) = {
+    parts = list()
+    for i in 0..len(argtypes) { append(parts, ty_str(argtypes[i])) }
+    return fdef.name + "(" + join_strs(parts, ", ") + ")"
+}
+
+remove_memo(an, k) = {
+    keys = list()
+    specs = list()
+    if false {
+        append(keys, "")
+        append(specs, an.memo[0])
+    }
+    for i in 0..len(an.memo_keys) {
+        if i != k {
+            append(keys, an.memo_keys[i])
+            append(specs, an.memo[i])
+        }
+    }
+    an.memo_keys = keys
+    an.memo = specs
+}
+
+count_of(an, name) = {
+    k = index_of(an.count_names, name)
+    if k < 0 { return 0 }
+    return an.counts[k]
+}
+
+add_count(an, name, delta) = {
+    k = index_of(an.count_names, name)
+    counts = an.counts
+    if k < 0 {
+        name_list = an.count_names
+        append(name_list, name)
+        append(counts, delta)
+    } else {
+        counts[k] = counts[k] + delta
+    }
+}
+
+specialize(an, ctx, fdef, argtypes, call_node) = {
+    found = list()
+    if false { append(found, an.memo[0]) }
+    key = spec_label(fdef, argtypes)
+    k = index_of(an.memo_keys, key)
+    if k >= 0 {
+        append(found, an.memo[k])
+        return found
+    }
+    if count_of(an, fdef.name) >= MAX_SPECS {
+        e = err(ctx, call_node, "'" + fdef.name + "' needs more than " + str(MAX_SPECS)
+                           + " specializations (its argument shapes keep changing)")
+        return found
+    }
+    add_count(an, fdef.name, 1)
+    parents = list()
+    append(parents, an.globals)
+    sc = new_scope(key, parents)
+    errs = list()
+    if false { append(errs, Diag("", 0, 0)) }
+    spec = Spec(fdef, argtypes, sc, NOTYPE, errs, copy_strs(fdef.strs), true, false, false)
+    spec.reads = list()
+    if false { append(spec.reads, "") }
+    key_list = an.memo_keys
+    memo_list = an.memo
+    append(key_list, key)
+    append(memo_list, spec)
+    params = list()
+    if false { append(params, "") }
+    for i in 0..len(fdef.strs) {
+        p = fdef.strs[i]
+        if not scope_insert(sc, Sym(p, "parameter", argtypes[i], fdef.line, fdef.col)) {
+            append(errs, Diag("parameter '" + p + "' appears twice", fdef.line, fdef.col))
+        }
+        add_to(params, p)
+    }
+    declare(an, sc, fdef.xs)
+    me = list()
+    append(me, spec)
+    passes = 0
+    going = true
+    while going and passes < MAX_PASSES {
+        spec.provisional = false
+        c = new_ctx(sc, me, false, list())
+        r = check_block(an, c, fdef.xs, copy_strs(params))
+        if not c.changed { going = false }
+        passes = passes + 1
+    }
+    spec.provisional = false
+    c = new_ctx(sc, me, true, errs)
+    c.seen = copy_strs(fdef.strs)
+    r = check_block(an, c, fdef.xs, copy_strs(params))
+    if contains_return(fdef.xs) {
+        if not r.returns {
+            append(errs, Diag("'" + fdef.name + "' does not return a value on every path", fdef.line, fdef.col))
+        }
+        if is_none_ty(spec.ret) and len(errs) == 0 {
+            append(errs, Diag("cannot infer the return type of '" + fdef.name + "'", fdef.line, fdef.col))
+        }
+    } else {
+        spec.ret = T_NONE
+    }
+    sc.name = sc.name + " -> " + ty_or_q(spec.ret)
+    spec.in_progress = false
+    append(found, spec)
+    return found
+}
+
+# ---------- statements ----------
+
+check_block(an, ctx, stmts, d) = {
+    cur = DR(d, false)
+    i = 0
+    while i < len(stmts) and not cur.returns {
+        cur = check_stmt(an, ctx, stmts[i], cur.definite)
+        i = i + 1
+    }
+    return cur
+}
+
+check_stmt(an, ctx, s, d) = {
+    ctx.definite = d
+    k = s.kind
+    if k == "Assign" {
+        t = value(an, ctx, s.a[0])
+        if starts_with(s.name, "__") {
+            e = err(ctx, s, "names starting with __ are reserved for the runtime")
+            return DR(d, false)
+        }
+        if is_callable(an, ctx, s.name) {
+            e = err(ctx, s, "cannot assign to '" + s.name + "': it is a function name")
+            return DR(d, false)
+        }
+        here = lookup_local(ctx.scope, s.name)[0]
+        if here.kind == "model" {
+            e = err(ctx, s, "'" + s.name + "' is a model; it cannot be reassigned")
+        } else {
+            if ctx.report { typo_check(an, ctx, s, s.name) }
+            set_type(ctx, here, t, s)
+        }
+        return DR(with_name(d, s.name), false)
+    }
+    if k == "IndexAssign" {
+        index_assign(an, ctx, s)
+        return DR(d, false)
+    }
+    if k == "ExprStmt" {
+        t = call(an, ctx, s.a[0])
+        return DR(d, false)
+    }
+    if k == "FuncDef" {
+        if not s.flag { e = err(ctx, s, "functions can only be defined at the top level") }
+        return DR(d, false)
+    }
+    if k == "If" {
+        condition(an, ctx, s.a[0], "if")
+        r1 = check_block(an, ctx, s.xs, copy_strs(d))
+        r2 = check_block(an, ctx, s.ys, copy_strs(d))
+        if r1.returns and r2.returns { return DR(union_strs(r1.definite, r2.definite), true) }
+        if r1.returns { return DR(r2.definite, false) }
+        if r2.returns { return DR(r1.definite, false) }
+        return DR(common_strs(r1.definite, r2.definite), false)
+    }
+    if k == "While" {
+        condition(an, ctx, s.a[0], "while")
+        r = check_block(an, ctx, s.xs, copy_strs(d))
+        return DR(d, false)
+    }
+    if k == "For" {
+        bounds = list()
+        append(bounds, s.a[0])
+        append(bounds, s.b[0])
+        for i in 0..2 {
+            t = value(an, ctx, bounds[i])
+            if not is_poison(t) and t.kind != "int" {
+                e = err(ctx, bounds[i], "for-loop bounds must be int, found " + ty_str(t))
+            }
+        }
+        if is_callable(an, ctx, s.name) {
+            e = err(ctx, s, "cannot assign to '" + s.name + "': it is a function name")
+        } else {
+            if ctx.report { typo_check(an, ctx, s, s.name) }
+            set_type(ctx, lookup_local(ctx.scope, s.name)[0], T_INT, s)
+        }
+        r = check_block(an, ctx, s.xs, with_name(d, s.name))
+        return DR(d, false)
+    }
+    if k == "Return" {
+        t = value(an, ctx, s.a[0])
+        if not has_spec(ctx) {
+            e = err(ctx, s, "'return' outside a function")
+            return DR(d, false)
+        }
+        spec = ctx.spec[0]
+        if not is_poison(t) {
+            new = merge(spec.ret, t)
+            if is_none_ty(new) {
+                e = err(ctx, s.a[0], "'" + spec.fdef.name + "' returns " + ty_str(t) + " here but "
+                                    + ty_str(spec.ret) + " elsewhere")
+            } else if not ty_eq(new, spec.ret) {
+                spec.ret = new
+                ctx.changed = true
+            }
+        }
+        return DR(d, true)
+    }
+    if k == "ModelDecl" {
+        model_decl(an, ctx, s)
+        return DR(with_name(d, s.name), false)
+    }
+    if k == "Train" {
+        check_train(an, ctx, s)
+        return DR(d, false)
+    }
+    if k == "RecordDecl" {
+        if not s.flag { e = err(ctx, s, "records can only be declared at the top level") }
+        return DR(d, false)
+    }
+    if k == "FieldAssign" {
+        field_assign(an, ctx, s)
+        return DR(d, false)
+    }
+    return check_block(an, ctx, s.xs, d)                       # BlockStmt
+}
+
+condition(an, ctx, e, what) = {
+    t = value(an, ctx, e)
+    if not is_poison(t) and t.kind != "bool" {
+        x = err(ctx, e, "'" + what + "' condition must be bool, found " + ty_str(t))
+    }
+}
+
+index_assign(an, ctx, s) = {
+    target = s.a[0]
+    base_node = target.a[0]
+    name = base_node.name
+    value_t = value(an, ctx, s.b[0])
+    here = lookup_local(ctx.scope, name)
+    g = list()
+    if has_spec(ctx) { g = lookup_local(an.globals, name) }
+    local_list = len(here) > 0 and here[0].kind != "function" and here[0].type.kind == "list"
+    global_list = len(here) == 0 and len(g) > 0 and g[0].type.kind == "list"
+    if local_list or global_list {                       # xs[i] = v changes the shared list
+        xs = check_expr(an, ctx, base_node)
+        if is_poison(xs) { return 0 }
+        items = target.xs
+        if len(items) != 1 or items[0].kind == "Slice" {
+            e = err(ctx, target, "a list takes one index (no slices)")
+            return 0
+        }
+        t = value(an, ctx, items[0])
+        if not is_poison(t) and t.kind != "int" { e = err(ctx, items[0], "index must be int, found " + ty_str(t)) }
+        if is_poison(value_t) { return 0 }
+        u = unify(elem_of(xs), value_t)
+        if is_none_ty(u) {
+            e = err(ctx, s.b[0], "cannot put " + ty_str(value_t) + " into " + ty_str(xs))
+        } else if not ty_eq(u, elem_of(xs)) {
+            refine(an, ctx, base_node, list_ty(u))
+        }
+        return 0
+    }
+    if len(here) == 0 or here[0].kind == "function" {
+        if has_spec(ctx) and len(g) > 0 {
+            e = err(ctx, s, "functions cannot change the global '" + name + "'")
+        } else if is_callable(an, ctx, name) {
+            e = err(ctx, s, "cannot assign to '" + name + "': it is a function name")
+        } else {
+            e = err(ctx, s, "'" + name + "' is not defined")
+        }
+        return 0
+    }
+    if here[0].type.kind == "str" {
+        e = err(ctx, s, "strings cannot be changed; build a new one (e.g. with substr and +)")
+        return 0
+    }
+    target_t = check_expr(an, ctx, target)
+    if not is_poison(target_t) and not can_assign(target_t, value_t) {
+        if not (target_t.kind == "float" and value_t.kind == "int") {
+            e = err(ctx, s.b[0], "cannot assign " + ty_str(value_t) + " to " + name + "[...] of type " + ty_str(target_t))
+        }
+    }
+    return 0
+}
+
+model_decl(an, ctx, s) = {
+    if has_spec(ctx) {
+        e = err(ctx, s, "models can only be declared at the top level")
+        return 0
+    }
+    if is_callable(an, ctx, s.name) {
+        e = err(ctx, s, "cannot assign to '" + s.name + "': it is a function name")
+        return 0
+    }
+    here = lookup_local(ctx.scope, s.name)[0]
+    if ctx.report {
+        if index_of(ctx.seen, s.name) >= 0 {
+            e = err(ctx, s, "model '" + s.name + "' is declared twice")
+            return 0
+        }
+        seen = ctx.seen
+        append(seen, s.name)
+    }
+    if s.op != "linear" {
+        e = err(ctx, s, "unknown model type '" + s.op + "' (only 'linear')")
+        if is_none_ty(here.type) { here.type = T_ERROR }
+        return 0
+    }
+    ok = len(s.xs) == 1 and is_int_literal(s.xs[0])
+    if ok { ok = int_literal(s.xs[0]) >= 1 }
+    if not ok {
+        e = err(ctx, s, "linear(n) needs one positive int literal: the number of input features")
+        if is_none_ty(here.type) { here.type = T_ERROR }
+        return 0
+    }
+    set_type(ctx, here, model_ty(int_literal(s.xs[0])), s)
+    return 0
+}
+
+name_at(line, col, name) = {
+    n = mk("Name", line, col)
+    n.name = name
+    return n
+}
+
+check_train(an, ctx, s) = {
+    if has_spec(ctx) {
+        e = err(ctx, s, "'train' is only allowed at the top level (functions cannot change models)")
+        return 0
+    }
+    m = read_name(an, ctx, name_at(s.line, s.col, s.name))
+    x = value(an, ctx, s.a[0])
+    y = value(an, ctx, s.b[0])
+    t = value(an, ctx, s.c[0])
+    if not is_poison(t) and t.kind != "int" { e = err(ctx, s.c[0], "'epochs' must be int, found " + ty_str(t)) }
+    t = value(an, ctx, s.d[0])
+    if not is_poison(t) and not is_number(t) { e = err(ctx, s.d[0], "'alpha' must be int or float, found " + ty_str(t)) }
+    if len(s.xs) > 0 {
+        t = value(an, ctx, s.xs[0])
+        if not is_poison(t) and t.kind != "int" { e = err(ctx, s.xs[0], "'seed' must be int, found " + ty_str(t)) }
+    }
+    if is_poison(m) or is_poison(x) or is_poison(y) { return 0 }
+    if m.kind != "model" {
+        e = err(ctx, s, "'" + s.name + "' is " + ty_str(m) + ", not a model")
+        return 0
+    }
+    n = m.d1
+    if x.kind != "matrix" or x.d2 != n {
+        e = err(ctx, s.a[0], "train needs x: matrix[k," + str(n) + "] for " + s.name + " = linear(" + str(n)
+                             + "), found " + ty_str(x))
+    } else if not ty_eq(y, vector_ty(x.d1)) {
+        e = err(ctx, s.b[0], "train needs y: vector[" + str(x.d1) + "] (one target per row of x), found " + ty_str(y))
+    }
+    return 0
+}
+
+# ---------- expressions ----------
+
+value(an, ctx, e) = {
+    t = check_expr(an, ctx, e)
+    if t.kind == "none" { return err(ctx, e, "'" + e.name + "' does not return a value") }
+    return t
+}
+
+# shortcut: the types of expressions per specialization (needed by the TAC generator) are not kept yet
+check_expr(an, ctx, e) = expr_type(an, ctx, e)
+
+expr_type(an, ctx, e) = {
+    k = e.kind
+    if k == "Num" {
+        if e.isfloat { return T_FLOAT }
+        return T_INT
+    }
+    if k == "Bool" { return T_BOOL }
+    if k == "Str" { return T_STR }
+    if k == "Name" { return read_name(an, ctx, e) }
+    if k == "Call" { return call(an, ctx, e) }
+    if k == "Binary" { return check_binary(an, ctx, e) }
+    if k == "Unary" {
+        t = value(an, ctx, e.a[0])
+        if is_poison(t) { return t }
+        if e.op == "not" {
+            if t.kind == "bool" { return T_BOOL }
+            return err(ctx, e, "'not' needs a bool, found " + ty_str(t))
+        }
+        if is_number(t) or is_array(t) { return t }
+        if t.kind == "bool" { return err(ctx, e, "bool is not a number") }
+        return err(ctx, e, "cannot negate " + ty_str(t))
+    }
+    if k == "Predict" {
+        m = read_name(an, ctx, name_at(e.line, e.col, e.name))
+        x = value(an, ctx, e.a[0])
+        if is_poison(m) or is_poison(x) { return T_ERROR }
+        if m.kind != "model" { return err(ctx, e, "'" + e.name + "' is " + ty_str(m) + ", not a model") }
+        n = m.d1
+        if ty_eq(x, vector_ty(n)) { return T_FLOAT }
+        if x.kind == "matrix" and x.d2 == n { return vector_ty(x.d1) }
+        return err(ctx, e.a[0], "predict with " + e.name + " = linear(" + str(n) + ") needs vector[" + str(n)
+                                + "] or matrix[k," + str(n) + "], found " + ty_str(x))
+    }
+    if k == "Index" { return check_index(an, ctx, e) }
+    if k == "Field" {
+        t = value(an, ctx, e.a[0])
+        if is_poison(t) { return t }
+        if e.name == "T" and t.kind == "matrix" { return matrix_ty(t.d2, t.d1) }
+        if e.name == "T" and t.kind == "vector" { return err(ctx, e, "cannot transpose " + ty_str(t) + ": vectors are 1-D") }
+        if t.kind == "model" and e.name == "w" { return vector_ty(t.d1) }
+        if t.kind == "model" and e.name == "b" { return T_FLOAT }
+        if t.kind == "record" {
+            fk = field_index(an, ctx, e, t, e.name)
+            if fk < 0 { return T_ERROR }
+            ft = an.field_types[rec_index(an, t.rname)][fk]
+            if is_none_ty(ft) { return T_UNKNOWN }
+            return ft
+        }
+        return err(ctx, e, ty_str(t) + " has no field '." + e.name + "'")
+    }
+    return vector_lit(an, ctx, e)                        # VectorLit
+}
+
+read_name(an, ctx, e) = {
+    here = lookup_local(ctx.scope, e.name)
+    if len(here) > 0 and here[0].kind != "function" {
+        if ctx.report and index_of(ctx.definite, e.name) < 0 {
+            return err(ctx, e, "'" + e.name + "' may be used before it is assigned")
+        }
+        if is_none_ty(here[0].type) { return T_UNKNOWN }
+        return here[0].type
+    }
+    if is_callable(an, ctx, e.name) { return err(ctx, e, "'" + e.name + "' is a function; call it with ( )") }
+    if has_spec(ctx) {
+        g = lookup_local(an.globals, e.name)
+        if len(g) > 0 {
+            reads = ctx.spec[0].reads
+            add_to(reads, e.name)
+            if is_none_ty(g[0].type) { return T_UNKNOWN }
+            return g[0].type
+        }
+    }
+    return err(ctx, e, "'" + e.name + "' is not defined")
+}
+
+call(an, ctx, e) = {
+    if index_of(BUILTINS, e.name) >= 0 { return builtin(an, ctx, e) }
+    if starts_with(e.name, "__") {
+        for i in 0..len(e.xs) { t = check_expr(an, ctx, e.xs[i]) }
+        return err(ctx, e, "names starting with __ are reserved for the runtime")
+    }
+    if rec_index(an, e.name) >= 0 { return construct(an, ctx, e) }
+    fi = func_index(an, e.name)
+    if fi < 0 {
+        for i in 0..len(e.xs) { t = check_expr(an, ctx, e.xs[i]) }
+        if len(lookup(ctx.scope, e.name)) > 0 { return err(ctx, e, "'" + e.name + "' is not a function") }
+        return err(ctx, e, "function '" + e.name + "' is not defined")
+    }
+    fdef = an.funcs[fi]
+    argtypes = list()
+    for i in 0..len(e.xs) { append(argtypes, value(an, ctx, e.xs[i])) }
+    if len(argtypes) != len(fdef.strs) {
+        return err(ctx, e, "'" + e.name + "' takes " + str(len(fdef.strs)) + " argument(s), got " + str(len(argtypes)))
+    }
+    for i in 0..len(argtypes) { if is_poison(argtypes[i]) { return argtypes[i] } }
+    found = specialize(an, ctx, fdef, argtypes, e)
+    if len(found) == 0 { return T_ERROR }
+    spec = found[0]
+    for i in 0..len(argtypes) {                          # the callee filled a list[?] in: learn it here
+        if has_unknown(argtypes[i]) {
+            ps = lookup_local(spec.scope, fdef.strs[i])
+            if len(ps) > 0 and not is_none_ty(ps[0].type) {
+                u = unify(argtypes[i], ps[0].type)
+                if not is_none_ty(u) and not ty_eq(u, argtypes[i]) { refine(an, ctx, e.xs[i], u) }
+            }
+        }
+    }
+    other = has_spec(ctx) and not (spec == ctx.spec[0])
+    if other {
+        cs = ctx.spec[0]
+        if spec.in_progress and is_none_ty(spec.ret) { cs.provisional = true }
+        if spec.provisional and not spec.in_progress {
+            cs.provisional = true
+            remove_memo(an, index_of(an.memo_keys, spec_label(fdef, argtypes)))   # rebuilt on the next pass
+            add_count(an, fdef.name, -1)
+        }
+    }
+    if ctx.report and not spec.in_progress {
+        spec.used = true
+        label = fdef.name + "(" + join_strs(fdef.strs, ", ") + ")"
+        for i in 0..len(spec.errors) {
+            d = spec.errors[i]
+            x = err(ctx, e, label + ", line " + str(d.line) + ": " + d.message)
+        }
+        if not has_spec(ctx) {
+            names = sort_strs(spec.reads)
+            for i in 0..len(names) {
+                if index_of(ctx.definite, names[i]) < 0 {
+                    x = err(ctx, e, "'" + e.name + "' reads the global '" + names[i]
+                                    + "', which may not be assigned before this call")
+                }
+            }
+        } else {
+            cs = ctx.spec[0]
+            cs.reads = union_strs(cs.reads, spec.reads)
+        }
+        if len(spec.errors) > 0 { return T_ERROR }
+    }
+    if other {
+        cs = ctx.spec[0]
+        cs.reads = union_strs(cs.reads, spec.reads)
+    }
+    if is_none_ty(spec.ret) { return T_UNKNOWN }
+    return spec.ret
+}
+
+builtin(an, ctx, e) = {
+    name = e.name
+    if name == "print" {
+        for i in 0..len(e.xs) {
+            if e.xs[i].kind != "Str" {
+                t = value(an, ctx, e.xs[i])
+                seen = list()
+                if false { append(seen, "") }
+                if holds_model(an, t, seen) { x = err(ctx, e.xs[i], "cannot print a model; print its .w and .b") }
+            }
+        }
+        return T_NONE
+    }
+    if name == "linear" { return err(ctx, e, "'linear' can only be used in a model declaration") }
+    if index_of(LIST_BUILTINS, name) >= 0 { return list_builtin(an, ctx, e) }
+    if index_of(STRING_BUILTINS, name) >= 0 { return string_builtin(an, ctx, e) }
+    want = 1
+    if name == "dot" { want = 2 }
+    types = list()
+    for i in 0..len(e.xs) { append(types, value(an, ctx, e.xs[i])) }
+    if len(types) != want {
+        return err(ctx, e, "'" + name + "' takes " + str(want) + " argument(s), got " + str(len(types)))
+    }
+    for i in 0..len(types) { if is_poison(types[i]) { return types[i] } }
+    t = types[0]
+    if name == "dot" {
+        if t.kind == "vector" and ty_eq(t, types[1]) { return T_FLOAT }
+        return err(ctx, e, "dot needs two vectors of the same size, found " + ty_str(t) + " and " + ty_str(types[1]))
+    }
+    if name == "normalize" or name == "minmax" {
+        if t.kind == "vector" { return t }
+        return err(ctx, e, name + " needs a vector, found " + ty_str(t))
+    }
+    if t.kind == "vector" { return T_FLOAT }             # sum, mean, std
+    if t.kind == "matrix" { return vector_ty(t.d2) }
+    return err(ctx, e, "'" + name + "' needs a vector or matrix, found " + ty_str(t))
+}
+
+# a list[?] has learned its element type: tell whatever holds it
+refine(an, ctx, node, t) = {
+    if node.kind == "Name" {
+        here = lookup_local(ctx.scope, node.name)
+        if len(here) > 0 and (here[0].kind == "variable" or here[0].kind == "parameter") {
+            set_type(ctx, here[0], t, node)
+        }
+    } else if node.kind == "Index" and len(node.xs) == 1 {
+        refine(an, ctx, node.a[0], list_ty(t))
+    } else if node.kind == "Field" {
+        base = check_expr(an, ctx, node.a[0])
+        if base.kind == "record" {
+            fk = field_index(an, ctx, node, base, node.name)
+            if fk >= 0 { set_field(an, ctx, base.rname, fk, t, node) }
+        }
+    }
+}
+
+holds_model(an, t, seen) = {
+    if t.kind == "model" { return true }
+    if t.kind == "list" { return holds_model(an, elem_of(t), seen) }
+    if t.kind == "record" and index_of(seen, t.rname) < 0 {
+        append(seen, t.rname)
+        fts = an.field_types[rec_index(an, t.rname)]
+        found = false
+        for i in 0..len(fts) { if not found and holds_model(an, fts[i], seen) { found = true } }
+        return found
+    }
+    return false
+}
+
+field_index(an, ctx, node, t, name) = {
+    fields = an.recs[rec_index(an, t.rname)].strs
+    k = index_of(fields, name)
+    if k < 0 {
+        e = err(ctx, node, "record " + t.rname + " has no field '" + name + "' (fields: " + join_strs(fields, ", ") + ")")
+    }
+    return k
+}
+
+set_field(an, ctx, rname, k, t, node) = {
+    fts = an.field_types[rec_index(an, rname)]
+    old = fts[k]
+    new = merge(old, t)
+    if is_none_ty(new) {
+        field = an.recs[rec_index(an, rname)].strs[k]
+        e = err(ctx, node, "field '" + field + "' of " + rname + " holds " + ty_str(old) + "; cannot store " + ty_str(t))
+    } else if not ty_eq(new, old) {
+        fts[k] = new
+        an.fields_changed = true
+        ctx.changed = true
+    }
+}
+
+construct(an, ctx, e) = {
+    decl = an.recs[rec_index(an, e.name)]
+    types = list()
+    for i in 0..len(e.xs) { append(types, value(an, ctx, e.xs[i])) }
+    if len(types) != len(decl.strs) {
+        return err(ctx, e, "record " + e.name + " has " + str(len(decl.strs)) + " field(s) ("
+                           + join_strs(decl.strs, ", ") + "), got " + str(len(types)) + " value(s)")
+    }
+    for i in 0..len(types) { if not is_poison(types[i]) { set_field(an, ctx, e.name, i, types[i], e.xs[i]) } }
+    return record_ty(e.name)
+}
+
+field_assign(an, ctx, s) = {
+    value_t = value(an, ctx, s.b[0])
+    base = check_expr(an, ctx, s.a[0])
+    if is_poison(base) or is_poison(value_t) { return 0 }
+    if base.kind != "record" {
+        e = err(ctx, s, "'" + s.a[0].name + "' is " + ty_str(base) + ", not a record")
+        return 0
+    }
+    fk = field_index(an, ctx, s, base, s.name)
+    if fk >= 0 { set_field(an, ctx, base.rname, fk, value_t, s.b[0]) }
+    return 0
+}
+
+element(ctx, node, xs) = {
+    if elem_of(xs).kind == "unknown" {
+        e = err(ctx, node, "the element type of this list is not known (nothing is ever added to it)")
+        return T_UNKNOWN
+    }
+    return elem_of(xs)
+}
+
+list_builtin(an, ctx, e) = {
+    name = e.name
+    if name == "list" {
+        if len(e.xs) > 0 { return err(ctx, e, "list() takes no arguments; append to it") }
+        return list_ty(T_UNKNOWN)
+    }
+    types = list()
+    for i in 0..len(e.xs) { append(types, value(an, ctx, e.xs[i])) }
+    want = 1
+    if name == "append" { want = 2 }
+    if len(types) != want {
+        return err(ctx, e, "'" + name + "' takes " + str(want) + " argument(s), got " + str(len(types)))
+    }
+    for i in 0..len(types) { if is_poison(types[i]) { return types[i] } }
+    xs = types[0]
+    if name == "len" {
+        if xs.kind == "str" or xs.kind == "list" { return T_INT }
+        return err(ctx, e.xs[0], "'len' needs str or list, found " + ty_str(xs))
+    }
+    if xs.kind != "list" { return err(ctx, e.xs[0], "'" + name + "' needs a list, found " + ty_str(xs)) }
+    if name == "pop" { return element(ctx, e, xs) }
+    u = unify(elem_of(xs), types[1])
+    if is_none_ty(u) { return err(ctx, e.xs[1], "cannot append " + ty_str(types[1]) + " to " + ty_str(xs)) }
+    if not ty_eq(u, elem_of(xs)) { refine(an, ctx, e.xs[0], list_ty(u)) }
+    return T_NONE
+}
+
+# allowed argument types of the string/bit/file built-ins (each argument: a list of types)
+string_params(name) = {
+    ps = list()
+    if name == "substr" {
+        append(ps, [T_STR])
+        append(ps, [T_INT])
+        append(ps, [T_INT])
+    } else if name == "chr" or name == "exit" {
+        append(ps, [T_INT])
+    } else if name == "str" {
+        append(ps, [T_INT, T_FLOAT, T_BOOL, T_STR])
+    } else if name == "read_file" {
+        append(ps, [T_STR])
+    } else if name == "write_file" {
+        append(ps, [T_STR])
+        append(ps, [T_STR])
+    } else if name != "args" {                           # shl shr band bor bxor
+        append(ps, [T_INT])
+        append(ps, [T_INT])
+    }
+    return ps
+}
+
+string_result(name) = {
+    if name == "substr" or name == "chr" or name == "str" or name == "read_file" { return T_STR }
+    if name == "write_file" or name == "exit" { return T_NONE }
+    if name == "args" { return list_ty(T_STR) }
+    return T_INT
+}
+
+has_ty(ts, t) = {
+    found = false
+    for i in 0..len(ts) { if ty_eq(ts[i], t) { found = true } }
+    return found
+}
+
+string_builtin(an, ctx, e) = {
+    name = e.name
+    params = string_params(name)
+    types = list()
+    for i in 0..len(e.xs) { append(types, value(an, ctx, e.xs[i])) }
+    if len(types) != len(params) {
+        return err(ctx, e, "'" + name + "' takes " + str(len(params)) + " argument(s), got " + str(len(types)))
+    }
+    for i in 0..len(types) {
+        if is_poison(types[i]) { return types[i] }
+        if not has_ty(params[i], types[i]) {
+            wanted = list()
+            for j in 0..len(params[i]) { append(wanted, ty_str(params[i][j])) }
+            return err(ctx, e.xs[i], "'" + name + "' needs " + join_strs(wanted, " or ") + ", found " + ty_str(types[i]))
+        }
+    }
+    return string_result(name)
+}
+
+verb(op) = {
+    if op == "+" { return "add" }
+    if op == "-" { return "subtract" }
+    if op == "*" { return "multiply" }
+    return "divide"
+}
+
+check_binary(an, ctx, e) = {
+    op = e.op
+    left = value(an, ctx, e.a[0])
+    right = value(an, ctx, e.b[0])
+    if is_poison(left) or is_poison(right) {
+        if left.kind == "error" or right.kind == "error" { return T_ERROR }
+        return T_UNKNOWN
+    }
+    pair = ty_str(left) + " " + op + " " + ty_str(right)
+    if op == "and" or op == "or" {
+        if left.kind == "bool" and right.kind == "bool" { return T_BOOL }
+        return err(ctx, e, "'" + op + "' needs bool operands, found " + pair)
+    }
+    if op == "==" or op == "!=" {
+        if (is_number(left) and is_number(right)) or (left.kind == "bool" and right.kind == "bool")
+                or (left.kind == "str" and right.kind == "str")
+                or (left.kind == "list" and not is_none_ty(unify(left, right)))
+                or (left.kind == "record" and ty_eq(left, right)) {
+            return T_BOOL
+        }
+        return err(ctx, e, "cannot compare " + pair)
+    }
+    if op == "<" or op == ">" or op == "<=" or op == ">=" {
+        if (is_number(left) and is_number(right)) or (left.kind == "str" and right.kind == "str") { return T_BOOL }
+        if left.kind == "bool" or right.kind == "bool" { return err(ctx, e, "bool is not a number") }
+        return err(ctx, e, "cannot compare " + pair)
+    }
+    if left.kind == "str" or right.kind == "str" {
+        if op == "+" and left.kind == "str" and right.kind == "str" { return T_STR }
+        if op == "+" { return err(ctx, e, "cannot add " + pair + " (use str(x) to turn a number into a string)") }
+        return err(ctx, e, "cannot use '" + op + "' on str")
+    }
+    if left.kind == "bool" or right.kind == "bool" { return err(ctx, e, "bool is not a number") }
+    if left.kind == "model" or right.kind == "model" { return err(ctx, e, "cannot use '" + op + "' on a model") }
+    if op == "//" or op == "%" {
+        if left.kind == "int" and right.kind == "int" { return T_INT }
+        return err(ctx, e, "'" + op + "' needs int operands, found " + pair)
+    }
+    if op == "@" { return matmul(ctx, e, left, right) }
+    if is_number(left) and is_number(right) {
+        if op == "/" or left.kind == "float" or right.kind == "float" { return T_FLOAT }
+        return T_INT
+    }
+    if is_number(left) { return right }                  # scalar broadcast
+    if is_number(right) { return left }
+    if ty_eq(left, right) { return left }
+    return err(ctx, e, "cannot " + verb(op) + " " + pair + " (shapes differ)")
+}
+
+last_dim(t) = {
+    if t.kind == "matrix" { return t.d2 }
+    return t.d1
+}
+
+matmul(ctx, e, a, b) = {
+    if not is_array(a) or not is_array(b) {
+        return err(ctx, e, "'@' needs vectors or matrices, found " + ty_str(a) + " @ " + ty_str(b))
+    }
+    k1 = last_dim(a)
+    k2 = b.d1
+    if k1 != k2 {
+        return err(ctx, e, "cannot multiply " + ty_str(a) + " @ " + ty_str(b) + " (" + str(k1) + " != " + str(k2) + ")")
+    }
+    if a.kind == "matrix" and b.kind == "matrix" { return matrix_ty(a.d1, b.d2) }
+    if a.kind == "matrix" { return vector_ty(a.d1) }
+    if b.kind == "matrix" { return vector_ty(b.d2) }
+    return T_FLOAT
+}
+
+dim_count(t) = {
+    if t.kind == "matrix" { return 2 }
+    if t.kind == "vector" { return 1 }
+    return 0
+}
+
+dim_size(t, i) = {
+    if i == 0 { return t.d1 }
+    return t.d2
+}
+
+check_index(an, ctx, e) = {
+    base = value(an, ctx, e.a[0])
+    if base.kind == "list" {
+        if len(e.xs) != 1 or e.xs[0].kind == "Slice" { return err(ctx, e, "a list takes one index (no slices)") }
+        t = value(an, ctx, e.xs[0])
+        if not is_poison(t) and t.kind != "int" { return err(ctx, e.xs[0], "index must be int, found " + ty_str(t)) }
+        return element(ctx, e, base)
+    }
+    if base.kind == "str" {
+        if len(e.xs) != 1 { return err(ctx, e, "a string takes one index") }
+        item = e.xs[0]
+        if item.kind == "Slice" { return err(ctx, item, "slices do not work on strings; use substr(s, a, b)") }
+        t = value(an, ctx, item)
+        if not is_poison(t) and t.kind != "int" { return err(ctx, item, "index must be int, found " + ty_str(t)) }
+        return T_INT
+    }
+    plain = list()                                       # true = a plain index (removes that dimension)
+    lengths = list()
+    bad = false
+    for i in 0..len(e.xs) {
+        item = e.xs[i]
+        has_size = is_array(base) and i < dim_count(base)
+        size = 0
+        if has_size { size = dim_size(base, i) }
+        if item.kind == "Slice" {
+            n = slice_len(an, ctx, item, has_size, size)
+            if n < 0 { bad = true }
+            append(plain, false)
+            append(lengths, n)
+        } else {
+            t = value(an, ctx, item)
+            if not is_poison(t) and t.kind != "int" {
+                x = err(ctx, item, "index must be int, found " + ty_str(t))
+                bad = true
+            }
+            if is_int_literal(item) and has_size {
+                k = int_literal(item)
+                if not (-size <= k and k < size) {
+                    x = err(ctx, item, "index " + str(k) + " is out of range for " + ty_str(base) + " (size " + str(size) + ")")
+                    bad = true
+                }
+            }
+            append(plain, true)
+            append(lengths, 0)
+        }
+    }
+    if is_poison(base) { return base }
+    if not is_array(base) { return err(ctx, e, "cannot index " + ty_str(base)) }
+    if len(e.xs) > dim_count(base) { return err(ctx, e, ty_str(base) + " takes one index, not two") }
+    if bad { return T_ERROR }
+    out = list()
+    for i in 0..dim_count(base) {
+        if i >= len(plain) {
+            append(out, dim_size(base, i))              # m[i] keeps the columns
+        } else if not plain[i] {
+            append(out, lengths[i])
+        }
+    }
+    if len(out) == 0 { return T_FLOAT }
+    if len(out) == 1 { return vector_ty(out[0]) }
+    return matrix_ty(out[0], out[1])
+}
+
+# length of a slice of a dimension of `size`; -1 when an error was reported
+slice_len(an, ctx, s, has_size, size) = {
+    parts = list()
+    append(parts, s.a)
+    append(parts, s.b)
+    append(parts, s.c)
+    vals = list()
+    for i in 0..3 {
+        if len(parts[i]) == 0 {
+            append(vals, 0)
+        } else if is_int_literal(parts[i][0]) {
+            append(vals, int_literal(parts[i][0]))
+        } else {
+            t = check_expr(an, ctx, parts[i][0])
+            x = err(ctx, parts[i][0], "slice bounds and steps must be int literals")
+            return -1
+        }
+    }
+    if len(s.c) > 0 and vals[2] == 0 {
+        x = err(ctx, s.c[0], "slice step cannot be 0")
+        return -1
+    }
+    if not has_size { return 0 }                         # base is not an array; reported by the caller
+    return slice_length(size, len(s.a) > 0, vals[0], len(s.b) > 0, vals[1], len(s.c) > 0, vals[2])
+}
+
+vector_lit(an, ctx, e) = {
+    if len(e.xs) == 0 { return err(ctx, e, "empty vector literal []") }
+    types = list()
+    for i in 0..len(e.xs) { append(types, value(an, ctx, e.xs[i])) }
+    for i in 0..len(types) { if is_poison(types[i]) { return types[i] } }
+    all_numbers = true
+    all_vectors = true
+    any_number = false
+    for i in 0..len(types) {
+        if not is_number(types[i]) { all_numbers = false } else { any_number = true }
+        if types[i].kind != "vector" { all_vectors = false }
+    }
+    if all_numbers { return vector_ty(len(types)) }
+    if all_vectors {
+        n = types[0].d1
+        for i in 0..len(types) {
+            if types[i].d1 != n {
+                return err(ctx, e.xs[i], "ragged matrix: row " + str(i + 1) + " has " + str(types[i].d1)
+                                         + " elements, expected " + str(n))
+            }
+        }
+        return matrix_ty(len(types), n)
+    }
+    if not any_number {                                  # a list literal: ["a", "b"]
+        el = types[0]
+        for i in 0..len(types) {
+            u = unify(el, types[i])
+            if is_none_ty(u) {
+                return err(ctx, e.xs[i], "list elements must all have one type: " + ty_str(el) + " and " + ty_str(types[i]))
+            }
+            el = u
+        }
+        return list_ty(el)
+    }
+    return err(ctx, e, "cannot mix numbers and other values in one literal")
+}
+
+# ---------- driver ----------
+
+top_level(an, program) = {
+    body = program.xs
+    for i in 0..len(body) {
+        s = body[i]
+        if s.kind == "FuncDef" {
+            s.flag = true                                # marks a top-level definition
+            if starts_with(s.name, "__") {
+                append(an.errors, Diag("names starting with __ are reserved for the runtime", s.line, s.col))
+            } else if index_of(BUILTINS, s.name) >= 0 {
+                append(an.errors, Diag("'" + s.name + "' is a built-in and cannot be redefined", s.line, s.col))
+            } else if func_index(an, s.name) >= 0 {
+                append(an.errors, Diag("function '" + s.name + "' is defined twice", s.line, s.col))
+            } else {
+                names = an.func_names
+                fs = an.funcs
+                append(names, s.name)
+                append(fs, s)
+                ok = scope_insert(an.globals, Sym(s.name, "function", NOTYPE, s.line, s.col))
+            }
+        }
+        if s.kind == "RecordDecl" {
+            s.flag = true
+            if starts_with(s.name, "__") {
+                append(an.errors, Diag("names starting with __ are reserved for the runtime", s.line, s.col))
+            } else if index_of(BUILTINS, s.name) >= 0 or func_index(an, s.name) >= 0 or rec_index(an, s.name) >= 0 {
+                append(an.errors, Diag("'" + s.name + "' is already a function or record name", s.line, s.col))
+            } else if len(copy_strs_unique(s.strs)) != len(s.strs) {
+                append(an.errors, Diag("record '" + s.name + "' has a field name twice", s.line, s.col))
+            } else {
+                names = an.rec_names
+                rs = an.recs
+                fts = an.field_types
+                append(names, s.name)
+                append(rs, s)
+                types = list()
+                for k in 0..len(s.strs) { append(types, NOTYPE) }
+                append(fts, types)
+                ok = scope_insert(an.globals, Sym(s.name, "record", record_ty(s.name), s.line, s.col))
+            }
+        }
+    }
+}
+
+copy_strs_unique(xs) = {
+    out = list()
+    if false { append(out, "") }
+    for i in 0..len(xs) { add_to(out, xs[i]) }
+    return out
+}
+
+reset_memo(an) = {
+    keys = list()
+    specs = list()
+    names = list()
+    counts = list()
+    if false {
+        append(keys, "")
+        append(specs, an.memo[0])
+        append(names, "")
+        append(counts, 0)
+    }
+    an.memo_keys = keys
+    an.memo = specs
+    an.count_names = names
+    an.counts = counts
+}
+
+# stable sort by (line, col), then drop exact repeats (like unique_sorted)
+unique_sorted(ds) = {
+    xs = list()
+    for i in 0..len(ds) { append(xs, ds[i]) }
+    for i in 1..len(xs) {
+        x = xs[i]
+        j = i - 1
+        while j >= 0 and (xs[j].line > x.line or (xs[j].line == x.line and xs[j].col > x.col)) {
+            xs[j + 1] = xs[j]
+            j = j - 1
+        }
+        xs[j + 1] = x
+    }
+    out = list()
+    for i in 0..len(xs) {
+        dup = false
+        for j in 0..len(out) {
+            if out[j].line == xs[i].line and out[j].col == xs[i].col and out[j].message == xs[i].message { dup = true }
+        }
+        if not dup { append(out, xs[i]) }
+    }
+    return out
+}
+
+analyze(program) = {
+    builtins = new_scope("builtins", list())
+    for i in 0..len(BUILTINS) { ok = scope_insert(builtins, Sym(BUILTINS[i], "builtin", NOTYPE, 0, 0)) }
+    parents = list()
+    append(parents, builtins)
+    globals = new_scope("global", parents)
+    nodes = list()
+    if false { append(nodes, program) }
+    diags = list()
+    if false { append(diags, Diag("", 0, 0)) }
+    fts = list()
+    if false { append(fts, [NOTYPE]) }
+    no_specs = list()
+    if false {
+        append(no_specs, Spec(program, list(), globals, NOTYPE, list(), list(), false, false, false))
+    }
+    an = An(empty_strs(), nodes, empty_strs(), copy_nodes(nodes), fts, false,
+            empty_strs(), no_specs, empty_strs(), list(), diags, copy_diags(diags),
+            builtins, globals)
+    if false { append(an.counts, 0) }
+    top_level(an, program)
+    declare(an, globals, program.xs)
+    passes = 0
+    going = true
+    while going and passes < MAX_PASSES {
+        reset_memo(an)
+        an.fields_changed = false
+        c = new_ctx(globals, list(), false, list())
+        r = check_block(an, c, program.xs, empty_strs())
+        if not c.changed and not an.fields_changed { going = false }
+        passes = passes + 1
+    }
+    reset_memo(an)
+    c = new_ctx(globals, list(), true, an.errors)
+    r = check_block(an, c, program.xs, empty_strs())
+    an.errors = unique_sorted(an.errors)
+    an.warnings = unique_sorted(an.warnings)
+    return an
+}
+
+copy_nodes(xs) = {
+    out = list()
+    for i in 0..len(xs) { append(out, xs[i]) }
+    return out
+}
+
+copy_diags(xs) = {
+    out = list()
+    for i in 0..len(xs) { append(out, xs[i]) }
+    return out
+}
+
+# the scopes --symbols prints: builtins, global, then every specialization that was used
+print_symbols(an) = {
+    print_scope(an.builtins)
+    print("")
+    print_scope(an.globals)
+    for i in 0..len(an.memo) {
+        if an.memo[i].used {
+            print("")
+            print_scope(an.memo[i].scope)
+        }
+    }
+}

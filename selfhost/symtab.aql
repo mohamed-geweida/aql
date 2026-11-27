@@ -1,0 +1,76 @@
+# The symbol table, written in Aql (Phase 8e). A library, imported by selfhost/aqlc.aql.
+# A translation of aqlc/symtab.py: our own hash table with separate chaining (13 buckets,
+# h = h * 31 + character, modulo 13) and nested scopes whose lookup walks outward.
+# Needs types.aql imported first.
+
+record Sym(name, kind, type, line, col)
+record Scope(name, parent, buckets)            # parent: list of 0 or 1 Scope
+
+BUCKETS = 13
+
+hash_name(name) = {
+    h = 0
+    for i in 0..len(name) { h = (h * 31 + name[i]) % BUCKETS }
+    return h
+}
+
+new_scope(name, parents) = {
+    chains = list()
+    for i in 0..BUCKETS {
+        empty = list()
+        if false { append(empty, Sym("", "", NOTYPE, 0, 0)) }   # never runs: tells the type checker list[Sym]
+        append(chains, empty)
+    }
+    return Scope(name, parents, chains)
+}
+
+lookup_local(sc, name) = {
+    chain = sc.buckets[hash_name(name)]
+    found = list()
+    for i in 0..len(chain) { if len(found) == 0 and chain[i].name == name { append(found, chain[i]) } }
+    return found                                 # 0 or 1 symbol
+}
+
+# add at the end of its chain; false if the name is already there
+scope_insert(sc, s) = {
+    if len(lookup_local(sc, s.name)) > 0 { return false }
+    chain = sc.buckets[hash_name(s.name)]
+    append(chain, s)
+    return true
+}
+
+lookup(sc, name) = {
+    found = lookup_local(sc, name)
+    if len(found) == 0 and len(sc.parent) > 0 { return lookup(sc.parent[0], name) }
+    return found
+}
+
+# like Scope.format in symtab.py
+print_scope(sc) = {
+    used = 0
+    longest = 0
+    count = 0
+    for i in 0..BUCKETS {
+        n = len(sc.buckets[i])
+        if n > 0 { used = used + 1 }
+        if n > longest { longest = n }
+        count = count + n
+    }
+    parent = "-"
+    if len(sc.parent) > 0 { parent = sc.parent[0].name }
+    print("scope " + sc.name + " (parent: " + parent + "): " + str(count) + " symbols, " + str(used) + "/"
+          + str(BUCKETS) + " buckets used, longest chain " + str(longest))
+    for i in 0..BUCKETS {
+        chain = sc.buckets[i]
+        if len(chain) > 0 {
+            line = "  bucket "
+            if i < 10 { line = line + " " }
+            line = line + str(i) + ": "
+            for k in 0..len(chain) {
+                if k > 0 { line = line + " -> " }
+                line = line + "[" + chain[k].name + " : " + chain[k].kind + " " + ty_or_q(chain[k].type) + "]"
+            }
+            print(line)
+        }
+    }
+}
