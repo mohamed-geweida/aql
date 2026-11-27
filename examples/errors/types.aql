@@ -1,0 +1,4 @@
+# Expected: semantic errors (condition must be bool; bool is not a number)
+x = 5
+if x { print(x) }
+z = true + 1

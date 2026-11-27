@@ -1,0 +1,5 @@
+# The textbook's running example (Ch. 3)
+initial = 10.0
+rate = 2.5
+position = initial + rate * 60
+print(position)

@@ -1,0 +1,5 @@
+# Expected: three syntax errors, all reported (panic mode)
+x = 1 +
+if x > { print(x) }
+y = (2 * 3
+print(y)

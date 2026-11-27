@@ -1,0 +1,4 @@
+# Expected: semantic error, cannot multiply matrix[3,4] @ matrix[5,2] (4 != 5)
+a = [[1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4]]
+b = [[1, 2], [1, 2], [1, 2], [1, 2], [1, 2]]
+c = a @ b

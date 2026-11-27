@@ -1,0 +1,237 @@
+# Aql — Language and compiler specification
+
+Source of truth for every agreed design decision (agreed 26–27 Nov 2026). Do not change a
+decision without asking the student; after agreement, update this file.
+
+## 1. Context
+
+- Course: Compiler Design, textbook by Dr. Heba El Hadidi (2026 ed., 7 chapters). Unwritten
+  assignment ("make a compiler, write the grammar"), so the project mirrors the textbook.
+- Solo, deadline ~14–17 Dec 2026, demo on Windows (no WSL/gcc/clang/NASM assumed).
+- Textbook coverage: Ch. 1–2 language processing system; Ch. 3 phases, regex, NFA/DFA, lexing,
+  panic mode; Ch. 4 errors, symbol tables (hash tables with chaining), scopes; Ch. 5–6 ambiguity,
+  left recursion, left factoring, FIRST/FOLLOW, LL(1); Ch. 7 LR(0), SLR(1), CLR, LALR.
+  Code generation only at overview level.
+
+## 2. Vision and hard constraints
+
+A small DSL for numeric and ML-style computation with a real hand-written compiler and two back
+ends sharing one front end and IR: interpreter (`aql run`) and native Windows x64 `.exe` (`aql build`).
+Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matrix multiply (say so).
+
+1. No gcc, clang, LLVM or any existing compiler as backend.
+2. Hand-written front end (no lex/yacc/ANTLR/PLY).
+3. Compiler written in Python (stdlib only).
+4. `python aql.py build prog.aql` → `prog.exe` on Windows.
+5. No statement terminators; newlines not significant.
+
+## 3. Decisions
+
+| Area | Decision |
+|---|---|
+| Back ends | Interpreter + native Windows x64 `.exe`, one front end and IR. Not a JIT. |
+| Native independence | Own x86-64 encoder and PE writer; imports only `kernel32.dll`; no C library. |
+| Native scope | Everything native: scalars, functions, recursion, vectors, matrices, train, predict. No cut-off. |
+| Runtime | Written in Aql (`runtime/runtime.aql`), compiled by our compiler; both back ends run it. |
+| Parser | LL(1) table-driven predictive parser + SLR(1) table generator (Ch. 7). |
+| Terminators | None. Safe because no statement starts with `(`, `[`, `-`, `not` or a literal. |
+| Variables | Python style, no `let`. Typo warning: `'totl' is a new variable; did you mean 'total'?` |
+| Functions | Math style `f(x) = expr` or `f(x) = { ... return ... }`. No annotations. |
+| Generics | Per-call specialization (monomorphization), one copy per argument type/shape tuple. |
+| Recursion | Allowed; return type inferred from non-recursive returns. |
+| Types | `int` (64-bit), `float` (64-bit double), `bool`, `vector[n]`, `matrix[r,c]`, model. |
+| Division | `/` always float (`7 / 2` = 3.5); `//` integer division; `%` int remainder, Python sign rule (`-7 % 3` = 2). |
+| Mixing | int with float → float. |
+| Int→float variables | Look-ahead: if any assignment to a variable is float, it is float throughout (`total = 0` stores 0.0). Only int→float; number↔vector or size change = error. |
+| Bool | `true false and or not`. Conditions must be bool; bools are not numbers; `and`/`or` short-circuit. |
+| Annotations | None (`x: float = 5` removed). |
+| Vector elements | Always float. |
+| Vectors vs matrices | Vectors are 1-D. `m @ v` → vector, `v @ m` → vector, `v @ w` → float (dot). `v.T` is an error. |
+| Element-wise | `+ - * /` on equal shapes; unequal = compile error. |
+| Broadcasting | Scalar with anything only; vector with matrix = error. |
+| Transpose | `m.T` → `matrix[c,r]`. |
+| Reductions | `sum mean std`: vector → scalar; `matrix[r,c]` → `vector[c]` (per column). |
+| Indexing | 0-based; `m[i, j]` element, `m[i]` row (vector). |
+| Slicing | NumPy style with `:`: omitted bounds, negative indexes, steps; bounds/steps must be number literals; step 0 = error; slices are copies. |
+| Assign into | `v[0] = 5`, `m[1, 2] = 0`, `v[0:2] = [1, 2]`, `m[:, 0] = v`; shapes checked. |
+| Bounds | Constant indexes checked at compile time; variable indexes at runtime. |
+| Ranges | `for i in 0..10` → 0..9. |
+| Models | `linear(n)`: n input features. `train` needs `x: matrix[k,n]`, `y: vector[k]`. |
+| Weights | Random in [-0.1, 0.1], Park–Miller `x = x * 48271 mod 2147483647`, seed 42 default, optional `seed N`. |
+| Training | Full-batch gradient descent on MSE. Silent (loss printing postponed). |
+| Predict | `matrix[k,n]` → `vector[k]`; `vector[n]` → float. |
+| Model fields | `m.w` (vector[n]), `m.b` (float). |
+| Strings | Literals only, only as `print` arguments. |
+| Float printing | Fixed 6 decimals (`0.100000`), `inf`, `-inf`, `nan`; done in `runtime.aql`. |
+| Division by zero | int `//`/`%` by 0 → runtime error; float → inf/nan. |
+| Error recovery | Panic mode; sync tokens: `if while for return model train` and `}`. |
+| Error reporting | Every lexical/syntax error reported (no cap); semantic checks only if parsing clean. |
+| Error format | `prog.aql:7:7: error: ...` + source line + `^` under the column. |
+| IR | Three-address code (quadruples); vector/matrix ops = single steps calling runtime routines. |
+| Optimizer | Constant folding + propagation, dead code elimination on basic blocks; `-O0`/`-O1`. |
+| Registers | v1: variables on stack, temps in fixed registers; linear-scan only if time remains. |
+| Tests | Every example in both modes; identical output required. |
+
+## 4. Language
+
+```
+# comment
+age = 25                      # int
+price = 9.5                   # float
+ok = age > 18 and price < 10  # bool
+w = [1, 2, 3]                 # vector[3], stored as floats
+m = [[1, 2, 3], [4, 5, 6]]    # matrix[2,3]
+
+double(v) = v * 2
+fact(n) = {
+    if n < 0 { return 0 } else if n <= 1 { return 1 }
+    return n * fact(n - 1)
+}
+standardize(v) = {
+    mu = mean(v)
+    return (v - mu) / std(v)
+}
+
+total = 0                     # float: a later assignment is a float
+for i in 0..10 { total = total + 0.5 }   # i = 0..9
+print("total:", total)        # total: 5.000000
+
+print(7 / 2, 7 // 2, -7 % 3)  # 3.500000 3 2
+c = m @ w                     # vector[2]
+t = m.T                       # matrix[3,2]
+col = m[:, 1]                 # vector[2]
+last = w[-1]                  # float
+rev = w[::-1]                 # vector[3]
+m[0, 0] = 9
+w[0:2] = [7, 8]
+s = sum(m)                    # vector[3], per column
+z = w |> double |> mean       # x |> f == f(x);  x |> f(2) == f(x, 2)
+
+model lr = linear(2)
+train lr on x, y epochs 500 rate 0.01 seed 7   # x: matrix[k,2], y: vector[k]
+p = predict lr on x           # vector[k]
+one = predict lr on [1, 2]    # float
+print(lr.w, lr.b)
+```
+
+### Scope and variable rules
+1. First assignment creates a variable; later ones update it.
+2. Only functions create a scope; `if`/`while`/`for` blocks do not.
+3. Functions read globals but cannot change them; assigning inside a function makes a local.
+4. A variable keeps its kind and shape for life, except the int→float look-ahead rule.
+5. Use before definite assignment (e.g. assigned in only one `if` branch) = compile error.
+
+### Shape rules
+- `matrix[r,k] @ matrix[k,c]` → `matrix[r,c]`; `matrix[r,k] @ vector[k]` → `vector[r]`;
+  `vector[k] @ matrix[k,c]` → `vector[c]`; `vector[k] @ vector[k]` → float. Mismatch:
+  `prog.aql:7:7: error: cannot multiply matrix[3,4] @ matrix[5,2] (4 != 5)`.
+- Errors inside specialized functions point at the call site: `product(a, b): inner sizes 4 != 5`.
+- `[a, b, c]` → `vector[3]`; nested literal → matrix; ragged rows = error.
+- Slice shapes from literal bounds/steps (Python semantics): `vector[5]` `[1:4]` → `vector[3]`, `[::2]` → `vector[3]`.
+
+### Built-ins
+`print sum mean std dot normalize linear`; operators `+ - * / // % @`, unary `-`,
+`== != < > <= >=`, `and or not`, `|>`, indexing, slicing, `.T`, `.w`, `.b`.
+
+### Lexical notes
+- `#` comment to end of line.
+- Numbers: `digits` or `digits.digits` (`0..10` → `0 .. 10`; `m.T` → `m . T`).
+- Strings `"..."`, only valid as `print` arguments.
+- Keywords: `if else while for in return model train on epochs rate seed predict and or not true false`.
+- Multi-char operators: `|>` (PIPE), `..` (DOTDOT), `//`, `==`, `!=`, `<=`, `>=`.
+  Single: `= + - * / % @ < > ( ) [ ] { } , : .` (DOT). `::` = two `:` tokens.
+
+## 5. Grammar (LL(1); 45 non-terminals; verified no conflicts)
+
+Precedence low→high: `|>` < `or` < `and` < `not` < comparison < `+ -` < `* / // % @` <
+unary `-` and `predict` < indexing, `.field`, call.
+
+```
+Program   -> StmtList
+StmtList  -> Stmt StmtList | ε
+Stmt      -> IdStmt | If | While | For | Return | Model | Train | Block
+IdStmt    -> id IdRest
+IdRest    -> = Expr | ( ArgList ) CallRest | [ IndexList ] = Expr
+CallRest  -> = FnBody | ε
+FnBody    -> Expr | Block
+Block     -> { StmtList }
+If        -> if Expr Block ElsePart
+ElsePart  -> else ElseBody | ε
+ElseBody  -> Block | If
+While     -> while Expr Block
+For       -> for id in Expr DOTDOT Expr Block
+Return    -> return Expr
+Model     -> model id = id ( ArgList )
+Train     -> train id on Expr , Expr epochs Expr rate Expr SeedOpt
+SeedOpt   -> seed Expr | ε
+ArgList   -> Expr ArgTail | ε
+ArgTail   -> , Expr ArgTail | ε
+Expr      -> Or PipeRest
+PipeRest  -> PIPE id CallOpt PipeRest | ε
+CallOpt   -> ( ArgList ) | ε
+Or        -> And OrRest
+OrRest    -> or And OrRest | ε
+And       -> Not AndRest
+AndRest   -> and Not AndRest | ε
+Not       -> not Not | Cmp
+Cmp       -> Add CmpRest
+CmpRest   -> RelOp Add | ε
+RelOp     -> == | != | < | > | <= | >=
+Add       -> Mul AddRest
+AddRest   -> + Mul AddRest | - Mul AddRest | ε
+Mul       -> Unary MulRest
+MulRest   -> * Unary MulRest | / Unary MulRest | // Unary MulRest
+           | % Unary MulRest | @ Unary MulRest | ε
+Unary     -> - Unary | predict id on Unary | Postfix
+Postfix   -> Primary PostRest
+PostRest  -> [ IndexList ] PostRest | DOT id PostRest | ε
+IndexList -> Index IndexTail
+IndexTail -> , Index | ε
+Index     -> Expr SliceRest | : SliceEnd
+SliceRest -> : SliceEnd | ε
+SliceEnd  -> Expr StepOpt | : StepExpr | ε
+StepOpt   -> : StepExpr | ε
+StepExpr  -> Expr | ε
+Primary   -> num | str | true | false | id CallOpt | ( Expr ) | [ ArgList ]
+```
+
+Left to the semantic phase: definition parameters must be plain names; at most two indexes;
+slice bounds/steps must be number literals; `.` allows only `T`, `w`, `b`; `str` only in `print`;
+`|>` right side must be a function name. Comparison does not chain (`a < b < c` = syntax error).
+`predict m on x[0]` means `predict m on (x[0])`.
+
+For the SLR(1) generator, the expression part is written with natural left recursion
+(`Add -> Add + Mul | Mul`, etc.) — the Ch. 5 vs Ch. 7 comparison.
+
+## 6. Architecture
+
+```
+source.aql → Lexer (DFA) → LL(1) parser (+ SLR(1) generator) → parse tree → AST
+  → semantic (hash-table symtab, scopes, types, shapes, specialization)
+  → TAC → optimizer (-O1) ─┬→ interpreter            (aql run)
+                           └→ x86-64 codegen → encoder → PE writer → .exe   (aql build)
+runtime/runtime.aql goes through the same pipeline and is linked into both.
+```
+
+Native: SSE2 for floats; Windows x64 ABI (16-byte alignment, 32-byte shadow space,
+`RCX RDX R8 R9` / `XMM0–3`); sections `.text .rdata .data .idata`; memory via `VirtualAlloc`,
+output via `WriteFile`.
+
+## 7. Postponed past v1
+
+Loss printing in `train`, CSV/file loading, string variables, common-subexpression elimination,
+loop-invariant code motion, linear-scan register allocation (stretch).
+
+## 8. Course mapping
+
+| Topic | Where |
+|---|---|
+| Phases (Ch. 3) | One module per phase; flags print each phase for `position = initial + rate * 60` |
+| Regex/DFA (Ch. 3) | Hand-written DFA lexer + diagram in report |
+| Errors, panic mode (Ch. 3–4) | Lexical/syntax/semantic/runtime errors; all syntax errors reported |
+| Symbol table (Ch. 4) | Own hash table with chaining, scoped, `--symbols` |
+| Left recursion/factoring (Ch. 5) | Documented rewrite of the expression grammar |
+| FIRST/FOLLOW, LL(1) (Ch. 5–6) | Computed + printed; conflicts reported by cell |
+| LR/SLR(1) (Ch. 7) | Items, closure, goto, ACTION/GOTO |
+| Optimization (overview) | Folding + DCE, `-O0` vs `-O1` |
+| Assembler/linker/loader (Ch. 1–2) | Own x86-64 encoder and PE writer |

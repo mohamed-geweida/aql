@@ -1,0 +1,188 @@
+# Aql — Implementation plan
+
+Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend covers everything
+(no cut-off checkpoint). Tick items as they are done. A phase is done when all its acceptance checks pass.
+
+| Phase | Dates | Goal | Status |
+|---|---|---|---|
+| 0 | 27 Nov | Project setup | done |
+| 1 | 27–29 Nov | Front end: lexer, grammar tools, LL(1) parser, panic mode, SLR(1) | todo |
+| 2 | 30 Nov–3 Dec | Semantic analysis: AST, symbol table, types, shapes, specialization | todo |
+| 3 | 4–5 Dec | TAC, optimizer, runtime.aql, interpreter — **`aql run` works end to end** | todo |
+| 4 | 6–9 Dec | Native scalars: x86-64 encoder, PE writer, codegen | todo |
+| 5 | 10–11 Dec | Native memory, vectors, matrices, models | todo |
+| 6 | 12–13 Dec | Tests in both modes, benchmark vs Python, report | todo |
+| 7 | 14 Dec | Buffer, demo rehearsal | todo |
+
+---
+
+## Phase 0 — Setup (27 Nov) ✅
+
+- [x] Project folder, `CLAUDE.md`, `docs/SPEC.md`, `docs/PLAN.md`, examples, `.gitignore`
+- [ ] Student: `git init` and first commit (from Windows)
+
+---
+
+## Phase 1 — Front end (27–29 Nov) · textbook Ch. 3, 5, 6, 7
+
+### 1a. Lexer (`aqlc/tokens.py`, `aqlc/lexer.py`, `aqlc/errors.py`)
+- [ ] Token kinds and keyword table exactly as SPEC §4 "Lexical notes"
+- [ ] Hand-written DFA: explicit states + transition function (so the report can draw it)
+- [ ] Numbers: `digits` or `digits.digits` (so `0..10` → `0 .. 10`, `m.T` → `m . T`)
+- [ ] Longest match for `|>`, `..`, `//`, `==`, `!=`, `<=`, `>=`; `::` is two `:` tokens
+- [ ] Strings `"..."` (no escapes except `\"`, `\\`, `\n`); unterminated string = lexical error
+- [ ] `#` comments; line + column on every token; CRLF safe
+- [ ] Lexical errors reported (all of them), lexer continues after a bad character
+- [ ] CLI: `--tokens`
+- [ ] Tests: every token kind, `0..10`, `1.5`, `m.T`, `v[::2]`, comments, error positions
+
+### 1b. Grammar tools (`aqlc/grammar.py`)
+- [ ] Grammar (SPEC §5) stored as data, one place only
+- [ ] Compute FIRST and FOLLOW (textbook algorithm); print as tables
+- [ ] Build LL(1) predictive parsing table; report any conflicting cell (non-terminal, terminal, both productions)
+- [ ] Assert: 45 non-terminals, zero conflicts
+- [ ] Also keep the *original* left-recursive expression grammar and show the left-recursion removal /
+      left-factoring steps (for the report)
+- [ ] CLI: `--grammar`, `--first-follow`, `--ll1-table`
+- [ ] Tests: FIRST/FOLLOW of key non-terminals; a deliberately non-LL(1) grammar is rejected with the cell
+
+### 1c. LL(1) parser + panic mode (`aqlc/ll1_parser.py`)
+- [ ] Table-driven predictive parser with explicit stack (not recursive descent)
+- [ ] Builds a parse tree; CLI `--tree` prints it indented
+- [ ] Optional `--trace` prints stack / input / action per step (textbook table format)
+- [ ] Panic mode: on error, skip to a sync token (`if while for return model train }` or EOF), pop stack
+      to a matching state, continue; report **every** syntax error
+- [ ] Tests: all examples parse; book example `position = initial + rate * 60`; several errors in one file
+      all reported with correct line:col
+
+### 1d. SLR(1) generator (`aqlc/slr_generator.py`)
+- [ ] Runs on the expression grammar written with natural left recursion (SPEC §5 note)
+- [ ] Augmented grammar, LR(0) items, closure, goto, canonical collection
+- [ ] SLR(1) ACTION/GOTO table using FOLLOW; report shift/reduce or reduce/reduce conflicts
+- [ ] Shift-reduce driver that parses an expression and prints the trace
+- [ ] CLI: `--slr` (prints item sets + tables)
+- [ ] Tests: no conflicts on the expression grammar; parse trace for `a + b * c`
+
+**Acceptance:** `--tokens`, `--tree`, `--first-follow`, `--ll1-table`, `--slr` all work on `examples/`;
+multi-error file reports every syntax error; all Phase 1 tests pass.
+
+---
+
+## Phase 2 — Semantic analysis (30 Nov–3 Dec) · textbook Ch. 4
+
+### 2a. AST (`aqlc/ast_nodes.py`)
+- [ ] Dataclasses for every construct; parse tree → AST (drop the `...Rest` helper nodes)
+- [ ] Definitions vs calls: `f(x) = ...` must have plain identifiers as parameters
+- [ ] CLI: `--ast`
+
+### 2b. Symbol table (`aqlc/symtab.py`)
+- [ ] Own hash table with separate chaining (no Python `dict` for the table itself); show bucket stats
+- [ ] Scopes: global + one per function (blocks do not create scopes); lookup walks outward
+- [ ] CLI: `--symbols` prints each scope's buckets and entries
+
+### 2c. Types, shapes, rules (`aqlc/types.py`, `aqlc/semantic.py`, `aqlc/shapes.py`)
+- [ ] Types: int, float, bool, vector[n], matrix[r,c], model
+- [ ] Variable typing "look ahead" rule: collect all assignments; any float → variable is float; other kind/shape change = error
+- [ ] Definite assignment check (assigned in only one `if` branch → error)
+- [ ] Functions read globals, never assign them (assignment inside makes a local)
+- [ ] Operators: `/` → float, `//` `%` ints only, int+float → float, comparisons → bool,
+      `and or not` need bool, conditions must be bool
+- [ ] Shape rules (SPEC §4): `@` variants, element-wise ops need equal shapes, scalar broadcast,
+      `.T`, reductions per column, indexing, slicing with literal bounds/steps, slice/element assignment
+- [ ] Constant indexes checked at compile time; literal ragged matrix = error
+- [ ] Per-call specialization: each distinct argument type/shape tuple → one checked copy; recursion
+      infers return type from non-recursive returns; errors point at the call site
+- [ ] Models: `linear(n)`, `train` shapes (`matrix[k,n]`, `vector[k]`), `predict` both forms, `m.w`, `m.b`
+- [ ] `str` only inside `print`; `|>` target must be a function name
+- [ ] Typo warning for new variables close to existing names ("did you mean")
+- [ ] Semantic phase runs only if lexing/parsing had no errors
+- [ ] Tests: one passing and one failing program per rule (error text checked)
+
+**Acceptance:** all valid examples pass checking; `examples/errors/*.aql` each produce their expected message.
+
+---
+
+## Phase 3 — IR, optimizer, interpreter (4–5 Dec) · code generation overview
+
+### 3a. TAC (`aqlc/ir.py`)
+- [ ] Quadruples `(op, arg1, arg2, result)`; temps `t1, t2…`; labels; `if_false x goto L`; `param`, `call f n`, `return`
+- [ ] Vector/matrix ops are single instructions that call runtime routines (`matmul`, `ew_add`, …) with shapes noted
+- [ ] One TAC function per specialized function; `main` for top level
+- [ ] Basic block construction (leaders) — printed for the report
+- [ ] CLI: `--tac` (book example should look like the textbook's)
+
+### 3b. Optimizer (`aqlc/optimize.py`)
+- [ ] Constant folding + constant propagation within basic blocks
+- [ ] Dead code elimination (unused temps, code after `return`, `if false` branches)
+- [ ] `-O0` / `-O1` (default `-O1`); `--tac -O0` vs `-O1` shows before/after
+- [ ] Tests: folding, propagation, DCE; optimized and unoptimized programs give identical output
+
+### 3c. Runtime (`runtime/runtime.aql`)
+- [ ] Internal intrinsics (only callable from the runtime, prefixed `__`): `__alloc(n)`, `__putc(c)`, `__load`, `__store` — exact set decided here, recorded in SPEC
+- [ ] Printing: int, float with 6 decimals (correct rounding), `inf`, `nan`, `-`, strings, spaces between args, newline
+- [ ] Vector/matrix routines: element-wise ops, scalar broadcast, `@` (all variants), transpose, sum/mean/std (per column on matrices), slicing copies, bounds-check helper
+- [ ] Park–Miller RNG; `linear`, `train` (full-batch gradient descent, MSE), `predict`
+- [ ] Runtime errors: index out of range, int division/modulo by zero → `runtime error line N: ...`, exit code 1
+
+### 3d. Interpreter (`aqlc/interpreter.py`)
+- [ ] Executes TAC (not the AST) including the compiled runtime
+- [ ] `aql run file.aql`
+- [ ] Golden tests: each `examples/*.aql` output saved to `tests/golden/*.out`
+
+**Acceptance (milestone):** every example runs with `aql run` and matches its golden output.
+
+---
+
+## Phase 4 — Native scalars (6–9 Dec) · textbook Ch. 1–2 (assembler, linker, loader)
+
+### 4a. Encoder (`aqlc/x64_encoder.py`)
+- [ ] REX, ModRM, SIB, displacement, immediate encoding
+- [ ] Integer: `mov`, `lea`, `add`, `sub`, `imul`, `idiv`, `cqo`, `neg`, `cmp`, `test`, `setcc`, `movzx`, `jmp`, `jcc`, `call`, `ret`, `push`, `pop`
+- [ ] SSE2: `movsd`, `addsd`, `subsd`, `mulsd`, `divsd`, `sqrtsd`, `cvtsi2sd`, `cvttsd2si`, `ucomisd`, `xorpd`
+- [ ] Labels + fix-ups (forward jumps); RIP-relative addressing for `.rdata` / `.data`
+- [ ] Tests: byte-exact encodings checked against known reference bytes
+
+### 4b. PE writer (`aqlc/pe_writer.py`)
+- [ ] DOS header + stub, PE signature, COFF header, PE32+ optional header, data directories
+- [ ] Sections `.text`, `.rdata`, `.data`, `.idata`; alignment (file 0x200, section 0x1000)
+- [ ] Import table for `kernel32.dll`: `GetStdHandle`, `WriteFile`, `ExitProcess`, `VirtualAlloc`
+- [ ] First milestone: hand-built `.exe` that prints "hello" and exits 0 — **run on Windows**
+- [ ] `--asm` listing (address, bytes, mnemonic) for the report
+
+### 4c. Codegen (`aqlc/codegen_x64.py`)
+- [ ] Stack frame per function, variables in stack slots, temps in fixed registers
+- [ ] Windows x64 ABI: 16-byte alignment, 32-byte shadow space, `RCX RDX R8 R9` / `XMM0–3`, return in `RAX`/`XMM0`
+- [ ] ints, floats, bools, short-circuit `and`/`or`, if/else if/while/for, calls, recursion
+- [ ] Runtime compiled to native too (printing works natively)
+- [ ] `aql build file.aql` → `build/file.exe`
+- [ ] Tests: scalar examples give identical output in both modes (run on Windows)
+
+**Acceptance:** `hello`, `phases`, `fact`, scalar loop examples print identical output natively.
+
+---
+
+## Phase 5 — Native vectors, matrices, models (10–11 Dec)
+
+- [ ] Heap via `VirtualAlloc` (bump allocator in runtime); vector/matrix layout: header (rows, cols) + row-major floats
+- [ ] Native intrinsics `__alloc`, `__load`, `__store`, bounds-check calls with line numbers
+- [ ] Runtime matrix routines, slicing, `.T`, reductions, `train`/`predict` all compiled natively
+- [ ] Runtime errors natively: message to stdout + `ExitProcess(1)`
+- [ ] Tests: every example identical in both modes
+
+**Acceptance:** the full example set (including `linreg.aql`) matches golden outputs as `.exe`.
+
+---
+
+## Phase 6 — Tests, benchmark, report (12–13 Dec)
+
+- [ ] `tests/test_both_modes.py`: run every example both ways, diff outputs
+- [ ] Benchmark: loop-heavy program in Aql (`.exe`) vs equivalent Python; also matmul vs NumPy (honest result)
+- [ ] Report (in `report/`): grammar + transformations, DFA diagram, FIRST/FOLLOW + LL(1) table,
+      SLR(1) items/tables, every phase's output for one example, optimizer before/after, test results, benchmark
+- [ ] Stretch (only if time): linear-scan register allocation
+
+## Phase 7 — Buffer and demo (14 Dec)
+
+- [ ] Demo script: `--tokens → --tree → --symbols → --tac → run → build → run .exe` on one example,
+      then a shape error, then multi-error panic-mode output, then benchmark
+- [ ] Rehearse; fix anything left
