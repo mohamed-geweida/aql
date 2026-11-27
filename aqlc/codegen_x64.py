@@ -21,6 +21,7 @@ import struct
 
 from .interpreter import HEAP_CELLS, HEAP_START, MAX_DEPTH
 from .ir import Instr, TacFunction, TacProgram
+from .regalloc import allocate
 from .x64_encoder import R8, R9, R12, R13, R14, R15, RAX, RBP, RCX, RDX, RSP, Asm, Mem, rip
 
 INT_ARGS = [RCX, RDX, R8, R9]
@@ -38,12 +39,16 @@ def float_bits(x: float) -> int:
 
 
 class FunctionGen:
-    def __init__(self, cg: CodeGen, fn: TacFunction, index: int) -> None:
+    def __init__(self, cg: CodeGen, fn: TacFunction, index: int, regs: dict[str, int]) -> None:
         self.cg = cg
         self.a = cg.a
         self.fn = fn
         self.prefix = f"{index}."
+        self.regs = regs                                  # variable -> register (linear scan)
+        self.saved = sorted(set(regs.values()))           # callee-saved registers to preserve
         self.slots: dict[str, int] = {}
+        for r in self.saved:
+            self.slot(f"%save{r}")
         for p in fn.params:
             self.slot(p)
         max_stack_args = 0
@@ -67,12 +72,11 @@ class FunctionGen:
             out.append(ins.res)
         return out
 
-    def slot(self, name: str) -> int:
-        if name not in self.slots:
+    def slot(self, name: str) -> None:
+        if name not in self.slots and name not in self.regs:
             self.slots[name] = -8 * (len(self.slots) + 1)
-        return self.slots[name]
 
-    # ---- operands ----
+    # ---- operands: a variable lives in its register (if allocated) or its stack slot ----
 
     def load(self, reg: int, x: object) -> None:
         if isinstance(x, float):
@@ -81,11 +85,18 @@ class FunctionGen:
             self.a.mov_imm(reg, x)
         elif x[0] == "@":
             self.a.mov(reg, Mem(R14, self.cg.main_slots[x[1:]]))
+        elif x in self.regs:
+            if self.regs[x] != reg:
+                self.a.mov(reg, self.regs[x])
         else:
             self.a.mov(reg, Mem(RBP, self.slots[x]))
 
     def store(self, name: str, reg: int) -> None:
-        self.a.mov(Mem(RBP, self.slots[name]), reg)
+        if name in self.regs:
+            if self.regs[name] != reg:
+                self.a.mov(self.regs[name], reg)
+        else:
+            self.a.mov(Mem(RBP, self.slots[name]), reg)
 
     def local(self, label: str) -> str:
         return self.prefix + label
@@ -107,6 +118,8 @@ class FunctionGen:
             a.mov(Mem(RSP, 0), RAX)
             remaining -= 4096
         a.alu_imm("sub", RSP, remaining)
+        for r in self.saved:
+            a.mov(Mem(RBP, self.slots[f"%save{r}"]), r)
         if fn.name == "main":
             a.mov(R14, RBP)
         for i, (p, kind) in enumerate(zip(fn.params, fn.param_kinds)):
@@ -137,6 +150,8 @@ class FunctionGen:
             a.mov(RCX, rip("depth"))
             a.alu_imm("sub", RCX, 1)
             a.mov(rip("depth"), RCX)
+        for r in self.saved:
+            a.mov(r, Mem(RBP, self.slots[f"%save{r}"]))
         a.mov(RSP, RBP)
         a.pop(RBP)
         a.ret()
@@ -336,8 +351,9 @@ class FunctionGen:
 
 
 class CodeGen:
-    def __init__(self, prog: TacProgram) -> None:
+    def __init__(self, prog: TacProgram, regalloc: bool = True) -> None:
         self.prog = prog
+        self.regalloc = regalloc
         self.a = Asm()
         self.n_labels = 0
         self.main_slots: dict[str, int] = {}
@@ -346,7 +362,17 @@ class CodeGen:
         a = self.a
         self.startup()
         self.support_routines()
-        gens = [FunctionGen(self, fn, i) for i, fn in enumerate(self.prog.functions.values())]
+        # globals that functions read (as @name) must stay in main's stack slots
+        read_as_global = set()
+        for fn in self.prog.functions.values():
+            for ins in fn.code:
+                for x in (ins.a1, ins.a2):
+                    if isinstance(x, str) and x.startswith("@"):
+                        read_as_global.add(x[1:])
+        gens = []
+        for i, fn in enumerate(self.prog.functions.values()):
+            regs = allocate(fn, read_as_global if fn.name == "main" else set()) if self.regalloc else {}
+            gens.append(FunctionGen(self, fn, i, regs))
         self.main_slots = gens[0].slots
         self.max_frame = max(g.frame for g in gens)
         for g in gens:
@@ -432,10 +458,11 @@ class CodeGen:
         a.call("rt_exit")
 
 
-def build_exe(prog: TacProgram, path: str) -> str:
-    """Generate code and link `path`. Returns the --asm listing."""
+def build_exe(prog: TacProgram, path: str, regalloc: bool = True) -> str:
+    """Generate code and link `path`. Returns the --asm listing.
+    regalloc=False keeps every value in its stack slot (the Phase 4 code generator)."""
     from .pe_writer import IMAGE_BASE, SECTION_ALIGN, STACK_RESERVE, write_pe
-    cg = CodeGen(prog)
+    cg = CodeGen(prog, regalloc)
     text, relocs, entry, rdata, rdata_symbols = cg.generate()
     # enough stack for MAX_DEPTH nested calls of the largest frame (+ return address and rbp),
     # so the depth limit always triggers before Windows runs out of stack

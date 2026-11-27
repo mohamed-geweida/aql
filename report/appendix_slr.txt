@@ -1,0 +1,1114 @@
+Augmented grammar:
+  0  Expr' -> Expr
+  1  Expr -> Expr PIPE id CallOpt
+  2  Expr -> Or
+  3  Or -> Or or And
+  4  Or -> And
+  5  CallOpt -> ( ArgList )
+  6  CallOpt -> ε
+  7  ArgList -> Expr ArgTail
+  8  ArgList -> ε
+  9  ArgTail -> , Expr ArgTail
+ 10  ArgTail -> ε
+ 11  And -> And and Not
+ 12  And -> Not
+ 13  Not -> not Not
+ 14  Not -> Cmp
+ 15  Cmp -> Add RelOp Add
+ 16  Cmp -> Add
+ 17  Add -> Add + Mul
+ 18  Add -> Add - Mul
+ 19  Add -> Mul
+ 20  RelOp -> ==
+ 21  RelOp -> !=
+ 22  RelOp -> <
+ 23  RelOp -> >
+ 24  RelOp -> <=
+ 25  RelOp -> >=
+ 26  Mul -> Mul * Unary
+ 27  Mul -> Mul / Unary
+ 28  Mul -> Mul // Unary
+ 29  Mul -> Mul % Unary
+ 30  Mul -> Mul @ Unary
+ 31  Mul -> Unary
+ 32  Unary -> - Unary
+ 33  Unary -> predict id on Unary
+ 34  Unary -> Postfix
+ 35  Postfix -> Postfix [ IndexList ]
+ 36  Postfix -> Postfix DOT id
+ 37  Postfix -> Primary
+ 38  Primary -> num
+ 39  Primary -> str
+ 40  Primary -> true
+ 41  Primary -> false
+ 42  Primary -> id CallOpt
+ 43  Primary -> ( Expr )
+ 44  Primary -> [ ArgList ]
+ 45  IndexList -> Index IndexTail
+ 46  Index -> Expr SliceRest
+ 47  Index -> : SliceEnd
+ 48  IndexTail -> , Index
+ 49  IndexTail -> ε
+ 50  SliceRest -> : SliceEnd
+ 51  SliceRest -> ε
+ 52  SliceEnd -> Expr StepOpt
+ 53  SliceEnd -> : StepExpr
+ 54  SliceEnd -> ε
+ 55  StepOpt -> : StepExpr
+ 56  StepOpt -> ε
+ 57  StepExpr -> Expr
+ 58  StepExpr -> ε
+
+Canonical collection of LR(0) items: 90 states
+
+I0:
+  Expr' -> • Expr
+  Expr -> • Expr PIPE id CallOpt
+  Expr -> • Or
+  Or -> • Or or And
+  Or -> • And
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I1:
+  Expr' -> Expr •
+  Expr -> Expr • PIPE id CallOpt
+
+I2:
+  Expr -> Or •
+  Or -> Or • or And
+
+I3:
+  Or -> And •
+  And -> And • and Not
+
+I4:
+  And -> Not •
+
+I5:
+  Not -> Cmp •
+
+I6:
+  Cmp -> Add • RelOp Add
+  Cmp -> Add •
+  Add -> Add • + Mul
+  Add -> Add • - Mul
+  RelOp -> • ==
+  RelOp -> • !=
+  RelOp -> • <
+  RelOp -> • >
+  RelOp -> • <=
+  RelOp -> • >=
+
+I7:
+  Add -> Mul •
+  Mul -> Mul • * Unary
+  Mul -> Mul • / Unary
+  Mul -> Mul • // Unary
+  Mul -> Mul • % Unary
+  Mul -> Mul • @ Unary
+
+I8:
+  Mul -> Unary •
+
+I9:
+  Unary -> Postfix •
+  Postfix -> Postfix • [ IndexList ]
+  Postfix -> Postfix • DOT id
+
+I10:
+  Postfix -> Primary •
+
+I11:
+  Expr -> • Expr PIPE id CallOpt
+  Expr -> • Or
+  Or -> • Or or And
+  Or -> • And
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> ( • Expr )
+  Primary -> • [ ArgList ]
+
+I12:
+  Unary -> • - Unary
+  Unary -> - • Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I13:
+  Expr -> • Expr PIPE id CallOpt
+  Expr -> • Or
+  Or -> • Or or And
+  Or -> • And
+  ArgList -> • Expr ArgTail
+  ArgList -> •
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+  Primary -> [ • ArgList ]
+
+I14:
+  Primary -> false •
+
+I15:
+  CallOpt -> • ( ArgList )
+  CallOpt -> •
+  Primary -> id • CallOpt
+
+I16:
+  Not -> • not Not
+  Not -> not • Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I17:
+  Primary -> num •
+
+I18:
+  Unary -> predict • id on Unary
+
+I19:
+  Primary -> str •
+
+I20:
+  Primary -> true •
+
+I21:
+  Expr -> Expr PIPE • id CallOpt
+
+I22:
+  Or -> Or or • And
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I23:
+  And -> And and • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I24:
+  Cmp -> Add RelOp • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I25:
+  RelOp -> != •
+
+I26:
+  Add -> Add + • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I27:
+  Add -> Add - • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I28:
+  RelOp -> < •
+
+I29:
+  RelOp -> <= •
+
+I30:
+  RelOp -> == •
+
+I31:
+  RelOp -> > •
+
+I32:
+  RelOp -> >= •
+
+I33:
+  Mul -> Mul % • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I34:
+  Mul -> Mul * • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I35:
+  Mul -> Mul / • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I36:
+  Mul -> Mul // • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I37:
+  Mul -> Mul @ • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I38:
+  Postfix -> Postfix DOT • id
+
+I39:
+  Expr -> • Expr PIPE id CallOpt
+  Expr -> • Or
+  Or -> • Or or And
+  Or -> • And
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> Postfix [ • IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+  IndexList -> • Index IndexTail
+  Index -> • Expr SliceRest
+  Index -> • : SliceEnd
+
+I40:
+  Expr -> Expr • PIPE id CallOpt
+  Primary -> ( Expr • )
+
+I41:
+  Unary -> - Unary •
+
+I42:
+  Expr -> Expr • PIPE id CallOpt
+  ArgList -> Expr • ArgTail
+  ArgTail -> • , Expr ArgTail
+  ArgTail -> •
+
+I43:
+  Primary -> [ ArgList • ]
+
+I44:
+  Primary -> id CallOpt •
+
+I45:
+  Expr -> • Expr PIPE id CallOpt
+  Expr -> • Or
+  Or -> • Or or And
+  Or -> • And
+  CallOpt -> ( • ArgList )
+  ArgList -> • Expr ArgTail
+  ArgList -> •
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I46:
+  Not -> not Not •
+
+I47:
+  Unary -> predict id • on Unary
+
+I48:
+  Expr -> Expr PIPE id • CallOpt
+  CallOpt -> • ( ArgList )
+  CallOpt -> •
+
+I49:
+  Or -> Or or And •
+  And -> And • and Not
+
+I50:
+  And -> And and Not •
+
+I51:
+  Cmp -> Add RelOp Add •
+  Add -> Add • + Mul
+  Add -> Add • - Mul
+
+I52:
+  Add -> Add + Mul •
+  Mul -> Mul • * Unary
+  Mul -> Mul • / Unary
+  Mul -> Mul • // Unary
+  Mul -> Mul • % Unary
+  Mul -> Mul • @ Unary
+
+I53:
+  Add -> Add - Mul •
+  Mul -> Mul • * Unary
+  Mul -> Mul • / Unary
+  Mul -> Mul • // Unary
+  Mul -> Mul • % Unary
+  Mul -> Mul • @ Unary
+
+I54:
+  Mul -> Mul % Unary •
+
+I55:
+  Mul -> Mul * Unary •
+
+I56:
+  Mul -> Mul / Unary •
+
+I57:
+  Mul -> Mul // Unary •
+
+I58:
+  Mul -> Mul @ Unary •
+
+I59:
+  Postfix -> Postfix DOT id •
+
+I60:
+  Expr -> Expr • PIPE id CallOpt
+  Index -> Expr • SliceRest
+  SliceRest -> • : SliceEnd
+  SliceRest -> •
+
+I61:
+  Postfix -> Postfix [ IndexList • ]
+
+I62:
+  IndexList -> Index • IndexTail
+  IndexTail -> • , Index
+  IndexTail -> •
+
+I63:
+  Expr -> • Expr PIPE id CallOpt
+  Expr -> • Or
+  Or -> • Or or And
+  Or -> • And
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+  Index -> : • SliceEnd
+  SliceEnd -> • Expr StepOpt
+  SliceEnd -> • : StepExpr
+  SliceEnd -> •
+
+I64:
+  Primary -> ( Expr ) •
+
+I65:
+  ArgList -> Expr ArgTail •
+
+I66:
+  Expr -> • Expr PIPE id CallOpt
+  Expr -> • Or
+  Or -> • Or or And
+  Or -> • And
+  ArgTail -> , • Expr ArgTail
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I67:
+  Primary -> [ ArgList ] •
+
+I68:
+  CallOpt -> ( ArgList • )
+
+I69:
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> predict id on • Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+
+I70:
+  Expr -> Expr PIPE id CallOpt •
+
+I71:
+  Index -> Expr SliceRest •
+
+I72:
+  Expr -> • Expr PIPE id CallOpt
+  Expr -> • Or
+  Or -> • Or or And
+  Or -> • And
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+  SliceRest -> : • SliceEnd
+  SliceEnd -> • Expr StepOpt
+  SliceEnd -> • : StepExpr
+  SliceEnd -> •
+
+I73:
+  Postfix -> Postfix [ IndexList ] •
+
+I74:
+  IndexList -> Index IndexTail •
+
+I75:
+  Expr -> • Expr PIPE id CallOpt
+  Expr -> • Or
+  Or -> • Or or And
+  Or -> • And
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+  Index -> • Expr SliceRest
+  Index -> • : SliceEnd
+  IndexTail -> , • Index
+
+I76:
+  Expr -> Expr • PIPE id CallOpt
+  SliceEnd -> Expr • StepOpt
+  StepOpt -> • : StepExpr
+  StepOpt -> •
+
+I77:
+  Index -> : SliceEnd •
+
+I78:
+  Expr -> • Expr PIPE id CallOpt
+  Expr -> • Or
+  Or -> • Or or And
+  Or -> • And
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+  SliceEnd -> : • StepExpr
+  StepExpr -> • Expr
+  StepExpr -> •
+
+I79:
+  Expr -> Expr • PIPE id CallOpt
+  ArgTail -> • , Expr ArgTail
+  ArgTail -> , Expr • ArgTail
+  ArgTail -> •
+
+I80:
+  CallOpt -> ( ArgList ) •
+
+I81:
+  Unary -> predict id on Unary •
+
+I82:
+  SliceRest -> : SliceEnd •
+
+I83:
+  IndexTail -> , Index •
+
+I84:
+  SliceEnd -> Expr StepOpt •
+
+I85:
+  Expr -> • Expr PIPE id CallOpt
+  Expr -> • Or
+  Or -> • Or or And
+  Or -> • And
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+  Primary -> • num
+  Primary -> • str
+  Primary -> • true
+  Primary -> • false
+  Primary -> • id CallOpt
+  Primary -> • ( Expr )
+  Primary -> • [ ArgList ]
+  StepOpt -> : • StepExpr
+  StepExpr -> • Expr
+  StepExpr -> •
+
+I86:
+  Expr -> Expr • PIPE id CallOpt
+  StepExpr -> Expr •
+
+I87:
+  SliceEnd -> : StepExpr •
+
+I88:
+  ArgTail -> , Expr ArgTail •
+
+I89:
+  StepOpt -> : StepExpr •
+
+ACTION (sN = shift to N, rN = reduce by production N, acc = accept):
+   0  (:s11  -:s12  [:s13  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+   1  PIPE:s21  $:acc
+   2  ):r2  ,:r2  ::r2  PIPE:r2  ]:r2  or:s22  $:r2
+   3  ):r4  ,:r4  ::r4  PIPE:r4  ]:r4  and:s23  or:r4  $:r4
+   4  ):r12  ,:r12  ::r12  PIPE:r12  ]:r12  and:r12  or:r12  $:r12
+   5  ):r14  ,:r14  ::r14  PIPE:r14  ]:r14  and:r14  or:r14  $:r14
+   6  !=:s25  ):r16  +:s26  ,:r16  -:s27  ::r16  <:s28  <=:s29  ==:s30  >:s31  >=:s32  PIPE:r16  ]:r16  and:r16  or:r16  $:r16
+   7  !=:r19  %:s33  ):r19  *:s34  +:r19  ,:r19  -:r19  /:s35  //:s36  ::r19  <:r19  <=:r19  ==:r19  >:r19  >=:r19  @:s37  PIPE:r19  ]:r19  and:r19  or:r19  $:r19
+   8  !=:r31  %:r31  ):r31  *:r31  +:r31  ,:r31  -:r31  /:r31  //:r31  ::r31  <:r31  <=:r31  ==:r31  >:r31  >=:r31  @:r31  PIPE:r31  ]:r31  and:r31  or:r31  $:r31
+   9  !=:r34  %:r34  ):r34  *:r34  +:r34  ,:r34  -:r34  /:r34  //:r34  ::r34  <:r34  <=:r34  ==:r34  >:r34  >=:r34  @:r34  DOT:s38  PIPE:r34  [:s39  ]:r34  and:r34  or:r34  $:r34
+  10  !=:r37  %:r37  ):r37  *:r37  +:r37  ,:r37  -:r37  /:r37  //:r37  ::r37  <:r37  <=:r37  ==:r37  >:r37  >=:r37  @:r37  DOT:r37  PIPE:r37  [:r37  ]:r37  and:r37  or:r37  $:r37
+  11  (:s11  -:s12  [:s13  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  12  (:s11  -:s12  [:s13  false:s14  id:s15  num:s17  predict:s18  str:s19  true:s20
+  13  (:s11  ):r8  -:s12  [:s13  ]:r8  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  14  !=:r41  %:r41  ):r41  *:r41  +:r41  ,:r41  -:r41  /:r41  //:r41  ::r41  <:r41  <=:r41  ==:r41  >:r41  >=:r41  @:r41  DOT:r41  PIPE:r41  [:r41  ]:r41  and:r41  or:r41  $:r41
+  15  !=:r6  %:r6  (:s45  ):r6  *:r6  +:r6  ,:r6  -:r6  /:r6  //:r6  ::r6  <:r6  <=:r6  ==:r6  >:r6  >=:r6  @:r6  DOT:r6  PIPE:r6  [:r6  ]:r6  and:r6  or:r6  $:r6
+  16  (:s11  -:s12  [:s13  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  17  !=:r38  %:r38  ):r38  *:r38  +:r38  ,:r38  -:r38  /:r38  //:r38  ::r38  <:r38  <=:r38  ==:r38  >:r38  >=:r38  @:r38  DOT:r38  PIPE:r38  [:r38  ]:r38  and:r38  or:r38  $:r38
+  18  id:s47
+  19  !=:r39  %:r39  ):r39  *:r39  +:r39  ,:r39  -:r39  /:r39  //:r39  ::r39  <:r39  <=:r39  ==:r39  >:r39  >=:r39  @:r39  DOT:r39  PIPE:r39  [:r39  ]:r39  and:r39  or:r39  $:r39
+  20  !=:r40  %:r40  ):r40  *:r40  +:r40  ,:r40  -:r40  /:r40  //:r40  ::r40  <:r40  <=:r40  ==:r40  >:r40  >=:r40  @:r40  DOT:r40  PIPE:r40  [:r40  ]:r40  and:r40  or:r40  $:r40
+  21  id:s48
+  22  (:s11  -:s12  [:s13  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  23  (:s11  -:s12  [:s13  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  24  (:s11  -:s12  [:s13  false:s14  id:s15  num:s17  predict:s18  str:s19  true:s20
+  25  (:r21  -:r21  [:r21  false:r21  id:r21  num:r21  predict:r21  str:r21  true:r21
+  26  (:s11  -:s12  [:s13  false:s14  id:s15  num:s17  predict:s18  str:s19  true:s20
+  27  (:s11  -:s12  [:s13  false:s14  id:s15  num:s17  predict:s18  str:s19  true:s20
+  28  (:r22  -:r22  [:r22  false:r22  id:r22  num:r22  predict:r22  str:r22  true:r22
+  29  (:r24  -:r24  [:r24  false:r24  id:r24  num:r24  predict:r24  str:r24  true:r24
+  30  (:r20  -:r20  [:r20  false:r20  id:r20  num:r20  predict:r20  str:r20  true:r20
+  31  (:r23  -:r23  [:r23  false:r23  id:r23  num:r23  predict:r23  str:r23  true:r23
+  32  (:r25  -:r25  [:r25  false:r25  id:r25  num:r25  predict:r25  str:r25  true:r25
+  33  (:s11  -:s12  [:s13  false:s14  id:s15  num:s17  predict:s18  str:s19  true:s20
+  34  (:s11  -:s12  [:s13  false:s14  id:s15  num:s17  predict:s18  str:s19  true:s20
+  35  (:s11  -:s12  [:s13  false:s14  id:s15  num:s17  predict:s18  str:s19  true:s20
+  36  (:s11  -:s12  [:s13  false:s14  id:s15  num:s17  predict:s18  str:s19  true:s20
+  37  (:s11  -:s12  [:s13  false:s14  id:s15  num:s17  predict:s18  str:s19  true:s20
+  38  id:s59
+  39  (:s11  -:s12  ::s63  [:s13  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  40  ):s64  PIPE:s21
+  41  !=:r32  %:r32  ):r32  *:r32  +:r32  ,:r32  -:r32  /:r32  //:r32  ::r32  <:r32  <=:r32  ==:r32  >:r32  >=:r32  @:r32  PIPE:r32  ]:r32  and:r32  or:r32  $:r32
+  42  ):r10  ,:s66  PIPE:s21  ]:r10
+  43  ]:s67
+  44  !=:r42  %:r42  ):r42  *:r42  +:r42  ,:r42  -:r42  /:r42  //:r42  ::r42  <:r42  <=:r42  ==:r42  >:r42  >=:r42  @:r42  DOT:r42  PIPE:r42  [:r42  ]:r42  and:r42  or:r42  $:r42
+  45  (:s11  ):r8  -:s12  [:s13  ]:r8  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  46  ):r13  ,:r13  ::r13  PIPE:r13  ]:r13  and:r13  or:r13  $:r13
+  47  on:s69
+  48  !=:r6  %:r6  (:s45  ):r6  *:r6  +:r6  ,:r6  -:r6  /:r6  //:r6  ::r6  <:r6  <=:r6  ==:r6  >:r6  >=:r6  @:r6  DOT:r6  PIPE:r6  [:r6  ]:r6  and:r6  or:r6  $:r6
+  49  ):r3  ,:r3  ::r3  PIPE:r3  ]:r3  and:s23  or:r3  $:r3
+  50  ):r11  ,:r11  ::r11  PIPE:r11  ]:r11  and:r11  or:r11  $:r11
+  51  ):r15  +:s26  ,:r15  -:s27  ::r15  PIPE:r15  ]:r15  and:r15  or:r15  $:r15
+  52  !=:r17  %:s33  ):r17  *:s34  +:r17  ,:r17  -:r17  /:s35  //:s36  ::r17  <:r17  <=:r17  ==:r17  >:r17  >=:r17  @:s37  PIPE:r17  ]:r17  and:r17  or:r17  $:r17
+  53  !=:r18  %:s33  ):r18  *:s34  +:r18  ,:r18  -:r18  /:s35  //:s36  ::r18  <:r18  <=:r18  ==:r18  >:r18  >=:r18  @:s37  PIPE:r18  ]:r18  and:r18  or:r18  $:r18
+  54  !=:r29  %:r29  ):r29  *:r29  +:r29  ,:r29  -:r29  /:r29  //:r29  ::r29  <:r29  <=:r29  ==:r29  >:r29  >=:r29  @:r29  PIPE:r29  ]:r29  and:r29  or:r29  $:r29
+  55  !=:r26  %:r26  ):r26  *:r26  +:r26  ,:r26  -:r26  /:r26  //:r26  ::r26  <:r26  <=:r26  ==:r26  >:r26  >=:r26  @:r26  PIPE:r26  ]:r26  and:r26  or:r26  $:r26
+  56  !=:r27  %:r27  ):r27  *:r27  +:r27  ,:r27  -:r27  /:r27  //:r27  ::r27  <:r27  <=:r27  ==:r27  >:r27  >=:r27  @:r27  PIPE:r27  ]:r27  and:r27  or:r27  $:r27
+  57  !=:r28  %:r28  ):r28  *:r28  +:r28  ,:r28  -:r28  /:r28  //:r28  ::r28  <:r28  <=:r28  ==:r28  >:r28  >=:r28  @:r28  PIPE:r28  ]:r28  and:r28  or:r28  $:r28
+  58  !=:r30  %:r30  ):r30  *:r30  +:r30  ,:r30  -:r30  /:r30  //:r30  ::r30  <:r30  <=:r30  ==:r30  >:r30  >=:r30  @:r30  PIPE:r30  ]:r30  and:r30  or:r30  $:r30
+  59  !=:r36  %:r36  ):r36  *:r36  +:r36  ,:r36  -:r36  /:r36  //:r36  ::r36  <:r36  <=:r36  ==:r36  >:r36  >=:r36  @:r36  DOT:r36  PIPE:r36  [:r36  ]:r36  and:r36  or:r36  $:r36
+  60  ,:r51  ::s72  PIPE:s21  ]:r51
+  61  ]:s73
+  62  ,:s75  ]:r49
+  63  (:s11  ,:r54  -:s12  ::s78  [:s13  ]:r54  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  64  !=:r43  %:r43  ):r43  *:r43  +:r43  ,:r43  -:r43  /:r43  //:r43  ::r43  <:r43  <=:r43  ==:r43  >:r43  >=:r43  @:r43  DOT:r43  PIPE:r43  [:r43  ]:r43  and:r43  or:r43  $:r43
+  65  ):r7  ]:r7
+  66  (:s11  -:s12  [:s13  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  67  !=:r44  %:r44  ):r44  *:r44  +:r44  ,:r44  -:r44  /:r44  //:r44  ::r44  <:r44  <=:r44  ==:r44  >:r44  >=:r44  @:r44  DOT:r44  PIPE:r44  [:r44  ]:r44  and:r44  or:r44  $:r44
+  68  ):s80
+  69  (:s11  -:s12  [:s13  false:s14  id:s15  num:s17  predict:s18  str:s19  true:s20
+  70  ):r1  ,:r1  ::r1  PIPE:r1  ]:r1  $:r1
+  71  ,:r46  ]:r46
+  72  (:s11  ,:r54  -:s12  ::s78  [:s13  ]:r54  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  73  !=:r35  %:r35  ):r35  *:r35  +:r35  ,:r35  -:r35  /:r35  //:r35  ::r35  <:r35  <=:r35  ==:r35  >:r35  >=:r35  @:r35  DOT:r35  PIPE:r35  [:r35  ]:r35  and:r35  or:r35  $:r35
+  74  ]:r45
+  75  (:s11  -:s12  ::s63  [:s13  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  76  ,:r56  ::s85  PIPE:s21  ]:r56
+  77  ,:r47  ]:r47
+  78  (:s11  ,:r58  -:s12  [:s13  ]:r58  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  79  ):r10  ,:s66  PIPE:s21  ]:r10
+  80  !=:r5  %:r5  ):r5  *:r5  +:r5  ,:r5  -:r5  /:r5  //:r5  ::r5  <:r5  <=:r5  ==:r5  >:r5  >=:r5  @:r5  DOT:r5  PIPE:r5  [:r5  ]:r5  and:r5  or:r5  $:r5
+  81  !=:r33  %:r33  ):r33  *:r33  +:r33  ,:r33  -:r33  /:r33  //:r33  ::r33  <:r33  <=:r33  ==:r33  >:r33  >=:r33  @:r33  PIPE:r33  ]:r33  and:r33  or:r33  $:r33
+  82  ,:r50  ]:r50
+  83  ]:r48
+  84  ,:r52  ]:r52
+  85  (:s11  ,:r58  -:s12  [:s13  ]:r58  false:s14  id:s15  not:s16  num:s17  predict:s18  str:s19  true:s20
+  86  ,:r57  PIPE:s21  ]:r57
+  87  ,:r53  ]:r53
+  88  ):r9  ]:r9
+  89  ,:r55  ]:r55
+
+GOTO:
+   0  Expr:1  Or:2  And:3  Not:4  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10
+   6  RelOp:24
+  11  Expr:40  Or:2  And:3  Not:4  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10
+  12  Unary:41  Postfix:9  Primary:10
+  13  Expr:42  Or:2  ArgList:43  And:3  Not:4  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10
+  15  CallOpt:44
+  16  Not:46  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10
+  22  And:49  Not:4  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10
+  23  Not:50  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10
+  24  Add:51  Mul:7  Unary:8  Postfix:9  Primary:10
+  26  Mul:52  Unary:8  Postfix:9  Primary:10
+  27  Mul:53  Unary:8  Postfix:9  Primary:10
+  33  Unary:54  Postfix:9  Primary:10
+  34  Unary:55  Postfix:9  Primary:10
+  35  Unary:56  Postfix:9  Primary:10
+  36  Unary:57  Postfix:9  Primary:10
+  37  Unary:58  Postfix:9  Primary:10
+  39  Expr:60  Or:2  And:3  Not:4  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10  IndexList:61  Index:62
+  42  ArgTail:65
+  45  Expr:42  Or:2  ArgList:68  And:3  Not:4  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10
+  48  CallOpt:70
+  60  SliceRest:71
+  62  IndexTail:74
+  63  Expr:76  Or:2  And:3  Not:4  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10  SliceEnd:77
+  66  Expr:79  Or:2  And:3  Not:4  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10
+  69  Unary:81  Postfix:9  Primary:10
+  72  Expr:76  Or:2  And:3  Not:4  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10  SliceEnd:82
+  75  Expr:60  Or:2  And:3  Not:4  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10  Index:83
+  76  StepOpt:84
+  78  Expr:86  Or:2  And:3  Not:4  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10  StepExpr:87
+  79  ArgTail:88
+  85  Expr:86  Or:2  And:3  Not:4  Cmp:5  Add:6  Mul:7  Unary:8  Postfix:9  Primary:10  StepExpr:89
+
+Conflicts: 0

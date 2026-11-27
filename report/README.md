@@ -13,3 +13,11 @@
 10. Benchmark vs Python (and honest NumPy comparison)
 11. Every phase's output for one example program
 12. Future work: bootstrapping — stage 0 (Python) compiles compiler.aql, then Aql compiles itself
+
+## Generated material
+
+    python tools/benchmark.py      # report/benchmark.md (Aql .exe vs Python vs NumPy)
+    python tools/make_report.py    # report/report.md + dfa.svg, pipeline.svg, appendix_*.txt
+
+`report.md` is a DRAFT: all tables, traces and listings are real compiler output, but the
+explanations must be rewritten in the student's own words before handing in.

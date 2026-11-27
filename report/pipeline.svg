@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1010" height="265" font-family="Arial" font-size="12">
+<rect width="100%" height="100%" fill="white"/>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect x="10" y="20" width="120" height="38" rx="6" fill="#e8f0fe" stroke="#333"/>
+<text x="70" y="44" text-anchor="middle">source .aql</text>
+<rect x="152" y="20" width="120" height="38" rx="6" fill="#e8f0fe" stroke="#333"/>
+<text x="212" y="44" text-anchor="middle">Lexer (DFA)</text>
+<line x1="130" y1="39" x2="152" y2="39" stroke="#333" marker-end="url(#a)"/>
+<rect x="294" y="20" width="120" height="38" rx="6" fill="#e8f0fe" stroke="#333"/>
+<text x="354" y="44" text-anchor="middle">LL(1) parser</text>
+<line x1="272" y1="39" x2="294" y2="39" stroke="#333" marker-end="url(#a)"/>
+<rect x="436" y="20" width="120" height="38" rx="6" fill="#e8f0fe" stroke="#333"/>
+<text x="496" y="44" text-anchor="middle">AST</text>
+<line x1="414" y1="39" x2="436" y2="39" stroke="#333" marker-end="url(#a)"/>
+<rect x="578" y="20" width="120" height="38" rx="6" fill="#e8f0fe" stroke="#333"/>
+<text x="638" y="44" text-anchor="middle">Semantic</text>
+<line x1="556" y1="39" x2="578" y2="39" stroke="#333" marker-end="url(#a)"/>
+<rect x="720" y="20" width="120" height="38" rx="6" fill="#e8f0fe" stroke="#333"/>
+<text x="780" y="44" text-anchor="middle">TAC</text>
+<line x1="698" y1="39" x2="720" y2="39" stroke="#333" marker-end="url(#a)"/>
+<rect x="862" y="20" width="120" height="38" rx="6" fill="#e8f0fe" stroke="#333"/>
+<text x="922" y="44" text-anchor="middle">Optimizer -O1</text>
+<line x1="840" y1="39" x2="862" y2="39" stroke="#333" marker-end="url(#a)"/>
+<rect x="862" y="110" width="120" height="38" rx="6" fill="#e6f4ea" stroke="#333"/>
+<text x="922" y="134" text-anchor="middle">Interpreter (aql run)</text>
+<line x1="922" y1="58" x2="922" y2="110" stroke="#333" marker-end="url(#a)"/>
+<rect x="294" y="190" width="120" height="38" rx="6" fill="#fde8e8" stroke="#333"/>
+<text x="354" y="214" text-anchor="middle">x86-64 codegen</text>
+<rect x="436" y="190" width="120" height="38" rx="6" fill="#fde8e8" stroke="#333"/>
+<text x="496" y="214" text-anchor="middle">Encoder</text>
+<line x1="414" y1="209" x2="436" y2="209" stroke="#333" marker-end="url(#a)"/>
+<rect x="578" y="190" width="120" height="38" rx="6" fill="#fde8e8" stroke="#333"/>
+<text x="638" y="214" text-anchor="middle">PE writer</text>
+<line x1="556" y1="209" x2="578" y2="209" stroke="#333" marker-end="url(#a)"/>
+<rect x="720" y="190" width="120" height="38" rx="6" fill="#fff4d6" stroke="#333"/>
+<text x="780" y="214" text-anchor="middle">prog.exe</text>
+<line x1="698" y1="209" x2="720" y2="209" stroke="#333" marker-end="url(#a)"/>
+<line x1="912" y1="58" x2="354" y2="190" stroke="#333" marker-end="url(#a)"/>
+<text x="10" y="255" fill="#555">runtime/runtime.aql goes through the same pipeline and is linked into both back ends</text>
+</svg>

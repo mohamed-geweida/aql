@@ -11,7 +11,7 @@ Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend c
 | 3 | 4–5 Dec | TAC, optimizer, runtime.aql, interpreter — **`aql run` works end to end** | done |
 | 4 | 6–9 Dec | Native scalars: x86-64 encoder, PE writer, codegen | done |
 | 5 | 10–11 Dec | Native memory, vectors, matrices, models | done |
-| 6 | 12–13 Dec | Tests in both modes, benchmark vs Python, report | todo |
+| 6 | 12–13 Dec | Tests in both modes, benchmark vs Python, report | done |
 | 7 | 14 Dec | Buffer, demo rehearsal | todo |
 | 8 | after deadline | Self-hosting: Aql compiles itself, Python retired | later |
 
@@ -174,13 +174,13 @@ multi-error file reports every syntax error; all Phase 1 tests pass.
 
 ---
 
-## Phase 6 — Tests, benchmark, report (12–13 Dec)
+## Phase 6 — Tests, benchmark, report (12–13 Dec) ✅
 
-- [ ] `tests/test_both_modes.py`: run every example both ways, diff outputs
-- [ ] Benchmark: loop-heavy program in Aql (`.exe`) vs equivalent Python; also matmul vs NumPy (honest result)
-- [ ] Report (in `report/`): grammar + transformations, DFA diagram, FIRST/FOLLOW + LL(1) table,
+- [x] `tests/test_both_modes.py`: run every example both ways, diff outputs
+- [x] Benchmark: loop-heavy program in Aql (`.exe`) vs equivalent Python; also matmul vs NumPy (honest result)
+- [x] Report (in `report/`): grammar + transformations, DFA diagram, FIRST/FOLLOW + LL(1) table,
       SLR(1) items/tables, every phase's output for one example, optimizer before/after, test results, benchmark
-- [ ] Stretch (only if time): linear-scan register allocation
+- [x] Stretch: linear-scan register allocation (`aqlc/regalloc.py`; measured: no speed-up, see report §10)
 
 ## Phase 7 — Buffer and demo (14 Dec)
 

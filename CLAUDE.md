@@ -58,10 +58,12 @@ aqlc/                  the compiler package
   interpreter.py       runs TAC
   x64_encoder.py       x86-64 instruction encoder (our assembler)
   codegen_x64.py       TAC -> x86-64, Windows x64 calling convention
+  regalloc.py          liveness + linear-scan register allocation (Phase 6 stretch)
   pe_writer.py         PE32+ .exe writer (our linker)
 runtime/runtime.aql    runtime written in Aql (printing, matrix ops, train, RNG)
 examples/              .aql programs (also test inputs)
 tests/                 unittest suites; tests/golden/ holds expected outputs
+tools/                 benchmark.py, make_report.py (report material)
 docs/                  SPEC.md, PLAN.md
 report/                course report material
 build/                 generated .exe files (git-ignored)

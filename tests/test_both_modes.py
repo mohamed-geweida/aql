@@ -1,4 +1,4 @@
-"""Phase 4: native .exe vs interpreter. Same program -> identical output and exit code (Windows only)."""
+"""Phase 6: every program run both ways (interpreter and native .exe); identical output and exit code required (Windows only)."""
 import glob
 import os
 import subprocess
@@ -57,11 +57,12 @@ class TestNative(unittest.TestCase):
         for opt in (False, True):
             tac = compile_tac(src, opt)
             expected = run(tac)
-            exe = os.path.join(BUILD, f"{name}{'_O1' if opt else '_O0'}.exe")
-            build_exe(tac, exe)
-            r = subprocess.run([exe], capture_output=True, timeout=120)
-            with self.subTest(program=name, optimized=opt):
-                self.assertEqual((r.stdout, r.returncode), expected)
+            for regalloc in (False, True):                # stack slots only / linear-scan registers
+                exe = os.path.join(BUILD, f"{name}{'_O1' if opt else '_O0'}{'_ra' if regalloc else ''}.exe")
+                build_exe(tac, exe, regalloc)
+                r = subprocess.run([exe], capture_output=True, timeout=120)
+                with self.subTest(program=name, optimized=opt, regalloc=regalloc):
+                    self.assertEqual((r.stdout, r.returncode), expected)
 
     def test_programs(self):
         for name, src in PROGRAMS.items():

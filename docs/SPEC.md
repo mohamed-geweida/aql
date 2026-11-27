@@ -73,7 +73,7 @@ Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matr
 | Error format | `prog.aql:7:7: error: ...` + source line + `^` under the column. |
 | IR | Three-address code (quadruples); vector/matrix ops = single steps calling runtime routines. |
 | Optimizer | Constant folding + propagation, dead code elimination on basic blocks; `-O0`/`-O1`. |
-| Registers | (changed 27 Nov) v1: every variable and temporary has an 8-byte stack slot; each TAC instruction loads operands into fixed scratch registers (RAX/RCX/RDX/R8, XMM0/XMM1), computes, stores back. R15 = heap base, R14 = main's frame (globals). Linear-scan only if time remains. |
+| Registers | (changed 27 Nov) v1: every variable and temporary has an 8-byte stack slot; each TAC instruction loads operands into fixed scratch registers (RAX/RCX/RDX/R8, XMM0/XMM1), computes, stores back. R15 = heap base, R14 = main's frame (globals). Linear-scan allocation added in Phase 6 (callee-saved RBX RSI RDI R12 R13; main's globals read by functions stay in slots). |
 | Recursion limit | (agreed 27 Nov) Both back ends count call depth; more than 100000 nested calls → `runtime error: stack overflow`, exit 1. The .exe reserves at least 1 GB of stack (more if a function has a very large frame: 100000 × largest frame), so the limit is always hit first. |
 | Tests | Every example in both modes; identical output required. |
 | Arrays at run time | (agreed 27 Nov) Copy semantics: `b = a` and passing an argument copy a vector/matrix, so `b[0] = 9` never changes `a` and a function never changes a caller's array. |
