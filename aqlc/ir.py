@@ -136,6 +136,10 @@ class FuncGen:
         self.n_temps = 0
         self.n_labels = 0
 
+    def L(self, line: int) -> int:
+        """The real line number for runtime error messages (imports use virtual line numbers)."""
+        return self.gen.line_map(line)
+
     def emit(self, op: str, a1: object = None, a2: object = None, res: object = None) -> None:
         self.fn.code.append(Instr(op, a1, a2, res))
 
@@ -262,7 +266,7 @@ class FuncGen:
         target = s.target
         base_t = self.ty(target.base)
         base = self.var(target.base.name)
-        line = s.line
+        line = self.L(s.line)
         if base_t.kind == "list":                          # xs[i] = v
             i = self.expr(target.items[0])
             x = self.copied(s.value)
@@ -393,7 +397,7 @@ class FuncGen:
                 z = self.op3("i==", b, 0)
                 ok = self.label()
                 self.emit("iffalse", z, None, ok)
-                self.rt("__div_zero", (e.line, INT))
+                self.rt("__div_zero", (self.L(e.line), INT))
                 self.emit("label", res=ok)
             return self.op3("i" + op, a, b)
         if lt == BOOL or (op != "/" and lt == INT and rt_ == INT):
@@ -422,10 +426,10 @@ class FuncGen:
             a, b = (self.expr(x) for x in e.args)
             return self.op3(BIT_OPS[name], a, b)
         if name == "read_file":
-            return self.rt("__read_file", (self.expr(e.args[0]), INT), (e.line, INT))
+            return self.rt("__read_file", (self.expr(e.args[0]), INT), (self.L(e.line), INT))
         if name == "write_file":
             p, s = (self.expr(x) for x in e.args)
-            self.rt("__write_file", (p, INT), (s, INT), (e.line, INT))
+            self.rt("__write_file", (p, INT), (s, INT), (self.L(e.line), INT))
             return None
         if name == "args":
             return self.rt("__args")
@@ -457,7 +461,7 @@ class FuncGen:
             xs = self.expr(e.args[0])
             floats = self.ty(e.args[0]).elem == FLOAT
             if name == "pop":
-                return self.rt("__list_popf" if floats else "__list_pop", (xs, INT), (e.line, INT))
+                return self.rt("__list_popf" if floats else "__list_pop", (xs, INT), (self.L(e.line), INT))
             x = self.copied(e.args[1])
             self.rt("__list_appendf" if floats else "__list_append", (xs, INT), (x, FLOAT if floats else INT))
             return None
@@ -465,9 +469,9 @@ class FuncGen:
             return self.op3("loadi", self.expr(e.args[0]), None)          # a string's length is at s+0
         if name == "substr":
             s, a, b = (self.expr(x) for x in e.args)
-            return self.rt("__substr", (s, INT), (a, INT), (b, INT), (e.line, INT))
+            return self.rt("__substr", (s, INT), (a, INT), (b, INT), (self.L(e.line), INT))
         if name == "chr":
-            return self.rt("__chr", (self.expr(e.args[0]), INT), (e.line, INT))
+            return self.rt("__chr", (self.expr(e.args[0]), INT), (self.L(e.line), INT))
         if name == "str":
             t = self.ty(e.args[0])
             x = self.expr(e.args[0])
@@ -532,15 +536,15 @@ class FuncGen:
         if base_t.kind == "list":
             i = self.expr(e.items[0])
             routine = "__list_getf" if base_t.elem == FLOAT else "__list_get"
-            return self.rt(routine, (base, INT), (i, INT), (e.line, INT))
+            return self.rt(routine, (base, INT), (i, INT), (self.L(e.line), INT))
         if base_t == STR:
-            return self.rt("__str_get", (base, INT), (self.expr(e.items[0]), INT), (e.line, INT))
+            return self.rt("__str_get", (base, INT), (self.expr(e.items[0]), INT), (self.L(e.line), INT))
         if self.is_element(e, base_t):
             idx = [self.expr(i) for i in e.items]
             if base_t.kind == "vector":
-                return self.rt("__get1", (base, INT), (idx[0], INT), (e.line, INT))
-            return self.rt("__get2", (base, INT), (idx[0], INT), (idx[1], INT), (e.line, INT))
-        parts = self.block_parts(e, base_t, e.line)
+                return self.rt("__get1", (base, INT), (idx[0], INT), (self.L(e.line), INT))
+            return self.rt("__get2", (base, INT), (idx[0], INT), (idx[1], INT), (self.L(e.line), INT))
+        parts = self.block_parts(e, base_t, self.L(e.line))
         vec = 1 if self.ty(e).kind == "vector" else 0
         return self.rt("__gather", (base, INT), *[(p, INT) for p in parts], (vec, INT))
 
@@ -571,6 +575,7 @@ class FuncGen:
 class TacGen:
     def __init__(self, an: Analyzer) -> None:
         self.an = an
+        self.line_map = lambda line: line
         self.functions: dict[str, TacFunction] = {}
         self.names: dict[int, str] = {}
         self.todo: list[Spec] = []
@@ -669,8 +674,11 @@ class TacGen:
         return TacProgram({**user, **rest})
 
 
-def generate(program: A.Program, an: Analyzer) -> TacProgram:
-    return TacGen(an).generate(program)
+def generate(program: A.Program, an: Analyzer, line_map=None) -> TacProgram:
+    gen = TacGen(an)
+    if line_map is not None:
+        gen.line_map = line_map
+    return gen.generate(program)
 
 
 # ---------- basic blocks ----------

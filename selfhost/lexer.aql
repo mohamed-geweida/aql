@@ -1,11 +1,8 @@
-# The Aql lexer, written in Aql (Phase 8e, step 1 of the self-hosted compiler).
+# The Aql lexer, written in Aql (Phase 8e). A library, imported by selfhost/aqlc.aql.
 #
-#     aql run selfhost/lexer.aql prog.aql      (or build it: selfhost\lexer.exe prog.aql)
-#
-# Prints exactly what `python aql.py --tokens prog.aql` prints on standard output, followed by
-# the lexical errors in the usual format (file:line:col: error: ..., source line, caret).
-# It is a translation of aqlc/lexer.py: the same table-driven DFA (states x character classes),
-# the same longest-match rule, the same error messages.
+# A translation of aqlc/lexer.py: the same table-driven DFA (states x character classes), the
+# same longest-match rule, the same error messages. lex(src, toks, errs) appends Token and Diag
+# records; aqlc.aql --tokens prints them exactly like `python aql.py --tokens`.
 
 record Token(kind, lexeme, line, col)
 record Diag(message, line, col)
@@ -62,7 +59,7 @@ ABSENT = -2                      # no entry: fall back to the state's "any other
 NO_MOVE = -1                     # an explicit "no move" (like None in lexer.py)
 
 KEYWORDS = ["if", "else", "while", "for", "in", "return", "model", "train", "on", "epochs", "alpha",
-            "seed", "predict", "and", "or", "not", "true", "false", "record"]
+            "seed", "predict", "and", "or", "not", "true", "false", "record", "import"]
 SINGLE_OPS = "+-*%@()[]{},:"
 
 has_byte(s, b) = {
@@ -341,33 +338,3 @@ lex(src, toks, errs) = {
     append(toks, Token("$", "", line, col))
 }
 
-# ---------- main ----------
-
-a = args()
-if len(a) != 1 {
-    print("usage: lexer file.aql")
-    exit(2)
-}
-path = a[0]
-source = read_file(path)
-toks = list()
-errs = list()
-lex(source, toks, errs)
-tab = chr(9)
-print("line:col" + tab + "kind" + tab + "lexeme")
-for i in 0..len(toks) {
-    k = toks[i]
-    print(str(k.line) + ":" + str(k.col) + tab + k.kind + tab + pyrepr(k.lexeme))
-}
-lines = split_lines(source)
-for i in 0..len(errs) {
-    e = errs[i]
-    text = ""
-    if e.line > 0 and e.line <= len(lines) { text = lines[e.line - 1] }
-    caret = ""
-    for c in 1..e.col { caret = caret + " " }
-    print(path + ":" + str(e.line) + ":" + str(e.col) + ": error: " + e.message)
-    print(text)
-    print(caret + "^")
-}
-if len(errs) > 0 { exit(1) }

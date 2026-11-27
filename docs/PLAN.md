@@ -224,6 +224,9 @@ then retired. See SPEC §7 and §7a.
 ### 8e. The compiler in Aql
 - [x] `selfhost/lexer.aql` → tokenizes any `.aql` file, output identical to `--tokens` (plus lexical errors
       on standard output; tests/test_selfhost.py compares it with the Python lexer on every file)
-- [ ] `selfhost/parser.aql`, `semantic.aql`, `ir.aql`, `x64.aql`, `pe.aql`
+- [x] `selfhost/parser.aql`: grammar text, FIRST/FOLLOW, LL(1) table and the predictive parser with
+      panic mode, all in Aql; `aqlc --tree` prints exactly what `aql --tree` prints (plus errors)
+- [x] Imports (SPEC §7a): `selfhost/aqlc.aql` is the driver; it imports `lexer.aql` and `parser.aql`
+- [ ] `selfhost/semantic.aql`, `ir.aql`, `x64.aql`, `pe.aql`
 - [ ] Bootstrap: stage 0 builds `aqlc1.exe`; `aqlc1.exe` builds `aqlc2.exe`; outputs identical
 - [ ] `aql.exe` built by itself becomes the official compiler

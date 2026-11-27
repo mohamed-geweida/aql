@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 KEYWORDS = frozenset(
-    "if else while for in return model train on epochs alpha seed predict and or not true false record".split()
+    "if else while for in return model train on epochs alpha seed predict and or not true false record import".split()
 )
 
 # Operators whose kind is a name instead of their own spelling.

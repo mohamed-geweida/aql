@@ -53,6 +53,7 @@ aqlc/                  the compiler package
   types.py             Int, Float, Bool, Vector(n), Matrix(r, c), Model
   semantic.py          type inference, shape checking, per-call specialization
   errors.py            diagnostics: file:line:col + source line + caret
+  sources.py           loads a program and its imports (virtual line numbers per file)
   ir.py                three-address code (quadruples), basic blocks
   arith.py             exact int/float arithmetic shared by interpreter and optimizer
   optimize.py          constant folding + propagation, dead code elimination (-O1)
@@ -62,7 +63,8 @@ aqlc/                  the compiler package
   regalloc.py          liveness + linear-scan register allocation (Phase 6 stretch)
   pe_writer.py         PE32+ .exe writer (our linker)
 runtime/runtime.aql    runtime written in Aql (printing, matrix ops, train, RNG)
-selfhost/             the compiler rewritten in Aql (Phase 8e): lexer.aql so far
+selfhost/             the compiler rewritten in Aql (Phase 8e): aqlc.aql (driver, --tokens/--tree) imports
+                       lexer.aql and parser.aql
 examples/              .aql programs (also test inputs)
 tests/                 unittest suites; tests/golden/ holds expected outputs
 tools/                 benchmark.py, make_report.py (report material)

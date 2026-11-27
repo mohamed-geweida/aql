@@ -1,4 +1,6 @@
-"""Phase 8e: the self-hosted compiler parts (written in Aql) must match the Python compiler exactly."""
+"""Phase 8e: the self-hosted compiler (selfhost/aqlc.aql, written in Aql) must print exactly what
+the Python compiler prints: --tokens like aqlc/lexer.py, --tree like aqlc/ll1_parser.py, and the
+same lexical/syntax errors in the standard format."""
 import glob
 import os
 import subprocess
@@ -6,11 +8,17 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_run import ROOT, compile_tac  # noqa: E402
+from test_run import ROOT  # noqa: E402
 
 from aqlc.codegen_x64 import build_exe  # noqa: E402
 from aqlc.interpreter import run  # noqa: E402
+from aqlc.ir import generate, load_runtime  # noqa: E402
 from aqlc.lexer import lex  # noqa: E402
+from aqlc.ll1_parser import parse  # noqa: E402
+from aqlc.ast_nodes import build_ast  # noqa: E402
+from aqlc.optimize import optimize  # noqa: E402
+from aqlc.semantic import Analyzer  # noqa: E402
+from aqlc.sources import load_program  # noqa: E402
 
 BUILD = os.path.join(ROOT, "build", "selfhost_tests")
 
@@ -24,60 +32,118 @@ TRICKY = (b'# caf\xc3\xa9 comment \xe2\x82\xac\r\n'
           b'v = 0..10 |> m.T ! | 5. != 7\n'
           b'u = "end')
 
+# Syntax trouble on purpose, for panic-mode recovery.
+BROKEN = b'''x = (1 +
+if x > { print(x) } else { y = }
+}
+while { z = ] }
+f(a, = 3
+record R(
+model m = linear(2
+train m on x, y epochs alpha 0.1
+v[1:2 = 3
+p.q =
+return
+'''
 
-def expected_output(path_arg: str, source: str) -> str:
-    """What `aql --tokens` prints, plus the lexical errors in the standard format."""
+
+def compile_driver():
+    tokens, errors, smap = load_program(os.path.join(ROOT, "selfhost", "aqlc.aql"))
+    assert not errors, errors
+    tree, errors = parse(tokens)
+    assert not errors, errors
+    program, errors = build_ast(tree)
+    assert not errors, errors
+    an = Analyzer(program, load_runtime(), smap.where)
+    result = an.run()
+    assert not result.errors, [smap.format(e) for e in result.errors]
+    assert not result.warnings, [smap.format(e) for e in result.warnings]   # the compiler code is warning-free
+    tac = generate(program, an, smap.real_line)
+    optimize(tac)
+    return tac
+
+
+def expected(mode: str, path_arg: str, source: str) -> str:
+    """What the Python compiler prints for --tokens / --tree, then the lexical and syntax errors."""
     tokens, errors = lex(source)
-    lines = ["line:col\tkind\tlexeme"] + [str(t) for t in tokens]
+    if mode == "--tokens":
+        lines = ["line:col\tkind\tlexeme"] + [str(t) for t in tokens]
+    else:
+        tree, syntax = parse(tokens)
+        lines = [tree.format()]
+        errors = errors + syntax
     lines += [e.format(path_arg, source) for e in errors]
     return "\n".join(lines) + "\n"
 
 
 @unittest.skipUnless(os.name == "nt", "native .exe files run on Windows only")
-class TestSelfHostedLexer(unittest.TestCase):
+class TestSelfHosted(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.makedirs(BUILD, exist_ok=True)
-        with open(os.path.join(ROOT, "selfhost", "lexer.aql"), encoding="utf-8") as fh:
-            cls.tac = compile_tac(fh.read())
-        cls.exe = os.path.join(BUILD, "lexer.exe")
+        cls.tac = compile_driver()
+        cls.exe = os.path.join(BUILD, "aqlc.exe")
         build_exe(cls.tac, cls.exe)
-        cls.tricky = os.path.join(BUILD, "tricky.aql")
-        with open(cls.tricky, "wb") as fh:
-            fh.write(TRICKY)
+        cls.extra = {}
+        for name, data in (("tricky.aql", TRICKY), ("broken.aql", BROKEN)):
+            path = os.path.join(BUILD, name)
+            with open(path, "wb") as fh:
+                fh.write(data)
+            cls.extra[name] = path
 
-    def check(self, path: str) -> None:
+    def check(self, mode: str, path: str) -> None:
         with open(path, encoding="utf-8", newline="") as fh:
             source = fh.read()
         rel = os.path.relpath(path, ROOT).replace("\\", "/")
-        want = expected_output(rel, source)
-        r = subprocess.run([self.exe, rel], capture_output=True, cwd=ROOT, timeout=120)
-        self.assertEqual(r.stdout.decode("utf-8"), want, rel)
-        self.assertEqual(r.returncode, 1 if lex(source)[1] else 0)
+        want = expected(mode, rel, source)
+        r = subprocess.run([self.exe, mode, rel], capture_output=True, cwd=ROOT, timeout=120)
+        self.assertEqual(r.stdout.decode("utf-8"), want, f"{mode} {rel}")
+        has_errors = want.count(": error: ") > 0
+        self.assertEqual(r.returncode, 1 if has_errors else 0, rel)
 
-    def test_every_aql_file(self):
-        files = sorted(glob.glob(os.path.join(ROOT, "examples", "**", "*.aql"), recursive=True))
-        files += sorted(glob.glob(os.path.join(ROOT, "tests", "programs", "*.aql")))
-        files += [os.path.join(ROOT, "runtime", "runtime.aql"), os.path.join(ROOT, "selfhost", "lexer.aql")]
-        for path in files:
+    def files(self) -> list[str]:
+        out = sorted(glob.glob(os.path.join(ROOT, "examples", "**", "*.aql"), recursive=True))
+        out += sorted(glob.glob(os.path.join(ROOT, "tests", "programs", "*.aql")))
+        out += [os.path.join(ROOT, "runtime", "runtime.aql")]
+        out += [os.path.join(ROOT, "selfhost", f) for f in ("lexer.aql", "parser.aql")]   # no imports in them
+        return out + list(self.extra.values())
+
+    def test_tokens(self):
+        for path in self.files():
             with self.subTest(path=path):
-                self.check(path)
+                self.check("--tokens", path)
 
-    def test_lexical_errors(self):
-        tokens, errors = lex(TRICKY.decode("utf-8"))
-        self.assertGreaterEqual(len(errors), 8)          # the file really exercises the error paths
-        self.check(self.tricky)
+    def test_tree(self):
+        for path in self.files():
+            with self.subTest(path=path):
+                self.check("--tree", path)
+
+    def test_error_files_really_have_errors(self):
+        self.assertGreaterEqual(len(lex(TRICKY.decode("utf-8"))[1]), 8)
+        self.assertGreaterEqual(len(parse(lex(BROKEN.decode("utf-8"))[0])[1]), 8)
+
+    def test_tree_of_every_prefix(self):
+        """Panic mode on hundreds of broken programs: every example cut off after each character."""
+        for name in ("phases.aql", "fact.aql", "vectors.aql"):
+            with open(os.path.join(ROOT, "examples", name), encoding="utf-8", newline="") as fh:
+                source = fh.read()
+            for cut in range(1, len(source), 3):
+                path = os.path.join(BUILD, "prefix.aql")
+                with open(path, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(source[:cut])
+                with self.subTest(example=name, cut=cut):
+                    self.check("--tree", path)
 
     def test_interpreter_agrees(self):
-        """Both back ends: the interpreted lexer prints the same as the .exe."""
-        rel = os.path.relpath(self.tricky, ROOT).replace("\\", "/")
+        """Both back ends: the interpreted compiler prints the same as the .exe."""
+        rel = os.path.relpath(self.extra["broken.aql"], ROOT).replace("\\", "/")
         cwd = os.getcwd()
         os.chdir(ROOT)
         try:
-            out, code = run(self.tac, argv=[rel])
+            out, code = run(self.tac, argv=["--tree", rel])
         finally:
             os.chdir(cwd)
-        r = subprocess.run([self.exe, rel], capture_output=True, cwd=ROOT, timeout=120)
+        r = subprocess.run([self.exe, "--tree", rel], capture_output=True, cwd=ROOT, timeout=120)
         self.assertEqual((out, code), (r.stdout, r.returncode))
 
 

@@ -1,0 +1,377 @@
+# The Aql LL(1) parser, written in Aql (Phase 8e). A library, imported by selfhost/aqlc.aql.
+#
+# A translation of aqlc/grammar.py + aqlc/ll1_parser.py: the grammar is text (the same lines as
+# GRAMMAR_TEXT), FIRST/FOLLOW are computed with the textbook fixed-point algorithms, the
+# predictive table M[A, a] is built from them, and the table-driven parser with an explicit
+# stack and panic-mode recovery builds the parse tree. print_tree prints it like `--tree`.
+# Needs lexer.aql (Token, Diag) imported first.
+
+record Prod(lhs, rhs)
+record Grammar(nts, prods, first, follow, terms, table)
+record Node(symbol, kids, tok, has_tok)
+record PState(pos, last_err)
+
+EPS = "ε"
+END = "$"
+START_SYMBOL = "Program"
+SYNC = ["if", "while", "for", "return", "model", "train", "}", "$"]
+EXPRESSION_NTS = ["Expr", "Or", "And", "Not", "Cmp", "Add", "Mul", "Unary", "Postfix", "Primary"]
+NO_TOKEN = Token("", "", 0, 0)
+
+GRAMMAR_LINES = [
+    "Program   -> StmtList",
+    "StmtList  -> Stmt StmtList | ε",
+    "Stmt      -> IdStmt | If | While | For | Return | Model | Train | Record | Block",
+    "IdStmt    -> id IdRest",
+    "IdRest    -> = Expr | ( ArgList ) CallRest | [ IndexList ] = Expr | DOT id = Expr",
+    "CallRest  -> = FnBody | ε",
+    "FnBody    -> Expr | Block",
+    "Block     -> { StmtList }",
+    "If        -> if Expr Block ElsePart",
+    "ElsePart  -> else ElseBody | ε",
+    "ElseBody  -> Block | If",
+    "While     -> while Expr Block",
+    "For       -> for id in Expr DOTDOT Expr Block",
+    "Return    -> return Expr",
+    "Model     -> model id = id ( ArgList )",
+    "Train     -> train id on Expr , Expr epochs Expr alpha Expr SeedOpt",
+    "SeedOpt   -> seed Expr | ε",
+    "Record    -> record id ( ArgList )",
+    "ArgList   -> Expr ArgTail | ε",
+    "ArgTail   -> , Expr ArgTail | ε",
+    "Expr      -> Or PipeRest",
+    "PipeRest  -> PIPE id CallOpt PipeRest | ε",
+    "CallOpt   -> ( ArgList ) | ε",
+    "Or        -> And OrRest",
+    "OrRest    -> or And OrRest | ε",
+    "And       -> Not AndRest",
+    "AndRest   -> and Not AndRest | ε",
+    "Not       -> not Not | Cmp",
+    "Cmp       -> Add CmpRest",
+    "CmpRest   -> RelOp Add | ε",
+    "RelOp     -> == | != | < | > | <= | >=",
+    "Add       -> Mul AddRest",
+    "AddRest   -> + Mul AddRest | - Mul AddRest | ε",
+    "Mul       -> Unary MulRest",
+    "MulRest   -> * Unary MulRest | / Unary MulRest | // Unary MulRest",
+    "           | % Unary MulRest | @ Unary MulRest | ε",
+    "Unary     -> - Unary | predict id on Unary | Postfix",
+    "Postfix   -> Primary PostRest",
+    "PostRest  -> [ IndexList ] PostRest | DOT id PostRest | ε",
+    "IndexList -> Index IndexTail",
+    "IndexTail -> , Index | ε",
+    "Index     -> Expr SliceRest | : SliceEnd",
+    "SliceRest -> : SliceEnd | ε",
+    "SliceEnd  -> Expr StepOpt | : StepExpr | ε",
+    "StepOpt   -> : StepExpr | ε",
+    "StepExpr  -> Expr | ε",
+    "Primary   -> num | str | true | false | id CallOpt | ( Expr ) | [ ArgList ]"]
+
+# ---------- small set helpers (a set of strings is a list without repeats) ----------
+
+index_of(xs, x) = {
+    k = -1
+    for i in 0..len(xs) { if k < 0 and xs[i] == x { k = i } }
+    return k
+}
+
+# add x to the set; true if it was new
+add_to(set, x) = {
+    if index_of(set, x) >= 0 { return false }
+    append(set, x)
+    return true
+}
+
+is_space(b) = b == 32 or b == 9
+
+split_words(s) = {
+    words = list()
+    i = 0
+    n = len(s)
+    while i < n {
+        while i < n and is_space(s[i]) { i = i + 1 }
+        if i < n {
+            j = i
+            while j < n and not is_space(s[j]) { j = j + 1 }
+            append(words, substr(s, i, j))
+            i = j
+        }
+    }
+    return words
+}
+
+# ---------- the grammar as data ----------
+
+# `A -> x y | z | ε` lines; a line starting with `|` continues the previous rule
+read_rules(g) = {
+    lhs = ""
+    for k in 0..len(GRAMMAR_LINES) {
+        words = split_words(GRAMMAR_LINES[k])
+        if len(words) > 0 {
+            first_body = 1
+            if words[0] != "|" {
+                lhs = words[0]
+                first_body = 2
+                add_to(g.nts, lhs)
+            }
+            alt = list()
+            for i in first_body..len(words) + 1 {
+                w = "|"
+                if i < len(words) { w = words[i] }
+                if w == "|" {
+                    if len(alt) > 0 {
+                        rhs = list()
+                        for j in 0..len(alt) { if alt[j] != EPS { append(rhs, alt[j]) } }
+                        append(g.prods, Prod(lhs, rhs))
+                    }
+                    alt = list()
+                } else {
+                    append(alt, w)
+                }
+            }
+        }
+    }
+}
+
+is_nt(g, s) = index_of(g.nts, s) >= 0
+
+# FIRST of the symbols seq[start:]
+first_of(g, seq, start) = {
+    out = list()
+    all_eps = true
+    k = start
+    while k < len(seq) and all_eps {
+        s = seq[k]
+        f = [s]
+        a = index_of(g.nts, s)
+        if a >= 0 { f = g.first[a] }
+        for i in 0..len(f) { if f[i] != EPS { add_to(out, f[i]) } }
+        if index_of(f, EPS) < 0 { all_eps = false }
+        k = k + 1
+    }
+    if all_eps { add_to(out, EPS) }
+    return out
+}
+
+compute_first(g) = {
+    changed = true
+    while changed {
+        changed = false
+        for p in 0..len(g.prods) {
+            pr = g.prods[p]
+            new = first_of(g, pr.rhs, 0)
+            target = g.first[index_of(g.nts, pr.lhs)]
+            for i in 0..len(new) { if add_to(target, new[i]) { changed = true } }
+        }
+    }
+}
+
+compute_follow(g) = {
+    add_to(g.follow[index_of(g.nts, START_SYMBOL)], END)
+    changed = true
+    while changed {
+        changed = false
+        for p in 0..len(g.prods) {
+            pr = g.prods[p]
+            follow_a = g.follow[index_of(g.nts, pr.lhs)]
+            for i in 0..len(pr.rhs) {
+                b = index_of(g.nts, pr.rhs[i])
+                if b >= 0 {
+                    rest = first_of(g, pr.rhs, i + 1)
+                    target = g.follow[b]
+                    for k in 0..len(rest) {
+                        if rest[k] != EPS and add_to(target, rest[k]) { changed = true }
+                    }
+                    if index_of(rest, EPS) >= 0 {
+                        for k in 0..len(follow_a) { if add_to(target, follow_a[k]) { changed = true } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+# the terminals, sorted like Python's sorted(), then the end marker $
+compute_terms(g) = {
+    ts = list()
+    for p in 0..len(g.prods) {
+        rhs = g.prods[p].rhs
+        for i in 0..len(rhs) { if not is_nt(g, rhs[i]) { add_to(ts, rhs[i]) } }
+    }
+    for i in 1..len(ts) {                     # insertion sort
+        x = ts[i]
+        j = i - 1
+        while j >= 0 and ts[j] > x {
+            ts[j + 1] = ts[j]
+            j = j - 1
+        }
+        ts[j + 1] = x
+    }
+    append(ts, END)
+    return ts
+}
+
+# M[A, a] = number of the production to use (first one listed wins; the grammar has no conflicts)
+compute_table(g) = {
+    nt = len(g.terms)
+    for i in 0..len(g.nts) * nt { append(g.table, -1) }
+    for p in 0..len(g.prods) {
+        pr = g.prods[p]
+        a = index_of(g.nts, pr.lhs)
+        f = first_of(g, pr.rhs, 0)
+        targets = list()
+        for i in 0..len(f) { if f[i] != EPS { add_to(targets, f[i]) } }
+        if index_of(f, EPS) >= 0 {
+            fo = g.follow[a]
+            for i in 0..len(fo) { add_to(targets, fo[i]) }
+        }
+        table = g.table                           # (x.f[i] = v is not an assignment target; the list is shared)
+        for i in 0..len(targets) {
+            cell = a * nt + index_of(g.terms, targets[i])
+            if table[cell] < 0 { table[cell] = p }
+        }
+    }
+}
+
+build_grammar() = {
+    g = Grammar(list(), list(), list(), list(), list(), list())
+    read_rules(g)
+    for i in 0..len(g.nts) {
+        append(g.first, list())
+        append(g.follow, list())
+    }
+    compute_first(g)
+    compute_follow(g)
+    g.terms = compute_terms(g)
+    compute_table(g)
+    return g
+}
+
+# production for M[A, kind], or -1
+table_get(g, a, kind) = {
+    t = index_of(g.terms, kind)
+    if t < 0 { return -1 }
+    return g.table[a * len(g.terms) + t]
+}
+
+# ---------- the predictive parser with panic-mode recovery ----------
+
+new_node(symbol) = Node(symbol, list(), NO_TOKEN, false)
+
+describe(tok) = {
+    if tok.kind == END { return "end of file" }
+    return "'" + tok.lexeme + "'"
+}
+
+expected(g, top) = {
+    if index_of(EXPRESSION_NTS, top) >= 0 { return "an expression" }
+    options = list()
+    a = index_of(g.nts, top)
+    if a >= 0 {
+        for t in 0..len(g.terms) {
+            if g.table[a * len(g.terms) + t] >= 0 { append(options, g.terms[t]) }
+        }
+    } else {
+        append(options, top)
+    }
+    if len(options) > 4 { return "" }
+    out = ""
+    for i in 0..len(options) {
+        if i > 0 { out = out + " or " }
+        if options[i] == END { out = out + "end of file" } else { out = out + "'" + options[i] + "'" }
+    }
+    return out
+}
+
+# one error per token (no cascades)
+syntax_error(st, toks, errs, msg) = {
+    tok = toks[st.pos]
+    if st.pos != st.last_err { append(errs, Diag(msg, tok.line, tok.col)) }
+    st.last_err = st.pos
+}
+
+# skip to a synchronizing token, pop back to a "start a statement" state, continue
+recover(st, toks, syms, nodes) = {
+    while index_of(SYNC, toks[st.pos].kind) < 0 { st.pos = st.pos + 1 }
+    tok = toks[st.pos]
+    while syms[len(syms) - 1] != "StmtList" and syms[len(syms) - 1] != END {
+        s = pop(syms)
+        n = pop(nodes)
+    }
+    if tok.kind == "}" and index_of(syms, "}") < 0 { st.pos = st.pos + 1 }   # closes a skipped block
+    if syms[len(syms) - 1] == END and tok.kind != END {                      # stray } at top level
+        append(syms, "StmtList")
+        append(nodes, new_node("StmtList"))
+    }
+}
+
+parse(g, toks, errs) = {
+    root = new_node(START_SYMBOL)
+    syms = [END, START_SYMBOL]
+    nodes = [root, root]                         # (the node under $ is never used)
+    st = PState(0, -1)
+    done = false
+    while not done {
+        top = syms[len(syms) - 1]
+        here = nodes[len(nodes) - 1]
+        tok = toks[st.pos]
+        a = index_of(g.nts, top)
+        if top == END {
+            if tok.kind == END {
+                done = true
+            } else {
+                syntax_error(st, toks, errs, "unexpected " + describe(tok))
+                recover(st, toks, syms, nodes)
+            }
+        } else if a < 0 {                        # a terminal: it must match the token
+            if top == tok.kind {
+                here.tok = tok
+                here.has_tok = true
+                s = pop(syms)
+                n = pop(nodes)
+                st.pos = st.pos + 1
+            } else {
+                syntax_error(st, toks, errs, "expected '" + top + "', found " + describe(tok))
+                recover(st, toks, syms, nodes)
+            }
+        } else {
+            p = table_get(g, a, tok.kind)
+            if p >= 0 {                          # expand A -> rhs, pushed right to left
+                rhs = g.prods[p].rhs
+                s = pop(syms)
+                n = pop(nodes)
+                kids = list()
+                for i in 0..len(rhs) { append(kids, new_node(rhs[i])) }
+                if len(rhs) == 0 { append(kids, new_node(EPS)) }
+                here.kids = kids
+                for i in 0..len(rhs) {
+                    append(syms, rhs[len(rhs) - 1 - i])
+                    append(nodes, kids[len(rhs) - 1 - i])
+                }
+            } else {
+                exp = expected(g, top)
+                if exp == "" {
+                    syntax_error(st, toks, errs, "unexpected " + describe(tok))
+                } else {
+                    syntax_error(st, toks, errs, "expected " + exp + ", found " + describe(tok))
+                }
+                recover(st, toks, syms, nodes)
+            }
+        }
+    }
+    return root
+}
+
+indent(depth) = {
+    s = ""
+    for i in 0..depth { s = s + "  " }
+    return s
+}
+
+# like ll1_parser.Node.format: one line per node, two spaces per level
+print_tree(n, depth) = {
+    label = n.symbol
+    if n.has_tok and n.tok.lexeme != n.symbol { label = label + " '" + n.tok.lexeme + "'" }
+    print(indent(depth) + label)
+    for i in 0..len(n.kids) { print_tree(n.kids[i], depth + 1) }
+}

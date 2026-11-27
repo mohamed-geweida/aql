@@ -141,7 +141,9 @@ def literal_int(e: A.AST | None) -> int | None:
 
 
 class Analyzer:
-    def __init__(self, program: A.Program, runtime: A.Program | None = None) -> None:
+    def __init__(self, program: A.Program, runtime: A.Program | None = None, where=None) -> None:
+        # where(line) names a source position in messages: "line 6", or "lib.aql line 6" for imports
+        self.where = where if where is not None else (lambda line: f"line {line}")
         self.program = program
         self.builtins = Scope("builtins")
         for name in BUILTINS:
@@ -639,7 +641,7 @@ class Analyzer:
         if ctx.report and not spec.in_progress:
             spec.used = True
             for d in spec.errors:                     # repeats are removed by unique_sorted
-                self.error(ctx, e, f"{spec.label}, line {d.line}: {d.message}")
+                self.error(ctx, e, f"{spec.label}, {self.where(d.line)}: {d.message}")
             if ctx.spec is None:
                 for g in sorted(spec.global_reads):
                     if g not in ctx.definite:

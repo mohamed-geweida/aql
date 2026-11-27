@@ -150,7 +150,7 @@ print(lr.w, lr.b)
 - `#` comment to end of line.
 - Numbers: `digits` or `digits.digits` (`0..10` → `0 .. 10`; `m.T` → `m . T`).
 - Strings `"..."`, only valid as `print` arguments.
-- Keywords: `if else while for in return model train on epochs alpha seed predict and or not true false record` (`record` since Phase 8c).
+- Keywords: `if else while for in return model train on epochs alpha seed predict and or not true false record import` (`record` since Phase 8c, `import` since 8e).
 - Multi-char operators: `|>` (PIPE), `..` (DOTDOT), `//`, `==`, `!=`, `<=`, `>=`.
   Single: `= + - * / % @ < > ( ) [ ] { } , : .` (DOT). `::` = two `:` tokens.
 
@@ -295,6 +295,18 @@ a variable; a function may set fields of any record it can see (like changing a 
 matrices are copied into and out of fields; `print(record)` is a compile error until Phase 8d.
 Nested targets such as `a.b.c = x` are not in the grammar: write `t = a.b` then `t.c = x` (shared
 references make that change `a.b`). Layout: one 8-byte cell per field, field k at `r + k`.
+
+**Imports** (27 Nov, Phase 8e; the student left the choice to Claude: "as compilers do").
+`import "lexer.aql"` at the top of a file, before any other statement. Handled *before* parsing,
+like C's `#include`: the imported file's tokens are put where the import was, so the grammar does
+not change (still 46 non-terminals). Like Python's `import`, each file is included at most once.
+The path is relative to the importing file. No namespaces: all top-level names share one space,
+like C. `import` is a keyword. Errors keep their own file and line: every file gets its own range
+of line numbers inside the compiler, mapped back for messages (`lib.aql:7:1: error: ...`; a
+function's error relocated to its call names `f(x), lib.aql line 6: ...`). Runtime error
+messages show the line inside the file where the code is (without the file name). Errors:
+`cannot import "x": file not found`, `import must come before all other statements`,
+`import needs a file name in quotes`. `aqlc/sources.py` implements it.
 
 **Bits.** Built-in functions, no new operators (the expression grammar is unchanged):
 `shl(a, n)`, `shr(a, n)` (arithmetic, keeps the sign, like `sar`), `band`, `bor`, `bxor`.

@@ -26,7 +26,7 @@ import sys
 
 from aqlc import grammar, slr_generator
 from aqlc.ast_nodes import build_ast, format_ast
-from aqlc.lexer import lex
+from aqlc.sources import load_program
 from aqlc.semantic import Analyzer
 from aqlc import interpreter
 from aqlc.ir import format_tac, generate, load_runtime
@@ -87,13 +87,13 @@ def main(argv: list[str]) -> int:
         return 0
 
     # newline="" keeps CRLF as-is: the lexer itself treats \r as whitespace.
-    with open(args.file, encoding="utf-8", newline="") as fh:
-        source = fh.read()
-    tokens, errors = lex(source)
+    tokens, errors, smap = load_program(args.file)     # the file plus everything it imports
     if "tokens" in chosen:
         print("line:col\tkind\tlexeme")
         for t in tokens:
-            print(t)
+            f, line = smap.locate(t.line)
+            where = "" if f is smap.files[0] else f.path + ":"     # imported tokens name their file
+            print(f"{where}{line}:{t.col}\t{t.kind}\t{t.lexeme!r}")
     steps: list[str] | None = [] if "trace" in chosen else None
     tree, syntax_errors = parse(tokens, steps)
     errors += syntax_errors
@@ -113,20 +113,20 @@ def main(argv: list[str]) -> int:
         if "ast" in chosen:
             print(format_ast(program))
         if not errors:
-            analyzer = Analyzer(program, load_runtime())
+            analyzer = Analyzer(program, load_runtime(), smap.where)
             result = analyzer.run()
             errors = result.warnings + result.errors
             if "symbols" in chosen:
                 print("\n\n".join(scope.format() for scope in result.scopes))
             if not result.errors and ("tac" in chosen or "asm" in chosen or command):
-                tac = generate(program, analyzer)
+                tac = generate(program, analyzer, smap.real_line)
                 if args.opt == "1":
                     optimize(tac)
                 if "tac" in chosen:
                     print(format_tac(tac))
 
     for e in errors:
-        print(e.format(args.file, source), file=sys.stderr)
+        print(smap.format(e), file=sys.stderr)
     count = sum(1 for e in errors if e.severity == "error")
     if count:
         print(f"{count} error(s)", file=sys.stderr)
