@@ -10,7 +10,7 @@ class TestGrammar(unittest.TestCase):
         self.g = aql_grammar()
 
     def test_size_and_no_conflicts(self):
-        self.assertEqual(len(self.g.nonterminals), 45)
+        self.assertEqual(len(self.g.nonterminals), 46)                        # 45 until Phase 8c added Record
         self.assertEqual(self.g.conflicts(), [])
 
     def test_first_sets(self):
@@ -19,7 +19,7 @@ class TestGrammar(unittest.TestCase):
         self.assertEqual(f["Primary"], {"num", "str", "true", "false", "id", "(", "["})
         self.assertEqual(f["Unary"], f["Primary"] | {"-", "predict"})
         self.assertEqual(f["Expr"], f["Unary"] | {"not"})
-        self.assertEqual(f["Stmt"], {"id", "if", "while", "for", "return", "model", "train", "{"})
+        self.assertEqual(f["Stmt"], {"id", "if", "while", "for", "return", "model", "train", "record", "{"})
         self.assertEqual(f["StmtList"], f["Stmt"] | {EPS})
         self.assertEqual(f["SliceEnd"], f["Expr"] | {":", EPS})
 

@@ -197,6 +197,13 @@ class TestRun(unittest.TestCase):
                          "[1.000000, 2.000000] [9.000000, 2.000000] [1.000000, 7.000000]\n0 1 x\n1 true true\n"
                          "2 3 11 3\n")
 
+    def test_records(self):
+        with open(os.path.join(ROOT, "tests", "programs", "records.aql"), encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertEqual(execute(src)[0],
+                         "(+ 1 (* 2 rate)) 5 *\n- true false\n(- 1 (/ 2 rate))\n1 2.500000 7.000000\n"
+                         "3 2 1.000000\n[1.000000, 2.000000] [9.000000, 2.000000]\n")
+
     def test_list_runtime_errors(self):
         cases = {
             "xs = list()\nappend(xs, 1)\nk = pop(xs)\nk = pop(xs)": "runtime error line 4: pop from an empty list\n",

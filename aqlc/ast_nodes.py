@@ -163,6 +163,19 @@ class Train(AST):
 
 
 @dataclass
+class RecordDecl(AST):
+    name: str
+    fields: list[str]
+
+
+@dataclass
+class FieldAssign(AST):
+    target: Name              # the variable holding the record
+    field: str
+    value: AST
+
+
+@dataclass
 class BlockStmt(AST):
     body: list[AST]
 
@@ -214,6 +227,15 @@ class Converter:
             seed = self.expr(k[10].children[1]) if k[10].children[0].symbol == "seed" else None
             return Train(k[1].token.line, k[1].token.col, k[1].token.lexeme, self.expr(k[3]),
                          self.expr(k[5]), self.expr(k[7]), self.expr(k[9]), seed)
+        if s == "Record":                                  # record id ( ArgList )
+            fields: list[str] = []
+            for a in self.arg_list(k[3]):
+                if isinstance(a, Name):
+                    fields.append(a.name)
+                else:
+                    self.errors.append(Diagnostic(
+                        "semantic", f"fields of record '{k[1].token.lexeme}' must be plain names", a.line, a.col))
+            return RecordDecl(k[1].token.line, k[1].token.col, k[1].token.lexeme, fields)
         if s == "Block":
             return BlockStmt(k[0].token.line, k[0].token.col, self.block(n))
         raise AssertionError(s)
@@ -224,6 +246,9 @@ class Converter:
         first = rest[0].symbol
         if first == "=":                                  # id = Expr
             return Assign(tok.line, tok.col, tok.lexeme, self.expr(rest[1]))
+        if first == "DOT":                                # id . id = Expr
+            return FieldAssign(tok.line, tok.col, Name(tok.line, tok.col, tok.lexeme), rest[1].token.lexeme,
+                               self.expr(rest[3]))
         if first == "[":                                  # id [ IndexList ] = Expr
             target = Index(rest[0].token.line, rest[0].token.col, Name(tok.line, tok.col, tok.lexeme),
                            self.index_list(rest[1]))

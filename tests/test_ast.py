@@ -74,6 +74,15 @@ class TestAST(unittest.TestCase):
         self.assertIsInstance(idx, IndexAssign)
         self.assertIsInstance(cond.orelse[0], If)
 
+    def test_records(self):
+        program, errors = ast("record Node(kind, kids)\nn.kind = 1")
+        self.assertEqual(errors, [])
+        decl, assign = program.body
+        self.assertEqual((decl.name, decl.fields), ("Node", ["kind", "kids"]))
+        self.assertEqual((assign.target.name, assign.field), ("n", "kind"))
+        _, errors = ast("record P(x + 1)")
+        self.assertIn("plain names", errors[0].message)
+
     def test_vector_literal(self):
         e = value("[[1, 2], [3, 4]]")
         self.assertIsInstance(e, VectorLit)

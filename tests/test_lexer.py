@@ -14,7 +14,7 @@ def kinds(src: str) -> list[str]:
 
 class TestLexer(unittest.TestCase):
     def test_keywords(self):
-        words = "if else while for in return model train on epochs alpha seed predict and or not true false"
+        words = "if else while for in return model train on epochs alpha seed predict and or not true false record"
         self.assertEqual(set(words.split()), KEYWORDS)
         self.assertEqual(kinds(words), words.split() + ["$"])
         self.assertEqual(kinds("rate iffy _x1"), ["id", "id", "id", "$"])

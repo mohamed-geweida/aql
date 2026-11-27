@@ -209,11 +209,11 @@ then retired. See SPEC §7 and §7a.
 - [x] Runtime: growable storage (capacity doubling) in `runtime.aql`
 - [x] Tests (both modes)
 
-### 8c. Records
-- [ ] Grammar: keyword `record`, statement rule, field assignment `id . id = Expr`; recheck LL(1)
+### 8c. Records ✅
+- [x] Grammar: keyword `record`, statement rule, field assignment `id . id = Expr`; recheck LL(1)
       (zero conflicts) and SLR; update the non-terminal count everywhere it is asserted
-- [ ] Semantic: field types by look-ahead, recursive records via lists, identity `==`
-- [ ] Runtime layout; tests (both modes)
+- [x] Semantic: field types by look-ahead, recursive records via lists, identity `==`
+- [x] Runtime layout; tests (both modes)
 
 ### 8d. Bits, files, arguments, exit, memory
 - [ ] `shl shr band bor bxor`; `read_file`, `write_file`, `args`, `exit`

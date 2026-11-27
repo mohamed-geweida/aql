@@ -238,6 +238,13 @@ class FuncGen:
             alpha = self.to_float(self.expr(s.alpha), self.ty(s.alpha))
             self.rt("__train", (self.var(s.model), INT), (self.expr(s.x), INT), (self.expr(s.y), INT),
                     (self.expr(s.epochs), INT), (alpha, FLOAT), (seed, INT))
+        elif isinstance(s, A.RecordDecl):
+            pass
+        elif isinstance(s, A.FieldAssign):                 # r.f = v
+            r = self.expr(s.target)
+            rname = self.ty(s.target).rname
+            k = self.gen.an.records[rname].fields.index(s.field)
+            self.store_field(r, k, self.gen.an.field_types[rname][k], self.copied(s.value), self.ty(s.value))
         elif isinstance(s, A.BlockStmt):
             self.stmts(s.body)
         else:
@@ -319,6 +326,11 @@ class FuncGen:
             return self.index(e)
         if isinstance(e, A.Field):
             base = self.expr(e.base)
+            base_t = self.ty(e.base)
+            if base_t.kind == "record":                    # field k lives at r + k
+                k = self.gen.an.records[base_t.rname].fields.index(e.name)
+                is_float = self.gen.an.field_types[base_t.rname][k] == FLOAT
+                return self.op3("load" if is_float else "loadi", self.op3("i+", base, k), None)
             if e.name == "T":
                 return self.rt("__transpose", (base, INT))
             addr = self.op3("i+", base, 1 if e.name == "w" else 2)
@@ -348,7 +360,7 @@ class FuncGen:
         lt, rt_ = self.ty(e.left), self.ty(e.right)
         a = self.expr(e.left)
         b = self.expr(e.right)
-        if lt.kind == "list":                              # == / != : the same list?
+        if lt.kind in ("list", "record"):                  # == / != : the same object?
             return self.op3("i" + op, a, b)
         if lt == STR:
             if op == "+":
@@ -437,11 +449,24 @@ class FuncGen:
             return self.rt("__dot", (self.expr(e.args[0]), INT), (self.expr(e.args[1]), INT))
         if name in ("normalize", "minmax"):
             return self.rt("__" + name, (self.expr(e.args[0]), INT))
+        if name in self.gen.an.records and not self.gen.current_is_runtime:   # Name(e1, e2, ...)
+            fields = self.gen.an.field_types[name]
+            r = self.op3("alloc", max(1, len(fields)), None)    # one cell per field (never 0: identity)
+            for k, arg in enumerate(e.args):
+                self.store_field(r, k, fields[k], self.copied(arg), self.ty(arg))
+            return r
         spec = self.callees[id(e)]                         # a user function (or runtime routine)
         args = []
         for a, t in zip(e.args, spec.argtypes):
             args.append(self.copied(a))
         return self.call_spec(spec, args)
+
+    def store_field(self, r: object, k: int, field_t: Type, value: object, value_t: Type) -> None:
+        addr = self.op3("i+", r, k)
+        if field_t == FLOAT:                               # look-ahead may have widened the field
+            self.emit("store", addr, self.to_float(value, value_t))
+        else:
+            self.emit("storei", addr, value)
 
     def write(self, text: str) -> None:
         for byte in text.encode("utf-8"):
@@ -519,6 +544,10 @@ class TacGen:
         self.names: dict[int, str] = {}
         self.todo: list[Spec] = []
         self.current: Spec | None = None
+
+    @property
+    def current_is_runtime(self) -> bool:
+        return self.current is not None and self.current.runtime
 
     def name_of(self, spec: Spec) -> str:
         if id(spec) not in self.names:

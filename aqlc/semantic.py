@@ -19,7 +19,7 @@ from . import ast_nodes as A
 from .errors import Diagnostic
 from .symtab import Scope, Symbol
 from .types import (BOOL, ERROR, FLOAT, INT, NONE, STR, UNKNOWN, Type, can_assign, is_array, is_number,
-                    has_unknown, is_poison, list_of, matrix, merge, model, slice_length, unify, vector)
+                    has_unknown, is_poison, list_of, matrix, merge, model, record_type, slice_length, unify, vector)
 
 BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear", "len", "substr", "chr", "str",
             "list", "append", "pop"]
@@ -147,6 +147,9 @@ class Analyzer:
         self.errors: list[Diagnostic] = []
         self.warnings: list[Diagnostic] = []
         self.rt_funcs: dict[str, A.FuncDef] = {}      # runtime.aql: a separate namespace
+        self.records: dict[str, A.RecordDecl] = {}    # record name -> declaration (SPEC §7a)
+        self.field_types: dict[str, list[Type | None]] = {}   # record name -> inferred field types
+        self.fields_changed = False
         self.main_types: dict[int, Type] = {}
         self.main_callees: dict[int, Spec] = {}
         if runtime is not None:
@@ -171,13 +174,29 @@ class Analyzer:
                 else:
                     self.funcs[s.name] = s
                     self.globals.insert(Symbol(s.name, "function", None, s.line, s.col))
+            if isinstance(s, A.RecordDecl):
+                self.top_defs.add(id(s))
+                if s.name.startswith("__"):
+                    self.errors.append(Diagnostic("semantic", "names starting with __ are reserved for the runtime",
+                                                  s.line, s.col))
+                elif s.name in BUILTINS or s.name in self.funcs or s.name in self.records:
+                    self.errors.append(Diagnostic("semantic", f"'{s.name}' is already a function or record name",
+                                                  s.line, s.col))
+                elif len(set(s.fields)) != len(s.fields):
+                    self.errors.append(Diagnostic("semantic", f"record '{s.name}' has a field name twice",
+                                                  s.line, s.col))
+                else:
+                    self.records[s.name] = s
+                    self.field_types[s.name] = [None] * len(s.fields)
+                    self.globals.insert(Symbol(s.name, "record", record_type(s.name), s.line, s.col))
         self.declare(self.globals, body)
 
-        for _ in range(MAX_PASSES):                 # look-ahead typing of the globals
+        for _ in range(MAX_PASSES):                 # look-ahead typing of the globals (and record fields)
             self.memo, self.spec_counts = {}, {}
+            self.fields_changed = False
             ctx = Ctx(self.globals, None, False, [])
             self.block(ctx, body, set())
-            if not ctx.changed:
+            if not ctx.changed and not self.fields_changed:
                 break
         self.memo, self.spec_counts = {}, {}
         ctx = Ctx(self.globals, None, True, self.errors)
@@ -186,6 +205,11 @@ class Analyzer:
 
         scopes = [self.builtins, self.globals] + [s.scope for s in self.memo.values() if s.used]
         return Result(unique_sorted(self.errors), unique_sorted(self.warnings), scopes)
+
+    def is_callable(self, ctx: Ctx, name: str) -> bool:
+        """A built-in, a function or a record (records are constructed like calls)."""
+        runtime = ctx.spec is not None and ctx.spec.runtime
+        return name in BUILTINS or name in self.funcs_for(ctx) or (name in self.records and not runtime)
 
     def funcs_for(self, ctx: Ctx) -> dict[str, A.FuncDef]:
         """The functions visible here: runtime code sees only runtime functions."""
@@ -198,7 +222,7 @@ class Analyzer:
         assigned_names(stmts, found)
         for s in found:
             name = s.var if isinstance(s, A.For) else s.name if isinstance(s, A.ModelDecl) else s.target
-            if name in BUILTINS or name in funcs:
+            if name in BUILTINS or name in funcs or name in self.records:
                 continue                              # reported by the assignment itself
             kind = "model" if isinstance(s, A.ModelDecl) else "variable"
             scope.insert(Symbol(name, kind, None, s.line, s.col))
@@ -294,7 +318,7 @@ class Analyzer:
             if s.target.startswith("__") and (ctx.spec is None or not ctx.spec.runtime):
                 self.error(ctx, s, "names starting with __ are reserved for the runtime")
                 return d, False
-            if s.target in BUILTINS or s.target in self.funcs_for(ctx):
+            if self.is_callable(ctx, s.target):
                 self.error(ctx, s, f"cannot assign to '{s.target}': it is a function name")
                 return d, False
             sym = ctx.scope.lookup_local(s.target)
@@ -335,7 +359,7 @@ class Analyzer:
                 t = self.value(ctx, bound)
                 if not is_poison(t) and t != INT:
                     self.error(ctx, bound, f"for-loop bounds must be int, found {t}")
-            if s.var in BUILTINS or s.var in self.funcs_for(ctx):
+            if self.is_callable(ctx, s.var):
                 self.error(ctx, s, f"cannot assign to '{s.var}': it is a function name")
             else:
                 if ctx.report:
@@ -362,6 +386,13 @@ class Analyzer:
             return d | {s.name}, False
         if isinstance(s, A.Train):
             self.train(ctx, s)
+            return d, False
+        if isinstance(s, A.RecordDecl):
+            if id(s) not in self.top_defs:
+                self.error(ctx, s, "records can only be declared at the top level")
+            return d, False
+        if isinstance(s, A.FieldAssign):
+            self.field_assign(ctx, s)
             return d, False
         if isinstance(s, A.BlockStmt):
             return self.block(ctx, s.body, d)
@@ -401,7 +432,7 @@ class Analyzer:
         if sym is None or sym.kind == "function":
             if ctx.spec is not None and g is not None:
                 self.error(ctx, s, f"functions cannot change the global '{name}'")
-            elif name in BUILTINS or name in self.funcs_for(ctx):
+            elif self.is_callable(ctx, name):
                 self.error(ctx, s, f"cannot assign to '{name}': it is a function name")
             else:
                 self.error(ctx, s, f"'{name}' is not defined")
@@ -418,7 +449,7 @@ class Analyzer:
         if ctx.spec is not None:
             self.error(ctx, s, "models can only be declared at the top level")
             return
-        if s.name in BUILTINS or s.name in self.funcs_for(ctx):
+        if self.is_callable(ctx, s.name):
             self.error(ctx, s, f"cannot assign to '{s.name}': it is a function name")
             return
         sym = ctx.scope.lookup_local(s.name)
@@ -527,6 +558,12 @@ class Analyzer:
                 return vector(t.dims[0])
             if t.kind == "model" and e.name == "b":
                 return FLOAT
+            if t.kind == "record":
+                k = self.field_index(ctx, e, t, e.name)
+                if k is None:
+                    return ERROR
+                ft = self.field_types[t.rname][k]
+                return UNKNOWN if ft is None else ft
             return self.error(ctx, e, f"{t} has no field '.{e.name}'")
         if isinstance(e, A.VectorLit):
             return self.vector_lit(ctx, e)
@@ -538,7 +575,7 @@ class Analyzer:
             if ctx.report and e.name not in ctx.definite:
                 return self.error(ctx, e, f"'{e.name}' may be used before it is assigned")
             return sym.type or UNKNOWN
-        if e.name in self.funcs_for(ctx) or e.name in BUILTINS:
+        if self.is_callable(ctx, e.name):
             return self.error(ctx, e, f"'{e.name}' is a function; call it with ( )")
         if ctx.spec is not None and not ctx.spec.runtime:
             g = self.globals.lookup_local(e.name)
@@ -557,6 +594,8 @@ class Analyzer:
             return self.error(ctx, e, "names starting with __ are reserved for the runtime")
         if e.name in INTRINSICS:
             return self.intrinsic(ctx, e)
+        if e.name in self.records and not in_runtime:
+            return self.construct(ctx, e)
         fdef = self.funcs_for(ctx).get(e.name)
         if fdef is None:
             for a in e.args:
@@ -627,6 +666,8 @@ class Analyzer:
                     t = self.value(ctx, a)
                     if t.kind == "model":
                         self.error(ctx, a, "cannot print a model; print its .w and .b")
+                    elif t.kind == "record":
+                        self.error(ctx, a, "cannot print a record yet (decided in Phase 8d); print its fields")
                     elif t.kind == "list":
                         self.error(ctx, a, "cannot print a list yet (decided in Phase 8d); print its elements")
             return NONE
@@ -665,6 +706,56 @@ class Analyzer:
                 self.set_type(ctx, sym, t, node)
         elif isinstance(node, A.Index) and len(node.items) == 1:
             self.refine(ctx, node.base, list_of(t))
+        elif isinstance(node, A.Field):                # append(n.kids, x): the field learns list[T]
+            base = self.expr(ctx, node.base)
+            if base.kind == "record":
+                k = self.field_index(ctx, node, base, node.name)
+                if k is not None:
+                    self.set_field(ctx, base.rname, k, t, node)
+
+    def field_index(self, ctx: Ctx, node: A.AST, t: Type, name: str) -> int | None:
+        fields = self.records[t.rname].fields
+        if name not in fields:
+            self.error(ctx, node, f"record {t.rname} has no field '{name}' (fields: {', '.join(fields)})")
+            return None
+        return fields.index(name)
+
+    def set_field(self, ctx: Ctx, rname: str, k: int, t: Type, node: A.AST) -> None:
+        """A value of type t is stored in field k: merge it into the field's type (look-ahead)."""
+        old = self.field_types[rname][k]
+        new = merge(old, t)
+        if new is None:
+            field = self.records[rname].fields[k]
+            self.error(ctx, node, f"field '{field}' of {rname} holds {old}; cannot store {t}")
+        elif new != old:
+            self.field_types[rname][k] = new
+            self.fields_changed = True
+            ctx.changed = True
+
+    def construct(self, ctx: Ctx, e: A.Call) -> Type:
+        """Name(e1, e2, ...) builds a record."""
+        decl = self.records[e.name]
+        args = [self.value(ctx, a) for a in e.args]
+        if len(args) != len(decl.fields):
+            return self.error(ctx, e, f"record {e.name} has {len(decl.fields)} field(s) "
+                                      f"({', '.join(decl.fields)}), got {len(args)} value(s)")
+        for k, (a, t) in enumerate(zip(e.args, args)):
+            if not is_poison(t):
+                self.set_field(ctx, e.name, k, t, a)
+        return record_type(e.name)
+
+    def field_assign(self, ctx: Ctx, s: A.FieldAssign) -> None:
+        """r.f = v changes the shared record (allowed in functions, like list changes)."""
+        value_t = self.value(ctx, s.value)
+        base = self.expr(ctx, s.target)
+        if is_poison(base) or is_poison(value_t):
+            return
+        if base.kind != "record":
+            self.error(ctx, s, f"'{s.target.name}' is {base}, not a record")
+            return
+        k = self.field_index(ctx, s, base, s.field)
+        if k is not None:
+            self.set_field(ctx, base.rname, k, value_t, s.value)
 
     def element(self, ctx: Ctx, node: A.AST, xs: Type) -> Type:
         if xs.elem == UNKNOWN:
@@ -729,7 +820,8 @@ class Analyzer:
             return self.error(ctx, e, f"'{op}' needs bool operands, found {pair}")
         if op in ("==", "!="):
             if ((is_number(left) and is_number(right)) or (left == BOOL and right == BOOL) or (left == STR == right)
-                    or (left.kind == "list" and unify(left, right) is not None)):    # lists: the same object?
+                    or (left.kind == "list" and unify(left, right) is not None)     # lists, records:
+                    or (left.kind == "record" and left == right)):                  # the same object?
                 return BOOL
             return self.error(ctx, e, f"cannot compare {pair}")
         if op in ("<", ">", "<=", ">="):

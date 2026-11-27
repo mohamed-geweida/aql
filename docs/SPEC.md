@@ -150,11 +150,11 @@ print(lr.w, lr.b)
 - `#` comment to end of line.
 - Numbers: `digits` or `digits.digits` (`0..10` → `0 .. 10`; `m.T` → `m . T`).
 - Strings `"..."`, only valid as `print` arguments.
-- Keywords: `if else while for in return model train on epochs alpha seed predict and or not true false`.
+- Keywords: `if else while for in return model train on epochs alpha seed predict and or not true false record` (`record` since Phase 8c).
 - Multi-char operators: `|>` (PIPE), `..` (DOTDOT), `//`, `==`, `!=`, `<=`, `>=`.
   Single: `= + - * / % @ < > ( ) [ ] { } , : .` (DOT). `::` = two `:` tokens.
 
-## 5. Grammar (LL(1); 45 non-terminals; verified no conflicts)
+## 5. Grammar (LL(1); 46 non-terminals since Phase 8c added `Record`; verified no conflicts)
 
 Precedence low→high: `|>` < `or` < `and` < `not` < comparison < `+ -` < `* / // % @` <
 unary `-` and `predict` < indexing, `.field`, call.
@@ -162,9 +162,9 @@ unary `-` and `predict` < indexing, `.field`, call.
 ```
 Program   -> StmtList
 StmtList  -> Stmt StmtList | ε
-Stmt      -> IdStmt | If | While | For | Return | Model | Train | Block
+Stmt      -> IdStmt | If | While | For | Return | Model | Train | Record | Block
 IdStmt    -> id IdRest
-IdRest    -> = Expr | ( ArgList ) CallRest | [ IndexList ] = Expr
+IdRest    -> = Expr | ( ArgList ) CallRest | [ IndexList ] = Expr | DOT id = Expr
 CallRest  -> = FnBody | ε
 FnBody    -> Expr | Block
 Block     -> { StmtList }
@@ -177,6 +177,7 @@ Return    -> return Expr
 Model     -> model id = id ( ArgList )
 Train     -> train id on Expr , Expr epochs Expr alpha Expr SeedOpt
 SeedOpt   -> seed Expr | ε
+Record    -> record id ( ArgList )
 ArgList   -> Expr ArgTail | ε
 ArgTail   -> , Expr ArgTail | ε
 Expr      -> Or PipeRest
@@ -287,7 +288,13 @@ element cells.
 `Name(e1, e2, ...)`; read `r.field`; assign `r.field = e`. Field types are inferred from all
 constructions and assignments (look-ahead); records may contain themselves through lists
 (e.g. `record Node(kind, text, kids)` with `kids: list[Node]`). Grammar: keyword `record`, one new
-statement rule, and field assignment `id . id = Expr`.
+statement rule, and field assignment `id . id = Expr` (the grammar now has 46 non-terminals, still no
+LL(1) conflicts). Clarified 27 Nov while implementing (Phase 8c): records are declared at top level
+and may be used before their declaration, like functions; a field type may widen int → float like
+a variable; a function may set fields of any record it can see (like changing a list); vectors and
+matrices are copied into and out of fields; `print(record)` is a compile error until Phase 8d.
+Nested targets such as `a.b.c = x` are not in the grammar: write `t = a.b` then `t.c = x` (shared
+references make that change `a.b`). Layout: one 8-byte cell per field, field k at `r + k`.
 
 **Bits.** Built-in functions, no new operators (the expression grammar is unchanged):
 `shl(a, n)`, `shr(a, n)` (arithmetic, keeps the sign, like `sar`), `band`, `bor`, `bxor`.

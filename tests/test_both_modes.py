@@ -46,6 +46,7 @@ PROGRAMS = {
                'print(s == "position", "abc" < "abd", "b" > "abc", "" < "a", str(-7) + "/" + str(2.5) + "/" + str(true))\n'
                'f(t) = t + t\nprint(f("ha"), f(2))\nacc = ""\nfor i in 0..200 { acc = acc + str(i % 10) }\n'
                'print(len(acc), substr(acc, 190, 200), str(0.1234565), str(-1.0 / 0.0))',
+    "records": open(os.path.join(ROOT, "tests", "programs", "records.aql"), encoding="utf-8").read(),
     "lists": open(os.path.join(ROOT, "tests", "programs", "lists.aql"), encoding="utf-8").read(),
     "list_error": "xs = list()\nappend(xs, 2.5)\nk = pop(xs)\nprint(k)\nk = pop(xs)",
     "string_error": 's = "abc"\nprint(substr(s, 2, 1))',

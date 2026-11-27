@@ -1,0 +1,47 @@
+# records: a tiny expression tree, shared references, float widening
+record Node(kind, text, kids)
+record Point(x, y)
+
+leaf(k, s) = Node(k, s, list())
+size(n) = {
+    total = 1
+    for i in 0..len(n.kids) { total = total + size(n.kids[i]) }
+    return total
+}
+show(n) = {
+    if len(n.kids) == 0 { return n.text }
+    out = "(" + n.text
+    for i in 0..len(n.kids) { out = out + " " + show(n.kids[i]) }
+    return out + ")"
+}
+
+root = Node("op", "+", list())
+append(root.kids, leaf("num", "1"))
+mul = Node("op", "*", list())
+append(mul.kids, leaf("num", "2"))
+append(mul.kids, leaf("id", "rate"))
+append(root.kids, mul)
+print(show(root), size(root), root.kids[1].text)
+
+alias = root
+alias.text = "-"
+print(root.text, alias == root, root == mul)
+
+rename(n, s) = { n.text = s }
+rename(mul, "/")
+print(show(root))
+
+p = Point(1, 2)
+p.y = 2.5
+q = Point(3, 4)
+print(p.x, p.y, q.x + q.y)
+
+pts = list()
+for i in 0..3 { append(pts, Point(i, i * 0.5)) }
+print(len(pts), pts[2].x, pts[2].y)
+
+record Box(v)
+b = Box([1, 2])
+w = b.v
+w[0] = 9
+print(b.v, w)

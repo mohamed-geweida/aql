@@ -1,50 +1,51 @@
 LL(1) predictive parsing table M[A, a] (numbers = productions listed below)
 
-Program    for:0  id:0  if:0  model:0  return:0  train:0  while:0  {:0  $:0
-StmtList   for:1  id:1  if:1  model:1  return:1  train:1  while:1  {:1  }:2  $:2
-Stmt       for:6  id:3  if:4  model:8  return:7  train:9  while:5  {:10
-IdStmt     id:11
-IdRest     (:13  =:12  [:14
-CallRest   =:15  for:16  id:16  if:16  model:16  return:16  train:16  while:16  {:16  }:16  $:16
-FnBody     (:17  -:17  [:17  false:17  id:17  not:17  num:17  predict:17  str:17  true:17  {:18
-Block      {:19
-If         if:20
-ElsePart   else:21  for:22  id:22  if:22  model:22  return:22  train:22  while:22  {:22  }:22  $:22
-ElseBody   if:24  {:23
-While      while:25
-For        for:26
-Return     return:27
-Model      model:28
-Train      train:29
-SeedOpt    for:31  id:31  if:31  model:31  return:31  seed:30  train:31  while:31  {:31  }:31  $:31
-ArgList    (:32  ):33  -:32  [:32  ]:33  false:32  id:32  not:32  num:32  predict:32  str:32  true:32
-ArgTail    ):35  ,:34  ]:35
-Expr       (:36  -:36  [:36  false:36  id:36  not:36  num:36  predict:36  str:36  true:36
-PipeRest   ):38  ,:38  ::38  DOTDOT:38  PIPE:37  ]:38  alpha:38  epochs:38  for:38  id:38  if:38  model:38  return:38  seed:38  train:38  while:38  {:38  }:38  $:38
-CallOpt    !=:40  %:40  (:39  ):40  *:40  +:40  ,:40  -:40  /:40  //:40  ::40  <:40  <=:40  ==:40  >:40  >=:40  @:40  DOT:40  DOTDOT:40  PIPE:40  [:40  ]:40  alpha:40  and:40  epochs:40  for:40  id:40  if:40  model:40  or:40  return:40  seed:40  train:40  while:40  {:40  }:40  $:40
-Or         (:41  -:41  [:41  false:41  id:41  not:41  num:41  predict:41  str:41  true:41
-OrRest     ):43  ,:43  ::43  DOTDOT:43  PIPE:43  ]:43  alpha:43  epochs:43  for:43  id:43  if:43  model:43  or:42  return:43  seed:43  train:43  while:43  {:43  }:43  $:43
-And        (:44  -:44  [:44  false:44  id:44  not:44  num:44  predict:44  str:44  true:44
-AndRest    ):46  ,:46  ::46  DOTDOT:46  PIPE:46  ]:46  alpha:46  and:45  epochs:46  for:46  id:46  if:46  model:46  or:46  return:46  seed:46  train:46  while:46  {:46  }:46  $:46
-Not        (:48  -:48  [:48  false:48  id:48  not:47  num:48  predict:48  str:48  true:48
-Cmp        (:49  -:49  [:49  false:49  id:49  num:49  predict:49  str:49  true:49
-CmpRest    !=:50  ):51  ,:51  ::51  <:50  <=:50  ==:50  >:50  >=:50  DOTDOT:51  PIPE:51  ]:51  alpha:51  and:51  epochs:51  for:51  id:51  if:51  model:51  or:51  return:51  seed:51  train:51  while:51  {:51  }:51  $:51
-RelOp      !=:53  <:54  <=:56  ==:52  >:55  >=:57
-Add        (:58  -:58  [:58  false:58  id:58  num:58  predict:58  str:58  true:58
-AddRest    !=:61  ):61  +:59  ,:61  -:60  ::61  <:61  <=:61  ==:61  >:61  >=:61  DOTDOT:61  PIPE:61  ]:61  alpha:61  and:61  epochs:61  for:61  id:61  if:61  model:61  or:61  return:61  seed:61  train:61  while:61  {:61  }:61  $:61
-Mul        (:62  -:62  [:62  false:62  id:62  num:62  predict:62  str:62  true:62
-MulRest    !=:68  %:66  ):68  *:63  +:68  ,:68  -:68  /:64  //:65  ::68  <:68  <=:68  ==:68  >:68  >=:68  @:67  DOTDOT:68  PIPE:68  ]:68  alpha:68  and:68  epochs:68  for:68  id:68  if:68  model:68  or:68  return:68  seed:68  train:68  while:68  {:68  }:68  $:68
-Unary      (:71  -:69  [:71  false:71  id:71  num:71  predict:70  str:71  true:71
-Postfix    (:72  [:72  false:72  id:72  num:72  str:72  true:72
-PostRest   !=:75  %:75  ):75  *:75  +:75  ,:75  -:75  /:75  //:75  ::75  <:75  <=:75  ==:75  >:75  >=:75  @:75  DOT:74  DOTDOT:75  PIPE:75  [:73  ]:75  alpha:75  and:75  epochs:75  for:75  id:75  if:75  model:75  or:75  return:75  seed:75  train:75  while:75  {:75  }:75  $:75
-IndexList  (:76  -:76  ::76  [:76  false:76  id:76  not:76  num:76  predict:76  str:76  true:76
-IndexTail  ,:77  ]:78
-Index      (:79  -:79  ::80  [:79  false:79  id:79  not:79  num:79  predict:79  str:79  true:79
-SliceRest  ,:82  ::81  ]:82
-SliceEnd   (:83  ,:85  -:83  ::84  [:83  ]:85  false:83  id:83  not:83  num:83  predict:83  str:83  true:83
-StepOpt    ,:87  ::86  ]:87
-StepExpr   (:88  ,:89  -:88  [:88  ]:89  false:88  id:88  not:88  num:88  predict:88  str:88  true:88
-Primary    (:95  [:96  false:93  id:94  num:90  str:91  true:92
+Program    for:0  id:0  if:0  model:0  record:0  return:0  train:0  while:0  {:0  $:0
+StmtList   for:1  id:1  if:1  model:1  record:1  return:1  train:1  while:1  {:1  }:2  $:2
+Stmt       for:6  id:3  if:4  model:8  record:10  return:7  train:9  while:5  {:11
+IdStmt     id:12
+IdRest     (:14  =:13  DOT:16  [:15
+CallRest   =:17  for:18  id:18  if:18  model:18  record:18  return:18  train:18  while:18  {:18  }:18  $:18
+FnBody     (:19  -:19  [:19  false:19  id:19  not:19  num:19  predict:19  str:19  true:19  {:20
+Block      {:21
+If         if:22
+ElsePart   else:23  for:24  id:24  if:24  model:24  record:24  return:24  train:24  while:24  {:24  }:24  $:24
+ElseBody   if:26  {:25
+While      while:27
+For        for:28
+Return     return:29
+Model      model:30
+Train      train:31
+SeedOpt    for:33  id:33  if:33  model:33  record:33  return:33  seed:32  train:33  while:33  {:33  }:33  $:33
+Record     record:34
+ArgList    (:35  ):36  -:35  [:35  ]:36  false:35  id:35  not:35  num:35  predict:35  str:35  true:35
+ArgTail    ):38  ,:37  ]:38
+Expr       (:39  -:39  [:39  false:39  id:39  not:39  num:39  predict:39  str:39  true:39
+PipeRest   ):41  ,:41  ::41  DOTDOT:41  PIPE:40  ]:41  alpha:41  epochs:41  for:41  id:41  if:41  model:41  record:41  return:41  seed:41  train:41  while:41  {:41  }:41  $:41
+CallOpt    !=:43  %:43  (:42  ):43  *:43  +:43  ,:43  -:43  /:43  //:43  ::43  <:43  <=:43  ==:43  >:43  >=:43  @:43  DOT:43  DOTDOT:43  PIPE:43  [:43  ]:43  alpha:43  and:43  epochs:43  for:43  id:43  if:43  model:43  or:43  record:43  return:43  seed:43  train:43  while:43  {:43  }:43  $:43
+Or         (:44  -:44  [:44  false:44  id:44  not:44  num:44  predict:44  str:44  true:44
+OrRest     ):46  ,:46  ::46  DOTDOT:46  PIPE:46  ]:46  alpha:46  epochs:46  for:46  id:46  if:46  model:46  or:45  record:46  return:46  seed:46  train:46  while:46  {:46  }:46  $:46
+And        (:47  -:47  [:47  false:47  id:47  not:47  num:47  predict:47  str:47  true:47
+AndRest    ):49  ,:49  ::49  DOTDOT:49  PIPE:49  ]:49  alpha:49  and:48  epochs:49  for:49  id:49  if:49  model:49  or:49  record:49  return:49  seed:49  train:49  while:49  {:49  }:49  $:49
+Not        (:51  -:51  [:51  false:51  id:51  not:50  num:51  predict:51  str:51  true:51
+Cmp        (:52  -:52  [:52  false:52  id:52  num:52  predict:52  str:52  true:52
+CmpRest    !=:53  ):54  ,:54  ::54  <:53  <=:53  ==:53  >:53  >=:53  DOTDOT:54  PIPE:54  ]:54  alpha:54  and:54  epochs:54  for:54  id:54  if:54  model:54  or:54  record:54  return:54  seed:54  train:54  while:54  {:54  }:54  $:54
+RelOp      !=:56  <:57  <=:59  ==:55  >:58  >=:60
+Add        (:61  -:61  [:61  false:61  id:61  num:61  predict:61  str:61  true:61
+AddRest    !=:64  ):64  +:62  ,:64  -:63  ::64  <:64  <=:64  ==:64  >:64  >=:64  DOTDOT:64  PIPE:64  ]:64  alpha:64  and:64  epochs:64  for:64  id:64  if:64  model:64  or:64  record:64  return:64  seed:64  train:64  while:64  {:64  }:64  $:64
+Mul        (:65  -:65  [:65  false:65  id:65  num:65  predict:65  str:65  true:65
+MulRest    !=:71  %:69  ):71  *:66  +:71  ,:71  -:71  /:67  //:68  ::71  <:71  <=:71  ==:71  >:71  >=:71  @:70  DOTDOT:71  PIPE:71  ]:71  alpha:71  and:71  epochs:71  for:71  id:71  if:71  model:71  or:71  record:71  return:71  seed:71  train:71  while:71  {:71  }:71  $:71
+Unary      (:74  -:72  [:74  false:74  id:74  num:74  predict:73  str:74  true:74
+Postfix    (:75  [:75  false:75  id:75  num:75  str:75  true:75
+PostRest   !=:78  %:78  ):78  *:78  +:78  ,:78  -:78  /:78  //:78  ::78  <:78  <=:78  ==:78  >:78  >=:78  @:78  DOT:77  DOTDOT:78  PIPE:78  [:76  ]:78  alpha:78  and:78  epochs:78  for:78  id:78  if:78  model:78  or:78  record:78  return:78  seed:78  train:78  while:78  {:78  }:78  $:78
+IndexList  (:79  -:79  ::79  [:79  false:79  id:79  not:79  num:79  predict:79  str:79  true:79
+IndexTail  ,:80  ]:81
+Index      (:82  -:82  ::83  [:82  false:82  id:82  not:82  num:82  predict:82  str:82  true:82
+SliceRest  ,:85  ::84  ]:85
+SliceEnd   (:86  ,:88  -:86  ::87  [:86  ]:88  false:86  id:86  not:86  num:86  predict:86  str:86  true:86
+StepOpt    ,:90  ::89  ]:90
+StepExpr   (:91  ,:92  -:91  [:91  ]:92  false:91  id:91  not:91  num:91  predict:91  str:91  true:91
+Primary    (:98  [:99  false:96  id:97  num:93  str:94  true:95
 
 Conflicts: 0
 
@@ -58,92 +59,95 @@ Conflicts: 0
   7  Stmt -> Return
   8  Stmt -> Model
   9  Stmt -> Train
- 10  Stmt -> Block
- 11  IdStmt -> id IdRest
- 12  IdRest -> = Expr
- 13  IdRest -> ( ArgList ) CallRest
- 14  IdRest -> [ IndexList ] = Expr
- 15  CallRest -> = FnBody
- 16  CallRest -> ε
- 17  FnBody -> Expr
- 18  FnBody -> Block
- 19  Block -> { StmtList }
- 20  If -> if Expr Block ElsePart
- 21  ElsePart -> else ElseBody
- 22  ElsePart -> ε
- 23  ElseBody -> Block
- 24  ElseBody -> If
- 25  While -> while Expr Block
- 26  For -> for id in Expr DOTDOT Expr Block
- 27  Return -> return Expr
- 28  Model -> model id = id ( ArgList )
- 29  Train -> train id on Expr , Expr epochs Expr alpha Expr SeedOpt
- 30  SeedOpt -> seed Expr
- 31  SeedOpt -> ε
- 32  ArgList -> Expr ArgTail
- 33  ArgList -> ε
- 34  ArgTail -> , Expr ArgTail
- 35  ArgTail -> ε
- 36  Expr -> Or PipeRest
- 37  PipeRest -> PIPE id CallOpt PipeRest
- 38  PipeRest -> ε
- 39  CallOpt -> ( ArgList )
- 40  CallOpt -> ε
- 41  Or -> And OrRest
- 42  OrRest -> or And OrRest
- 43  OrRest -> ε
- 44  And -> Not AndRest
- 45  AndRest -> and Not AndRest
- 46  AndRest -> ε
- 47  Not -> not Not
- 48  Not -> Cmp
- 49  Cmp -> Add CmpRest
- 50  CmpRest -> RelOp Add
- 51  CmpRest -> ε
- 52  RelOp -> ==
- 53  RelOp -> !=
- 54  RelOp -> <
- 55  RelOp -> >
- 56  RelOp -> <=
- 57  RelOp -> >=
- 58  Add -> Mul AddRest
- 59  AddRest -> + Mul AddRest
- 60  AddRest -> - Mul AddRest
- 61  AddRest -> ε
- 62  Mul -> Unary MulRest
- 63  MulRest -> * Unary MulRest
- 64  MulRest -> / Unary MulRest
- 65  MulRest -> // Unary MulRest
- 66  MulRest -> % Unary MulRest
- 67  MulRest -> @ Unary MulRest
- 68  MulRest -> ε
- 69  Unary -> - Unary
- 70  Unary -> predict id on Unary
- 71  Unary -> Postfix
- 72  Postfix -> Primary PostRest
- 73  PostRest -> [ IndexList ] PostRest
- 74  PostRest -> DOT id PostRest
- 75  PostRest -> ε
- 76  IndexList -> Index IndexTail
- 77  IndexTail -> , Index
- 78  IndexTail -> ε
- 79  Index -> Expr SliceRest
- 80  Index -> : SliceEnd
- 81  SliceRest -> : SliceEnd
- 82  SliceRest -> ε
- 83  SliceEnd -> Expr StepOpt
- 84  SliceEnd -> : StepExpr
- 85  SliceEnd -> ε
- 86  StepOpt -> : StepExpr
- 87  StepOpt -> ε
- 88  StepExpr -> Expr
- 89  StepExpr -> ε
- 90  Primary -> num
- 91  Primary -> str
- 92  Primary -> true
- 93  Primary -> false
- 94  Primary -> id CallOpt
- 95  Primary -> ( Expr )
- 96  Primary -> [ ArgList ]
+ 10  Stmt -> Record
+ 11  Stmt -> Block
+ 12  IdStmt -> id IdRest
+ 13  IdRest -> = Expr
+ 14  IdRest -> ( ArgList ) CallRest
+ 15  IdRest -> [ IndexList ] = Expr
+ 16  IdRest -> DOT id = Expr
+ 17  CallRest -> = FnBody
+ 18  CallRest -> ε
+ 19  FnBody -> Expr
+ 20  FnBody -> Block
+ 21  Block -> { StmtList }
+ 22  If -> if Expr Block ElsePart
+ 23  ElsePart -> else ElseBody
+ 24  ElsePart -> ε
+ 25  ElseBody -> Block
+ 26  ElseBody -> If
+ 27  While -> while Expr Block
+ 28  For -> for id in Expr DOTDOT Expr Block
+ 29  Return -> return Expr
+ 30  Model -> model id = id ( ArgList )
+ 31  Train -> train id on Expr , Expr epochs Expr alpha Expr SeedOpt
+ 32  SeedOpt -> seed Expr
+ 33  SeedOpt -> ε
+ 34  Record -> record id ( ArgList )
+ 35  ArgList -> Expr ArgTail
+ 36  ArgList -> ε
+ 37  ArgTail -> , Expr ArgTail
+ 38  ArgTail -> ε
+ 39  Expr -> Or PipeRest
+ 40  PipeRest -> PIPE id CallOpt PipeRest
+ 41  PipeRest -> ε
+ 42  CallOpt -> ( ArgList )
+ 43  CallOpt -> ε
+ 44  Or -> And OrRest
+ 45  OrRest -> or And OrRest
+ 46  OrRest -> ε
+ 47  And -> Not AndRest
+ 48  AndRest -> and Not AndRest
+ 49  AndRest -> ε
+ 50  Not -> not Not
+ 51  Not -> Cmp
+ 52  Cmp -> Add CmpRest
+ 53  CmpRest -> RelOp Add
+ 54  CmpRest -> ε
+ 55  RelOp -> ==
+ 56  RelOp -> !=
+ 57  RelOp -> <
+ 58  RelOp -> >
+ 59  RelOp -> <=
+ 60  RelOp -> >=
+ 61  Add -> Mul AddRest
+ 62  AddRest -> + Mul AddRest
+ 63  AddRest -> - Mul AddRest
+ 64  AddRest -> ε
+ 65  Mul -> Unary MulRest
+ 66  MulRest -> * Unary MulRest
+ 67  MulRest -> / Unary MulRest
+ 68  MulRest -> // Unary MulRest
+ 69  MulRest -> % Unary MulRest
+ 70  MulRest -> @ Unary MulRest
+ 71  MulRest -> ε
+ 72  Unary -> - Unary
+ 73  Unary -> predict id on Unary
+ 74  Unary -> Postfix
+ 75  Postfix -> Primary PostRest
+ 76  PostRest -> [ IndexList ] PostRest
+ 77  PostRest -> DOT id PostRest
+ 78  PostRest -> ε
+ 79  IndexList -> Index IndexTail
+ 80  IndexTail -> , Index
+ 81  IndexTail -> ε
+ 82  Index -> Expr SliceRest
+ 83  Index -> : SliceEnd
+ 84  SliceRest -> : SliceEnd
+ 85  SliceRest -> ε
+ 86  SliceEnd -> Expr StepOpt
+ 87  SliceEnd -> : StepExpr
+ 88  SliceEnd -> ε
+ 89  StepOpt -> : StepExpr
+ 90  StepOpt -> ε
+ 91  StepExpr -> Expr
+ 92  StepExpr -> ε
+ 93  Primary -> num
+ 94  Primary -> str
+ 95  Primary -> true
+ 96  Primary -> false
+ 97  Primary -> id CallOpt
+ 98  Primary -> ( Expr )
+ 99  Primary -> [ ArgList ]
 
-45 non-terminals, 47 terminals, 97 productions, 0 LL(1) conflicts
+46 non-terminals, 48 terminals, 100 productions, 0 LL(1) conflicts

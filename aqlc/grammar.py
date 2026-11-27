@@ -16,9 +16,9 @@ END = "$"
 GRAMMAR_TEXT = """
 Program   -> StmtList
 StmtList  -> Stmt StmtList | ε
-Stmt      -> IdStmt | If | While | For | Return | Model | Train | Block
+Stmt      -> IdStmt | If | While | For | Return | Model | Train | Record | Block
 IdStmt    -> id IdRest
-IdRest    -> = Expr | ( ArgList ) CallRest | [ IndexList ] = Expr
+IdRest    -> = Expr | ( ArgList ) CallRest | [ IndexList ] = Expr | DOT id = Expr
 CallRest  -> = FnBody | ε
 FnBody    -> Expr | Block
 Block     -> { StmtList }
@@ -31,6 +31,7 @@ Return    -> return Expr
 Model     -> model id = id ( ArgList )
 Train     -> train id on Expr , Expr epochs Expr alpha Expr SeedOpt
 SeedOpt   -> seed Expr | ε
+Record    -> record id ( ArgList )
 ArgList   -> Expr ArgTail | ε
 ArgTail   -> , Expr ArgTail | ε
 Expr      -> Or PipeRest

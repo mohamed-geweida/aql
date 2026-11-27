@@ -18,8 +18,11 @@ class Type:
     kind: str
     dims: tuple[int, ...] = ()      # vector: (n,), matrix: (r, c), model: (n,) features
     elem: "Type | None" = None      # list: the element type (UNKNOWN until something is added)
+    rname: str = ""                 # record: the record's name (its field types live in the analyzer)
 
     def __str__(self) -> str:
+        if self.kind == "record":
+            return self.rname
         if self.kind == "list":
             return f"list[{'?' if self.elem == UNKNOWN else self.elem}]"
         if self.kind == "vector" or self.kind == "model":
@@ -52,6 +55,10 @@ def model(n: int) -> Type:
 
 def list_of(elem: Type) -> Type:
     return Type("list", elem=elem)
+
+
+def record_type(name: str) -> Type:
+    return Type("record", rname=name)
 
 
 def has_unknown(t: Type) -> bool:

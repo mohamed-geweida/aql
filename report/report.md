@@ -89,7 +89,7 @@ Every token carries its line and column. A bad character or an unterminated stri
 
 ### 4.1 Grammar
 
-The grammar has 45 non-terminals, 47 terminals and 97 productions. It is stored once, as data, in `aqlc/grammar.py`:
+The grammar has 46 non-terminals, 48 terminals and 100 productions. It is stored once, as data, in `aqlc/grammar.py`:
 
 ```
   0  Program -> StmtList
@@ -102,95 +102,98 @@ The grammar has 45 non-terminals, 47 terminals and 97 productions. It is stored 
   7  Stmt -> Return
   8  Stmt -> Model
   9  Stmt -> Train
- 10  Stmt -> Block
- 11  IdStmt -> id IdRest
- 12  IdRest -> = Expr
- 13  IdRest -> ( ArgList ) CallRest
- 14  IdRest -> [ IndexList ] = Expr
- 15  CallRest -> = FnBody
- 16  CallRest -> ε
- 17  FnBody -> Expr
- 18  FnBody -> Block
- 19  Block -> { StmtList }
- 20  If -> if Expr Block ElsePart
- 21  ElsePart -> else ElseBody
- 22  ElsePart -> ε
- 23  ElseBody -> Block
- 24  ElseBody -> If
- 25  While -> while Expr Block
- 26  For -> for id in Expr DOTDOT Expr Block
- 27  Return -> return Expr
- 28  Model -> model id = id ( ArgList )
- 29  Train -> train id on Expr , Expr epochs Expr alpha Expr SeedOpt
- 30  SeedOpt -> seed Expr
- 31  SeedOpt -> ε
- 32  ArgList -> Expr ArgTail
- 33  ArgList -> ε
- 34  ArgTail -> , Expr ArgTail
- 35  ArgTail -> ε
- 36  Expr -> Or PipeRest
- 37  PipeRest -> PIPE id CallOpt PipeRest
- 38  PipeRest -> ε
- 39  CallOpt -> ( ArgList )
- 40  CallOpt -> ε
- 41  Or -> And OrRest
- 42  OrRest -> or And OrRest
- 43  OrRest -> ε
- 44  And -> Not AndRest
- 45  AndRest -> and Not AndRest
- 46  AndRest -> ε
- 47  Not -> not Not
- 48  Not -> Cmp
- 49  Cmp -> Add CmpRest
- 50  CmpRest -> RelOp Add
- 51  CmpRest -> ε
- 52  RelOp -> ==
- 53  RelOp -> !=
- 54  RelOp -> <
- 55  RelOp -> >
- 56  RelOp -> <=
- 57  RelOp -> >=
- 58  Add -> Mul AddRest
- 59  AddRest -> + Mul AddRest
- 60  AddRest -> - Mul AddRest
- 61  AddRest -> ε
- 62  Mul -> Unary MulRest
- 63  MulRest -> * Unary MulRest
- 64  MulRest -> / Unary MulRest
- 65  MulRest -> // Unary MulRest
- 66  MulRest -> % Unary MulRest
- 67  MulRest -> @ Unary MulRest
- 68  MulRest -> ε
- 69  Unary -> - Unary
- 70  Unary -> predict id on Unary
- 71  Unary -> Postfix
- 72  Postfix -> Primary PostRest
- 73  PostRest -> [ IndexList ] PostRest
- 74  PostRest -> DOT id PostRest
- 75  PostRest -> ε
- 76  IndexList -> Index IndexTail
- 77  IndexTail -> , Index
- 78  IndexTail -> ε
- 79  Index -> Expr SliceRest
- 80  Index -> : SliceEnd
- 81  SliceRest -> : SliceEnd
- 82  SliceRest -> ε
- 83  SliceEnd -> Expr StepOpt
- 84  SliceEnd -> : StepExpr
- 85  SliceEnd -> ε
- 86  StepOpt -> : StepExpr
- 87  StepOpt -> ε
- 88  StepExpr -> Expr
- 89  StepExpr -> ε
- 90  Primary -> num
- 91  Primary -> str
- 92  Primary -> true
- 93  Primary -> false
- 94  Primary -> id CallOpt
- 95  Primary -> ( Expr )
- 96  Primary -> [ ArgList ]
+ 10  Stmt -> Record
+ 11  Stmt -> Block
+ 12  IdStmt -> id IdRest
+ 13  IdRest -> = Expr
+ 14  IdRest -> ( ArgList ) CallRest
+ 15  IdRest -> [ IndexList ] = Expr
+ 16  IdRest -> DOT id = Expr
+ 17  CallRest -> = FnBody
+ 18  CallRest -> ε
+ 19  FnBody -> Expr
+ 20  FnBody -> Block
+ 21  Block -> { StmtList }
+ 22  If -> if Expr Block ElsePart
+ 23  ElsePart -> else ElseBody
+ 24  ElsePart -> ε
+ 25  ElseBody -> Block
+ 26  ElseBody -> If
+ 27  While -> while Expr Block
+ 28  For -> for id in Expr DOTDOT Expr Block
+ 29  Return -> return Expr
+ 30  Model -> model id = id ( ArgList )
+ 31  Train -> train id on Expr , Expr epochs Expr alpha Expr SeedOpt
+ 32  SeedOpt -> seed Expr
+ 33  SeedOpt -> ε
+ 34  Record -> record id ( ArgList )
+ 35  ArgList -> Expr ArgTail
+ 36  ArgList -> ε
+ 37  ArgTail -> , Expr ArgTail
+ 38  ArgTail -> ε
+ 39  Expr -> Or PipeRest
+ 40  PipeRest -> PIPE id CallOpt PipeRest
+ 41  PipeRest -> ε
+ 42  CallOpt -> ( ArgList )
+ 43  CallOpt -> ε
+ 44  Or -> And OrRest
+ 45  OrRest -> or And OrRest
+ 46  OrRest -> ε
+ 47  And -> Not AndRest
+ 48  AndRest -> and Not AndRest
+ 49  AndRest -> ε
+ 50  Not -> not Not
+ 51  Not -> Cmp
+ 52  Cmp -> Add CmpRest
+ 53  CmpRest -> RelOp Add
+ 54  CmpRest -> ε
+ 55  RelOp -> ==
+ 56  RelOp -> !=
+ 57  RelOp -> <
+ 58  RelOp -> >
+ 59  RelOp -> <=
+ 60  RelOp -> >=
+ 61  Add -> Mul AddRest
+ 62  AddRest -> + Mul AddRest
+ 63  AddRest -> - Mul AddRest
+ 64  AddRest -> ε
+ 65  Mul -> Unary MulRest
+ 66  MulRest -> * Unary MulRest
+ 67  MulRest -> / Unary MulRest
+ 68  MulRest -> // Unary MulRest
+ 69  MulRest -> % Unary MulRest
+ 70  MulRest -> @ Unary MulRest
+ 71  MulRest -> ε
+ 72  Unary -> - Unary
+ 73  Unary -> predict id on Unary
+ 74  Unary -> Postfix
+ 75  Postfix -> Primary PostRest
+ 76  PostRest -> [ IndexList ] PostRest
+ 77  PostRest -> DOT id PostRest
+ 78  PostRest -> ε
+ 79  IndexList -> Index IndexTail
+ 80  IndexTail -> , Index
+ 81  IndexTail -> ε
+ 82  Index -> Expr SliceRest
+ 83  Index -> : SliceEnd
+ 84  SliceRest -> : SliceEnd
+ 85  SliceRest -> ε
+ 86  SliceEnd -> Expr StepOpt
+ 87  SliceEnd -> : StepExpr
+ 88  SliceEnd -> ε
+ 89  StepOpt -> : StepExpr
+ 90  StepOpt -> ε
+ 91  StepExpr -> Expr
+ 92  StepExpr -> ε
+ 93  Primary -> num
+ 94  Primary -> str
+ 95  Primary -> true
+ 96  Primary -> false
+ 97  Primary -> id CallOpt
+ 98  Primary -> ( Expr )
+ 99  Primary -> [ ArgList ]
 
-45 non-terminals, 47 terminals, 97 productions, 0 LL(1) conflicts
+46 non-terminals, 48 terminals, 100 productions, 0 LL(1) conflicts
 ```
 
 ### 4.2 Removing left recursion and left factoring
@@ -301,43 +304,44 @@ Computed with the textbook fixed-point algorithms (`--first-follow`):
 
 | Non-terminal | FIRST | FOLLOW |
 |---|---|---|
-| Program | `for` `id` `if` `model` `return` `train` `while` `{` `ε` | `$` |
-| StmtList | `for` `id` `if` `model` `return` `train` `while` `{` `ε` | `}` `$` |
-| Stmt | `for` `id` `if` `model` `return` `train` `while` `{` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| IdStmt | `id` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| IdRest | `(` `=` `[` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| CallRest | `=` `ε` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| FnBody | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` `{` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| Block | `{` | `else` `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| If | `if` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| ElsePart | `else` `ε` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| ElseBody | `if` `{` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| While | `while` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| For | `for` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| Return | `return` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| Model | `model` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| Train | `train` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
-| SeedOpt | `seed` `ε` | `for` `id` `if` `model` `return` `train` `while` `{` `}` `$` |
+| Program | `for` `id` `if` `model` `record` `return` `train` `while` `{` `ε` | `$` |
+| StmtList | `for` `id` `if` `model` `record` `return` `train` `while` `{` `ε` | `}` `$` |
+| Stmt | `for` `id` `if` `model` `record` `return` `train` `while` `{` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| IdStmt | `id` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| IdRest | `(` `=` `DOT` `[` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| CallRest | `=` `ε` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| FnBody | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` `{` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| Block | `{` | `else` `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| If | `if` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| ElsePart | `else` `ε` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| ElseBody | `if` `{` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| While | `while` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| For | `for` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| Return | `return` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| Model | `model` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| Train | `train` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| SeedOpt | `seed` `ε` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| Record | `record` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
 | ArgList | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` `ε` | `)` `]` |
 | ArgTail | `,` `ε` | `)` `]` |
-| Expr | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `]` `alpha` `epochs` `for` `id` `if` `model` `return` `seed` `train` `while` `{` `}` `$` |
-| PipeRest | `PIPE` `ε` | `)` `,` `:` `DOTDOT` `]` `alpha` `epochs` `for` `id` `if` `model` `return` `seed` `train` `while` `{` `}` `$` |
-| CallOpt | `(` `ε` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOT` `DOTDOT` `PIPE` `[` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
-| Or | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `epochs` `for` `id` `if` `model` `return` `seed` `train` `while` `{` `}` `$` |
-| OrRest | `or` `ε` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `epochs` `for` `id` `if` `model` `return` `seed` `train` `while` `{` `}` `$` |
-| And | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
-| AndRest | `and` `ε` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
-| Not | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
-| Cmp | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
-| CmpRest | `!=` `<` `<=` `==` `>` `>=` `ε` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
+| Expr | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `]` `alpha` `epochs` `for` `id` `if` `model` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| PipeRest | `PIPE` `ε` | `)` `,` `:` `DOTDOT` `]` `alpha` `epochs` `for` `id` `if` `model` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| CallOpt | `(` `ε` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOT` `DOTDOT` `PIPE` `[` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Or | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `epochs` `for` `id` `if` `model` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| OrRest | `or` `ε` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `epochs` `for` `id` `if` `model` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| And | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| AndRest | `and` `ε` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Not | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Cmp | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| CmpRest | `!=` `<` `<=` `==` `>` `>=` `ε` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
 | RelOp | `!=` `<` `<=` `==` `>` `>=` | `(` `-` `[` `false` `id` `num` `predict` `str` `true` |
-| Add | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `!=` `)` `,` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
-| AddRest | `+` `-` `ε` | `!=` `)` `,` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
-| Mul | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `!=` `)` `+` `,` `-` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
-| MulRest | `%` `*` `/` `//` `@` `ε` | `!=` `)` `+` `,` `-` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
-| Unary | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
-| Postfix | `(` `[` `false` `id` `num` `str` `true` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
-| PostRest | `DOT` `[` `ε` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
+| Add | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `!=` `)` `,` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| AddRest | `+` `-` `ε` | `!=` `)` `,` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Mul | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `!=` `)` `+` `,` `-` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| MulRest | `%` `*` `/` `//` `@` `ε` | `!=` `)` `+` `,` `-` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Unary | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Postfix | `(` `[` `false` `id` `num` `str` `true` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| PostRest | `DOT` `[` `ε` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
 | IndexList | `(` `-` `:` `[` `false` `id` `not` `num` `predict` `str` `true` | `]` |
 | IndexTail | `,` `ε` | `]` |
 | Index | `(` `-` `:` `[` `false` `id` `not` `num` `predict` `str` `true` | `,` `]` |
@@ -345,7 +349,7 @@ Computed with the textbook fixed-point algorithms (`--first-follow`):
 | SliceEnd | `(` `-` `:` `[` `false` `id` `not` `num` `predict` `str` `true` `ε` | `,` `]` |
 | StepOpt | `:` `ε` | `,` `]` |
 | StepExpr | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` `ε` | `,` `]` |
-| Primary | `(` `[` `false` `id` `num` `str` `true` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOT` `DOTDOT` `PIPE` `[` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `return` `seed` `train` `while` `{` `}` `$` |
+| Primary | `(` `[` `false` `id` `num` `str` `true` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOT` `DOTDOT` `PIPE` `[` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
 
 ### 4.4 Predictive parsing table
 
@@ -354,18 +358,18 @@ Computed with the textbook fixed-point algorithms (`--first-follow`):
 ```
 LL(1) predictive parsing table M[A, a] (numbers = productions listed below)
 
-Program    for:0  id:0  if:0  model:0  return:0  train:0  while:0  {:0  $:0
-StmtList   for:1  id:1  if:1  model:1  return:1  train:1  while:1  {:1  }:2  $:2
-Stmt       for:6  id:3  if:4  model:8  return:7  train:9  while:5  {:10
-IdStmt     id:11
-IdRest     (:13  =:12  [:14
-CallRest   =:15  for:16  id:16  if:16  model:16  return:16  train:16  while:16  {:16  }:16  $:16
-FnBody     (:17  -:17  [:17  false:17  id:17  not:17  num:17  predict:17  str:17  true:17  {:18
-Block      {:19
-If         if:20
-ElsePart   else:21  for:22  id:22  if:22  model:22  return:22  train:22  while:22  {:22  }:22  $:22
-ElseBody   if:24  {:23
-While      while:25
+Program    for:0  id:0  if:0  model:0  record:0  return:0  train:0  while:0  {:0  $:0
+StmtList   for:1  id:1  if:1  model:1  record:1  return:1  train:1  while:1  {:1  }:2  $:2
+Stmt       for:6  id:3  if:4  model:8  record:10  return:7  train:9  while:5  {:11
+IdStmt     id:12
+IdRest     (:14  =:13  DOT:16  [:15
+CallRest   =:17  for:18  id:18  if:18  model:18  record:18  return:18  train:18  while:18  {:18  }:18  $:18
+FnBody     (:19  -:19  [:19  false:19  id:19  not:19  num:19  predict:19  str:19  true:19  {:20
+Block      {:21
+If         if:22
+ElsePart   else:23  for:24  id:24  if:24  model:24  record:24  return:24  train:24  while:24  {:24  }:24  $:24
+ElseBody   if:26  {:25
+While      while:27
 ```
 
 ### 4.5 Parsing the book example
@@ -613,11 +617,14 @@ LL(1) vs SLR(1): LL(1) decides which production to use *before* reading it (top-
 Symbol table for `fact.aql` (`--symbols`):
 
 ```
-scope builtins (parent: -): 8 symbols, 6/13 buckets used, longest chain 2
-  bucket  1: [mean : builtin ?]
+scope builtins (parent: -): 15 symbols, 9/13 buckets used, longest chain 3
+  bucket  0: [len : builtin ?]
+  bucket  1: [mean : builtin ?] -> [substr : builtin ?] -> [append : builtin ?]
+  bucket  2: [chr : builtin ?]
   bucket  6: [std : builtin ?] -> [normalize : builtin ?]
-  bucket  7: [sum : builtin ?]
+  bucket  7: [sum : builtin ?] -> [str : builtin ?] -> [list : builtin ?]
   bucket  8: [linear : builtin ?]
+  bucket  9: [pop : builtin ?]
   bucket 11: [minmax : builtin ?]
   bucket 12: [print : builtin ?] -> [dot : builtin ?]
 
@@ -669,7 +676,7 @@ function main
     putc(10)
     return
 
-runtime routines used: __div_zero, __fail, __print_big, __print_digits, __print_float, __print_frac, __print_int, __round6
+runtime routines used: __div_zero, __emit, __fail, __fmt_big, __fmt_digits, __fmt_float, __fmt_frac, __fmt_int, __print_float, __print_int, __round6
 ```
 
 With `-O1` (constant propagation and folding inside basic blocks, dead-code elimination, copy merging). Because `initial` and `rate` are known constants, the whole expression folds to `160.0`:
@@ -685,7 +692,7 @@ function main
     putc(10)
     return
 
-runtime routines used: __div_zero, __fail, __print_big, __print_digits, __print_float, __print_frac, __print_int, __round6
+runtime routines used: __div_zero, __emit, __fail, __fmt_big, __fmt_digits, __fmt_float, __fmt_frac, __fmt_int, __print_float, __print_int, __round6
 ```
 
 A program with loops and calls, `fact.aql` (`--tac`):
@@ -761,7 +768,7 @@ function fact(int)  params: n
     t5 = n * t4
     return t5
 
-runtime routines used: __div_zero, __fail, __print_big, __print_digits, __print_float, __print_frac, __print_int, __round6
+runtime routines used: __div_zero, __emit, __fail, __fmt_big, __fmt_digits, __fmt_float, __fmt_frac, __fmt_int, __print_float, __print_int, __round6
 ```
 
 ## 8. Back ends
@@ -812,7 +819,7 @@ Every module has unit tests (standard library `unittest`). The most important te
 
 | Test file | Tests |
 |---|---|
-| `tests/test_ast.py` | 9 |
+| `tests/test_ast.py` | 10 |
 | `tests/test_both_modes.py` | 3 |
 | `tests/test_cli.py` | 7 |
 | `tests/test_grammar.py` | 6 |
@@ -820,14 +827,14 @@ Every module has unit tests (standard library `unittest`). The most important te
 | `tests/test_ll1_parser.py` | 8 |
 | `tests/test_pe.py` | 1 |
 | `tests/test_regalloc.py` | 4 |
-| `tests/test_run.py` | 20 |
+| `tests/test_run.py` | 25 |
 | `tests/test_semantic.py` | 12 |
 | `tests/test_slr.py` | 6 |
 | `tests/test_symtab.py` | 5 |
 | `tests/test_x64_encoder.py` | 8 |
-| **total** | **101** |
+| **total** | **107** |
 
-Result of `python -m unittest discover -s tests`: Ran 101 tests in 20.627s OK
+Result of `python -m unittest discover -s tests`: Ran 107 tests in 24.438s OK
 
 (test methods; many of them loop over dozens of programs as sub-tests)
 
@@ -1088,11 +1095,14 @@ Program  @1:1
 **Symbol table** (`--symbols`)
 
 ```
-scope builtins (parent: -): 8 symbols, 6/13 buckets used, longest chain 2
-  bucket  1: [mean : builtin ?]
+scope builtins (parent: -): 15 symbols, 9/13 buckets used, longest chain 3
+  bucket  0: [len : builtin ?]
+  bucket  1: [mean : builtin ?] -> [substr : builtin ?] -> [append : builtin ?]
+  bucket  2: [chr : builtin ?]
   bucket  6: [std : builtin ?] -> [normalize : builtin ?]
-  bucket  7: [sum : builtin ?]
+  bucket  7: [sum : builtin ?] -> [str : builtin ?] -> [list : builtin ?]
   bucket  8: [linear : builtin ?]
+  bucket  9: [pop : builtin ?]
   bucket 11: [minmax : builtin ?]
   bucket 12: [print : builtin ?] -> [dot : builtin ?]
 
@@ -1118,7 +1128,7 @@ function main
     putc(10)
     return
 
-runtime routines used: __div_zero, __fail, __print_big, __print_digits, __print_float, __print_frac, __print_int, __round6
+runtime routines used: __div_zero, __emit, __fail, __fmt_big, __fmt_digits, __fmt_float, __fmt_frac, __fmt_int, __print_float, __print_int, __round6
 ```
 
 ```
@@ -1132,7 +1142,7 @@ function main
     putc(10)
     return
 
-runtime routines used: __div_zero, __fail, __print_big, __print_digits, __print_float, __print_frac, __print_int, __round6
+runtime routines used: __div_zero, __emit, __fail, __fmt_big, __fmt_digits, __fmt_float, __fmt_frac, __fmt_int, __print_float, __print_int, __round6
 ```
 
 **Interpreter** (`python aql.py run examples/phases.aql`)
