@@ -239,6 +239,9 @@ then retired. See SPEC §7 and §7a.
 - [x] `selfhost/optimize.aql` (-O1) and `selfhost/floats.aql` (exact float(text), repr(x), sqrt,
       float -> int with a small big-number library): `--tac` identical at -O0 and -O1, also on the
       compiler's own source; long float literals now print exactly like Python
-- [ ] `selfhost/x64.aql`, `pe.aql`
+- [x] `selfhost/x64.aql` (encoder, linear-scan register allocation, code generation, linked
+      rip addresses): `--asm` identical at -O0 and -O1 on every program and on the compiler's own
+      source (~190,000 listing lines); the sign bit of folded nan constants is tracked like Python
+- [ ] `selfhost/pe.aql` (headers, import table, writing the .exe)
 - [ ] Bootstrap: stage 0 builds `aqlc1.exe`; `aqlc1.exe` builds `aqlc2.exe`; outputs identical
 - [ ] `aql.exe` built by itself becomes the official compiler

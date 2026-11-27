@@ -788,6 +788,7 @@ index_of_spec(tg, spec) = {
 # ---------- printing (like format_tac) ----------
 
 untag(x) = {
+    if x == "#-nan" { return "nan" }
     if len(x) > 0 and x[0] == 35 { return substr(x, 1, len(x)) }
     return x
 }

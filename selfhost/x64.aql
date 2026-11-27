@@ -1,0 +1,1437 @@
+# x86-64 machine code, written in Aql (Phase 8e): a port of aqlc/x64_encoder.py (our assembler),
+# aqlc/regalloc.py (linear-scan register allocation) and aqlc/codegen_x64.py (TAC -> x86-64).
+#
+# The same instructions, in the same order, with the same bytes, so `aqlc --asm prog.aql` prints
+# exactly what `aql --asm prog.aql` prints. Instruction bytes are lists of ints (0..255). A
+# memory operand is an XMem; a register is just its number (RAX = 0 ... R15 = 15).
+# Needs every earlier selfhost library imported first.
+
+record XLine(off, n, text)                              # one line of the --asm listing
+record XAsm(code, labels, fix_pos, fix_names, rel_pos, rel_names, listing)
+record XMem(base, disp, index, scale, symbol)           # [base + index*scale + disp] or [rip + symbol]
+record XFn(cg, fn, prefix, regs, saved, slots, n_slots, frame, pending)
+record XCg(tg, a, n_labels, main_slots, fn_ids, max_frame)
+
+RAX = 0
+RCX = 1
+RDX = 2
+RBX = 3
+RSP = 4
+RBP = 5
+RSI = 6
+RDI = 7
+R8 = 8
+R9 = 9
+R10 = 10
+R11 = 11
+R12 = 12
+R13 = 13
+R14 = 14
+R15 = 15
+REG_NAMES = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
+BYTE_NAMES = ["al", "cl", "dl", "bl"]
+CC_NAMES = ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"]
+ALU_NAMES = ["add", "or", "and", "sub", "xor", "cmp"]
+ALU_OPCODES = ["01", "09", "21", "29", "31", "39"]
+ALU_DIGITS = ["0", "1", "4", "5", "6", "7"]
+SSE_NAMES = ["addsd", "mulsd", "subsd", "divsd", "sqrtsd"]
+SSE_OPCODES = ["0F58", "0F59", "0F5C", "0F5E", "0F51"]
+
+INT_MIN = -9223372036854775807 - 1
+HEAP_CELLS = 536870912                                  # 4 GB of 8-byte cells (like interpreter.py)
+HEAP_START = 16
+MAX_DEPTH = 100000
+BUF_SIZE = 4096
+PATH_MAX = 512
+IOBUF = 65536
+CHUNK = 2097152
+DATA_NAMES = ["stdout", "heap_next", "depth", "buf_len", "exit_code", "written", "committed", "got", "buf", "pathbuf", "iobuf"]
+DATA_SIZE = 70208                                       # 64 + BUF_SIZE + PATH_MAX + IOBUF
+MSG_NAMES = ["msg_oom", "msg_overflow"]
+IMPORTS = ["GetStdHandle", "WriteFile", "ExitProcess", "VirtualAlloc", "CreateFileA", "ReadFile", "CloseHandle", "GetCommandLineA"]
+IMAGE_BASE = 5368709120                                 # 0x140000000
+SECTION_ALIGN = 4096
+
+data_offset(k) = {                                      # offsets of the .data variables, like DATA
+    if k < 8 { return 8 * k }
+    if k == 8 { return 64 }
+    if k == 9 { return 64 + BUF_SIZE }
+    return 64 + BUF_SIZE + PATH_MAX
+}
+
+message(k) = {
+    nl = chr(10)
+    if k == 0 { return "runtime error: out of memory" + nl }
+    return "runtime error: stack overflow" + nl
+}
+
+# ---------- small helpers: a name -> int table, bytes, hex ----------
+
+map_put(ct, name, v) = {
+    h = slot_of(ct, name)
+    ks = ct.keys[h]
+    vs = ct.vals[h]
+    for i in 0..len(ks) {
+        if ks[i] == name {
+            vs[i] = v
+            return 0
+        }
+    }
+    append(ks, name)
+    append(vs, v)
+    return 0
+}
+
+map_has(ct, name) = index_of(ct.keys[slot_of(ct, name)], name) >= 0
+
+map_at(ct, name) = {
+    h = slot_of(ct, name)
+    return ct.vals[h][index_of(ct.keys[h], name)]
+}
+
+hx(text) = {                                            # "0F AF" -> 0x0FAF
+    v = 0
+    for i in 0..len(text) {
+        c = text[i]
+        if c >= 48 and c <= 57 { v = v * 16 + c - 48 }
+        if c >= 65 and c <= 70 { v = v * 16 + c - 55 }
+    }
+    return v
+}
+
+HEX_DIGITS = "0123456789ABCDEF"
+
+hex_text(v, width) = {                                  # v >= 0, at least `width` digits
+    out = ""
+    while v > 0 {
+        out = substr(HEX_DIGITS, band(v, 15), band(v, 15) + 1) + out
+        v = shr(v, 4)
+    }
+    while len(out) < width { out = "0" + out }
+    return out
+}
+
+le_bytes(xs, v, n) = {                                  # little-endian, n bytes
+    for i in 0..n { append(xs, band(shr(v, 8 * i), 255)) }
+}
+
+put_opcode(xs, opcode) = {                              # one byte, or two (0F xx)
+    if opcode > 255 { append(xs, shr(opcode, 8)) }
+    append(xs, band(opcode, 255))
+}
+
+fits32(n) = n >= -2147483648 and n < 2147483648
+
+reg_name(r) = REG_NAMES[r]
+
+mem(base, disp) = XMem(base, disp, -1, 1, "")
+mem_x(base, disp, index, scale) = XMem(base, disp, index, scale, "")
+rip(symbol) = XMem(-1, 0, -1, 1, symbol)
+
+mem_text(m) = {
+    if m.symbol != "" { return "[rip+" + m.symbol + "]" }
+    s = REG_NAMES[m.base]
+    if m.index >= 0 { s = s + "+" + REG_NAMES[m.index] + "*" + str(m.scale) }
+    if m.disp > 0 { s = s + "+" + str(m.disp) }
+    if m.disp < 0 { s = s + str(m.disp) }
+    return "[" + s + "]"
+}
+
+# ---------- the assembler (like class Asm) ----------
+
+new_asm() = {
+    code = no_limbs()
+    lines = list()
+    if false { append(lines, XLine(0, 0, "")) }
+    return XAsm(code, new_counter(4096), no_limbs(), empty_strs(), no_limbs(), empty_strs(), lines)
+}
+
+x_emit(a, data, text) = {
+    lines = a.listing
+    append(lines, XLine(len(a.code), len(data), text))
+    code = a.code
+    for i in 0..len(data) { append(code, data[i]) }
+}
+
+x_label(a, name) = {
+    z = map_put(a.labels, name, len(a.code))
+    lines = a.listing
+    append(lines, XLine(len(a.code), 0, name + ":"))
+}
+
+rex(xs, w, reg, index, base) = {                        # REX = 0100WRXB, left out when it is just 0x40
+    v = 64 + 4 * shr(reg, 3) + 2 * shr(index, 3) + shr(base, 3)
+    if w { v = v + 8 }
+    if v != 64 { append(xs, v) }
+}
+
+# an instruction with a ModRM byte, register operand (mod = 11); imm_size 0 or 4
+x_rm_reg(a, prefix, opcode, reg, r, w, text, imm, imm_size) = {
+    xs = no_limbs()
+    if prefix != 0 { append(xs, prefix) }
+    rex(xs, w, reg, 0, r)
+    put_opcode(xs, opcode)
+    append(xs, 192 + 8 * band(reg, 7) + band(r, 7))
+    le_bytes(xs, imm, imm_size)
+    x_emit(a, xs, text)
+    return 0
+}
+
+# the same with a memory operand (always a 32-bit displacement, or [rip + disp32])
+x_rm_mem(a, prefix, opcode, reg, m, w, text) = {
+    xs = no_limbs()
+    if prefix != 0 { append(xs, prefix) }
+    if m.symbol != "" {
+        rex(xs, w, reg, 0, 0)
+        put_opcode(xs, opcode)
+        append(xs, 8 * band(reg, 7) + 5)
+        start = len(a.code) + len(xs)
+        le_bytes(xs, 0, 4)
+        x_emit(a, xs, text)
+        rp = a.rel_pos
+        rn = a.rel_names
+        append(rp, start)
+        append(rn, m.symbol)
+        return 0
+    }
+    if m.index < 0 {
+        rex(xs, w, reg, 0, m.base)
+        put_opcode(xs, opcode)
+        if band(m.base, 7) == 4 {                       # rsp/r12 need a SIB byte
+            append(xs, 128 + 8 * band(reg, 7) + 4)
+            append(xs, 36)
+        } else {
+            append(xs, 128 + 8 * band(reg, 7) + band(m.base, 7))
+        }
+        le_bytes(xs, m.disp, 4)
+    } else {
+        bits = 0
+        if m.scale == 2 { bits = 1 }
+        if m.scale == 4 { bits = 2 }
+        if m.scale == 8 { bits = 3 }
+        sib = 64 * bits + 8 * band(m.index, 7) + band(m.base, 7)
+        rex(xs, w, reg, m.index, m.base)
+        put_opcode(xs, opcode)
+        if m.disp == 0 and band(m.base, 7) != 5 {
+            append(xs, 8 * band(reg, 7) + 4)
+            append(xs, sib)
+        } else {
+            append(xs, 128 + 8 * band(reg, 7) + 4)
+            append(xs, sib)
+            le_bytes(xs, m.disp, 4)
+        }
+    }
+    x_emit(a, xs, text)
+    return 0
+}
+
+x_rel32(a, opcode, target, text) = {
+    xs = no_limbs()
+    put_opcode(xs, opcode)
+    le_bytes(xs, 0, 4)
+    x_emit(a, xs, text)
+    fp = a.fix_pos
+    fnames = a.fix_names
+    append(fp, len(a.code) - 4)
+    append(fnames, target)
+    return 0
+}
+
+# patch label references: rel32 = target - address of the next instruction
+x_finish(a) = {
+    code = a.code
+    for i in 0..len(a.fix_pos) {
+        pos = a.fix_pos[i]
+        v = map_at(a.labels, a.fix_names[i]) - (pos + 4)
+        for k in 0..4 { code[pos + k] = band(shr(v, 8 * k), 255) }
+    }
+}
+
+# ---- integer instructions (64-bit) ----
+
+x_mov_rr(a, d, s) = x_rm_reg(a, 0, hx("89"), s, d, true, "mov " + reg_name(d) + ", " + reg_name(s), 0, 0)
+x_mov_rm(a, d, m) = x_rm_mem(a, 0, hx("8B"), d, m, true, "mov " + reg_name(d) + ", " + mem_text(m))
+x_mov_mr(a, m, s) = x_rm_mem(a, 0, hx("89"), s, m, true, "mov " + mem_text(m) + ", " + reg_name(s))
+
+x_mov_imm(a, d, v) = {
+    text = "mov " + reg_name(d) + ", " + str(v)
+    if fits32(v) {
+        x_rm_reg(a, 0, hx("C7"), 0, d, true, text, v, 4)
+    } else {
+        xs = no_limbs()
+        rex(xs, true, 0, 0, d)
+        append(xs, hx("B8") + band(d, 7))
+        le_bytes(xs, v, 8)
+        x_emit(a, xs, text)
+    }
+}
+
+x_alu(a, op, d, s) = {
+    k = index_of(ALU_NAMES, op)
+    x_rm_reg(a, 0, hx(ALU_OPCODES[k]), s, d, true, op + " " + reg_name(d) + ", " + reg_name(s), 0, 0)
+}
+
+x_alu_imm(a, op, d, v) = {
+    k = index_of(ALU_NAMES, op)
+    x_rm_reg(a, 0, hx("81"), hx(ALU_DIGITS[k]), d, true, op + " " + reg_name(d) + ", " + str(v), v, 4)
+}
+
+x_test(a, r1, r2) = x_rm_reg(a, 0, hx("85"), r2, r1, true, "test " + reg_name(r1) + ", " + reg_name(r2), 0, 0)
+x_imul(a, d, s) = x_rm_reg(a, 0, hx("0FAF"), d, s, true, "imul " + reg_name(d) + ", " + reg_name(s), 0, 0)
+
+x_cqo(a) = {
+    xs = no_limbs()
+    append(xs, hx("48"))
+    append(xs, hx("99"))
+    x_emit(a, xs, "cqo")
+}
+
+x_idiv(a, s) = x_rm_reg(a, 0, hx("F7"), 7, s, true, "idiv " + reg_name(s), 0, 0)
+
+x_shift_cl(a, op, d) = {                                # shl/sar d, cl
+    digit = 7
+    if op == "shl" { digit = 4 }
+    x_rm_reg(a, 0, hx("D3"), digit, d, true, op + " " + reg_name(d) + ", cl", 0, 0)
+}
+
+x_neg(a, d) = x_rm_reg(a, 0, hx("F7"), 3, d, true, "neg " + reg_name(d), 0, 0)
+x_lea(a, d, m) = x_rm_mem(a, 0, hx("8D"), d, m, true, "lea " + reg_name(d) + ", " + mem_text(m))
+
+x_setcc(a, cc, d) = x_rm_reg(a, 0, hx("0F90") + index_of(CC_NAMES, cc), 0, d, false, "set" + cc + " " + BYTE_NAMES[d], 0, 0)
+x_and8(a, d, s) = x_rm_reg(a, 0, hx("20"), s, d, false, "and " + BYTE_NAMES[d] + ", " + BYTE_NAMES[s], 0, 0)
+x_or8(a, d, s) = x_rm_reg(a, 0, hx("08"), s, d, false, "or " + BYTE_NAMES[d] + ", " + BYTE_NAMES[s], 0, 0)
+x_movzx8_r(a, d, s) = x_rm_reg(a, 0, hx("0FB6"), d, s, true, "movzx " + reg_name(d) + ", " + BYTE_NAMES[s], 0, 0)
+x_movzx8_m(a, d, m) = x_rm_mem(a, 0, hx("0FB6"), d, m, true, "movzx " + reg_name(d) + ", byte " + mem_text(m))
+x_store8(a, m, s) = x_rm_mem(a, 0, hx("88"), s, m, false, "mov byte " + mem_text(m) + ", " + BYTE_NAMES[s])
+
+x_push(a, r) = {
+    xs = no_limbs()
+    rex(xs, false, 0, 0, r)
+    append(xs, hx("50") + band(r, 7))
+    x_emit(a, xs, "push " + reg_name(r))
+}
+
+x_pop(a, r) = {
+    xs = no_limbs()
+    rex(xs, false, 0, 0, r)
+    append(xs, hx("58") + band(r, 7))
+    x_emit(a, xs, "pop " + reg_name(r))
+}
+
+x_ret(a) = {
+    xs = no_limbs()
+    append(xs, hx("C3"))
+    x_emit(a, xs, "ret")
+}
+
+x_jmp(a, target) = x_rel32(a, hx("E9"), target, "jmp " + target)
+x_jcc(a, cc, target) = x_rel32(a, hx("0F80") + index_of(CC_NAMES, cc), target, "j" + cc + " " + target)
+x_call(a, target) = x_rel32(a, hx("E8"), target, "call " + target)
+x_call_mem(a, m) = x_rm_mem(a, 0, hx("FF"), 2, m, false, "call qword " + mem_text(m))
+
+# ---- SSE2 (scalar doubles) ----
+
+x_movq_to_xmm(a, x, r) = x_rm_reg(a, hx("66"), hx("0F6E"), x, r, true, "movq xmm" + str(x) + ", " + reg_name(r), 0, 0)
+x_movq_from_xmm(a, r, x) = x_rm_reg(a, hx("66"), hx("0F7E"), x, r, true, "movq " + reg_name(r) + ", xmm" + str(x), 0, 0)
+
+x_sse(a, op, x, y) = {
+    k = index_of(SSE_NAMES, op)
+    x_rm_reg(a, hx("F2"), hx(SSE_OPCODES[k]), x, y, false, op + " xmm" + str(x) + ", xmm" + str(y), 0, 0)
+}
+
+x_cvtsi2sd(a, x, r) = x_rm_reg(a, hx("F2"), hx("0F2A"), x, r, true, "cvtsi2sd xmm" + str(x) + ", " + reg_name(r), 0, 0)
+x_cvttsd2si(a, r, x) = x_rm_reg(a, hx("F2"), hx("0F2C"), r, x, true, "cvttsd2si " + reg_name(r) + ", xmm" + str(x), 0, 0)
+x_ucomisd(a, x, y) = x_rm_reg(a, hx("66"), hx("0F2E"), x, y, false, "ucomisd xmm" + str(x) + ", xmm" + str(y), 0, 0)
+
+# ready-made pieces for the listing (the heap never frees, so each line is built in few steps)
+listing_tables(spaced) = {
+    out = empty_strs()
+    for b in 0..256 {
+        t = substr(HEX_DIGITS, shr(b, 4), shr(b, 4) + 1) + substr(HEX_DIGITS, band(b, 15), band(b, 15) + 1)
+        if spaced { t = " " + t }
+        append(out, t)
+    }
+    return out
+}
+
+spaces_table() = {
+    out = empty_strs()
+    t = ""
+    for i in 0..34 {
+        append(out, t)
+        t = t + " "
+    }
+    return out
+}
+
+HEX_PAIRS = listing_tables(false)                       # "00" .. "FF"
+SPACED_PAIRS = listing_tables(true)                     # " 00" .. " FF"
+SPACES = spaces_table()
+
+# an address as at least 8 hex digits (like f"{v:08X}"; ours are 9 digits)
+address_text(v) = {
+    t = HEX_PAIRS[band(shr(v, 24), 255)] + HEX_PAIRS[band(shr(v, 16), 255)] + HEX_PAIRS[band(shr(v, 8), 255)] + HEX_PAIRS[band(v, 255)]
+    if shr(v, 32) > 0 { t = hex_text(shr(v, 32), 1) + t }
+    return t
+}
+
+# address, bytes, instruction (code: the linked bytes); like format_listing
+print_listing(a, base, code) = {
+    for i in 0..len(a.listing) {
+        ln = a.listing[i]
+        if ln.n == 0 {
+            print(ln.text)
+        } else {
+            data = HEX_PAIRS[code[ln.off]]
+            for k in 1..ln.n { data = data + SPACED_PAIRS[code[ln.off + k]] }
+            if len(data) < 33 { data = data + SPACES[33 - len(data)] }
+            print("", "", address_text(base + ln.off), "", data, ln.text)   # print puts one space between
+        }
+    }
+}
+
+# ---------- linear-scan register allocation (like regalloc.py) ----------
+
+ALL_BITS = 4611686018427387903                          # 2^62 - 1: a bit set holds 62 names per int
+
+var_uses(ins) = {
+    out = empty_strs()
+    if ins.op != "label" and ins.op != "goto" and ins.op != "call" {
+        if ins.a1 != "" and not is_const(ins.a1) and ins.a1[0] != 64 { append(out, ins.a1) }
+        if ins.a2 != "" and not is_const(ins.a2) and ins.a2[0] != 64 { append(out, ins.a2) }
+    }
+    return out
+}
+
+var_def(ins) = {
+    if ins.op == "label" or ins.op == "goto" or ins.op == "iffalse" { return "" }
+    return ins.res
+}
+
+bits_new(n) = {
+    out = no_limbs()
+    for i in 0..n { append(out, 0) }
+    return out
+}
+
+bits_add(bs, k) = {
+    w = k // 62
+    bs[w] = bor(bs[w], shl(1, k % 62))
+}
+
+bits_has(bs, k) = band(bs[k // 62], shl(1, k % 62)) != 0
+
+record Intervals(names, first, last)
+
+live_intervals(fn) = {
+    blocks = basic_blocks(fn.code)
+    # number the variables
+    ids = new_counter(len(fn.code))
+    names = empty_strs()
+    for i in 0..len(fn.params) {
+        if not map_has(ids, fn.params[i]) {
+            z = map_put(ids, fn.params[i], len(names))
+            append(names, fn.params[i])
+        }
+    }
+    for i in 0..len(fn.code) {
+        us = var_uses(fn.code[i])
+        dn = var_def(fn.code[i])
+        if dn != "" { append(us, dn) }
+        for k in 0..len(us) {
+            if not map_has(ids, us[k]) {
+                z = map_put(ids, us[k], len(names))
+                append(names, us[k])
+            }
+        }
+    }
+    words = len(names) // 62 + 1
+    starts = no_limbs()
+    labels = new_counter(len(blocks))
+    pos = 0
+    for i in 0..len(blocks) {
+        append(starts, pos)
+        pos = pos + len(blocks[i])
+        if blocks[i][0].op == "label" { z = map_put(labels, blocks[i][0].res, i) }
+    }
+    succ = list()
+    use_b = list()
+    def_b = list()
+    live_in = list()
+    live_out = list()
+    for i in 0..len(blocks) {
+        b = blocks[i]
+        last = b[len(b) - 1]
+        nxt = no_limbs()
+        if last.op == "goto" {
+            append(nxt, map_at(labels, last.res))
+        } else if last.op == "iffalse" {
+            append(nxt, map_at(labels, last.res))
+            if i + 1 < len(blocks) { append(nxt, i + 1) }
+        } else if last.op != "return" and last.op != "exit" {
+            if i + 1 < len(blocks) { append(nxt, i + 1) }
+        }
+        append(succ, nxt)
+        u = bits_new(words)
+        d = bits_new(words)
+        for k in 0..len(b) {
+            us = var_uses(b[k])
+            for j in 0..len(us) {
+                v = map_at(ids, us[j])
+                if not bits_has(d, v) { bits_add(u, v) }
+            }
+            df = var_def(b[k])
+            if df != "" { bits_add(d, map_at(ids, df)) }
+        }
+        append(use_b, u)
+        append(def_b, d)
+        append(live_in, bits_new(words))
+        append(live_out, bits_new(words))
+    }
+    changed = true
+    while changed {
+        changed = false
+        i = len(blocks) - 1
+        while i >= 0 {
+            out = bits_new(words)
+            for k in 0..len(succ[i]) {
+                s = live_in[succ[i][k]]
+                for w in 0..words { out[w] = bor(out[w], s[w]) }
+            }
+            u = use_b[i]
+            d = def_b[i]
+            li = live_in[i]
+            lo = live_out[i]
+            for w in 0..words {
+                new_in = bor(u[w], band(out[w], bxor(d[w], ALL_BITS)))
+                if out[w] != lo[w] or new_in != li[w] {
+                    lo[w] = out[w]
+                    li[w] = new_in
+                    changed = true
+                }
+            }
+            i = i - 1
+        }
+    }
+    first = no_limbs()
+    last_at = no_limbs()
+    for i in 0..len(names) {
+        append(first, -1)
+        append(last_at, -1)
+    }
+    for i in 0..len(fn.params) { mark(first, last_at, map_at(ids, fn.params[i]), 0) }
+    for i in 0..len(blocks) {
+        b = blocks[i]
+        live = bits_new(words)
+        lo = live_out[i]
+        for w in 0..words { live[w] = lo[w] }
+        k = len(b) - 1
+        while k >= 0 {
+            p = starts[i] + k
+            for w in 0..words {
+                if live[w] != 0 {
+                    for j in 0..62 {
+                        if band(live[w], shl(1, j)) != 0 { mark(first, last_at, w * 62 + j, p) }
+                    }
+                }
+            }
+            df = var_def(b[k])
+            if df != "" {
+                v = map_at(ids, df)
+                mark(first, last_at, v, p)
+                live[v // 62] = band(live[v // 62], bxor(shl(1, v % 62), ALL_BITS))
+            }
+            us = var_uses(b[k])
+            for j in 0..len(us) {
+                v = map_at(ids, us[j])
+                mark(first, last_at, v, p)
+                bits_add(live, v)
+            }
+            k = k - 1
+        }
+    }
+    return Intervals(names, first, last_at)
+}
+
+mark(first, last_at, v, p) = {
+    if first[v] < 0 or p < first[v] { first[v] = p }
+    if last_at[v] < 0 or p > last_at[v] { last_at[v] = p }
+}
+
+# does interval i come before interval j: by start, end, then name (like sorting tuples)
+iv_before(iv, i, j) = {
+    if iv.first[i] != iv.first[j] { return iv.first[i] < iv.first[j] }
+    if iv.last[i] != iv.last[j] { return iv.last[i] < iv.last[j] }
+    return iv.names[i] < iv.names[j]
+}
+
+# the same order for the active list: (end, start, name)
+act_before(iv, i, j) = {
+    if iv.last[i] != iv.last[j] { return iv.last[i] < iv.last[j] }
+    if iv.first[i] != iv.first[j] { return iv.first[i] < iv.first[j] }
+    return iv.names[i] < iv.names[j]
+}
+
+sort_intervals(iv, xs) = {                              # merge sort of interval numbers
+    if len(xs) <= 1 { return xs }
+    mid = len(xs) // 2
+    left = no_limbs()
+    right = no_limbs()
+    for i in 0..len(xs) {
+        if i < mid { append(left, xs[i]) } else { append(right, xs[i]) }
+    }
+    left = sort_intervals(iv, left)
+    right = sort_intervals(iv, right)
+    out = no_limbs()
+    i = 0
+    j = 0
+    while i < len(left) or j < len(right) {
+        if j >= len(right) or (i < len(left) and iv_before(iv, left[i], right[j])) {
+            append(out, left[i])
+            i = i + 1
+        } else {
+            append(out, right[j])
+            j = j + 1
+        }
+    }
+    return out
+}
+
+insert_active(iv, active, k) = {                        # keep `active` sorted by (end, start, name)
+    out = no_limbs()
+    done = false
+    for i in 0..len(active) {
+        if not done and act_before(iv, k, active[i]) {
+            append(out, k)
+            done = true
+        }
+        append(out, active[i])
+    }
+    if not done { append(out, k) }
+    return out
+}
+
+# variable -> register (callee-saved RBX RSI RDI R12 R13) for as many variables as fit
+allocate(fn, exclude) = {
+    iv = live_intervals(fn)
+    order = no_limbs()
+    for i in 0..len(iv.names) {
+        if not map_has(exclude, iv.names[i]) { append(order, i) }
+    }
+    order = sort_intervals(iv, order)
+    free = no_limbs()
+    append(free, RBX)                                   # the pool, in this order
+    append(free, RSI)
+    append(free, RDI)
+    append(free, R12)
+    append(free, R13)
+    where = no_limbs()
+    for i in 0..len(iv.names) { append(where, -1) }
+    active = no_limbs()
+    for n in 0..len(order) {
+        x = order[n]
+        still = no_limbs()
+        for i in 0..len(active) {
+            if iv.last[active[i]] < iv.first[x] {
+                append(free, where[active[i]])
+            } else {
+                append(still, active[i])
+            }
+        }
+        active = still
+        if len(free) > 0 {
+            where[x] = free[0]
+            rest = no_limbs()
+            for i in 1..len(free) { append(rest, free[i]) }
+            free = rest
+            active = insert_active(iv, active, x)
+        } else {
+            longest = active[len(active) - 1]
+            if iv.last[longest] > iv.last[x] {          # steal the register of the longest interval
+                where[x] = where[longest]
+                where[longest] = -1
+                z = pop(active)
+                active = insert_active(iv, active, x)
+            }
+        }
+    }
+    regs = new_counter(len(iv.names))
+    for i in 0..len(iv.names) {
+        if where[i] >= 0 { z = map_put(regs, iv.names[i], where[i]) }
+    }
+    return regs
+}
+
+# ---------- code generation (like FunctionGen and CodeGen) ----------
+
+is_float_const(x) = {
+    if not is_const(x) { return false }
+    if x[0] == 35 { return true }
+    for i in 0..len(x) {
+        if x[i] == 46 or x[i] == 101 { return true }
+    }
+    return false
+}
+
+# the 64-bit pattern of a float constant (as a signed int, like struct "<q")
+float_bits(x) = {
+    if x == "#nan" { return 9221120237041090560 }       # 0x7FF8000000000000
+    if x == "#-nan" { return -2251799813685248 }        # 0xFFF8000000000000
+    v = fl_value(x)
+    sign = 0
+    if v < 0.0 or (v == 0.0 and 1.0 / v < 0.0) {
+        sign = INT_MIN
+        v = -v
+    }
+    if v == INF { return bor(sign, 9218868437227405312) }   # 0x7FF0000000000000
+    if v == 0.0 { return sign }
+    p = fl_split(v)
+    if p.m < TWO52 { return bor(sign, p.m) }            # subnormal
+    return bor(sign, bor(shl(p.e + 1075, 52), p.m - TWO52))
+}
+
+names_in(ins) = {
+    out = var_uses(ins)
+    d = var_def(ins)
+    if d != "" { append(out, d) }
+    return out
+}
+
+xf_slot(g, name) = {
+    if not map_has(g.slots, name) and not map_has(g.regs, name) {
+        g.n_slots = g.n_slots + 1
+        z = map_put(g.slots, name, -8 * g.n_slots)
+    }
+}
+
+new_xf(cg, fn, index, regs) = {
+    saved = no_limbs()
+    for r in 0..16 {
+        used = false
+        for h in 0..len(regs.vals) {
+            vs = regs.vals[h]
+            for k in 0..len(vs) { if vs[k] == r { used = true } }
+        }
+        if used { append(saved, r) }
+    }
+    pending = empty_strs()
+    g = XFn(cg, fn, str(index) + ".", regs, saved, new_counter(len(fn.code)), 0, 0, pending)
+    for i in 0..len(saved) { xf_slot(g, "%save" + str(saved[i])) }
+    for i in 0..len(fn.params) { xf_slot(g, fn.params[i]) }
+    max_stack_args = 0
+    for i in 0..len(fn.code) {
+        ins = fn.code[i]
+        xs = names_in(ins)
+        for k in 0..len(xs) { xf_slot(g, xs[k]) }
+        if ins.op == "call" and int_of(ins.a2) - 4 > max_stack_args { max_stack_args = int_of(ins.a2) - 4 }
+    }
+    size = 8 * g.n_slots + 32 + 8 * max_stack_args
+    g.frame = (size + 15) // 16 * 16
+    return g
+}
+
+xf_load(g, reg, x) = {
+    a = g.cg.a
+    if is_float_const(x) {
+        x_mov_imm(a, reg, float_bits(x))
+        ln = a.listing[len(a.listing) - 1]
+        ln.text = ln.text + "  ; " + untag(x)               # show the float value in --asm
+    } else if is_const(x) {
+        x_mov_imm(a, reg, int_of(x))
+    } else if x[0] == 64 {
+        x_mov_rm(a, reg, mem(R14, map_at(g.cg.main_slots, substr(x, 1, len(x)))))
+    } else if map_has(g.regs, x) {
+        if map_at(g.regs, x) != reg { x_mov_rr(a, reg, map_at(g.regs, x)) }
+    } else {
+        x_mov_rm(a, reg, mem(RBP, map_at(g.slots, x)))
+    }
+}
+
+xf_store(g, name, reg) = {
+    a = g.cg.a
+    if map_has(g.regs, name) {
+        if map_at(g.regs, name) != reg { x_mov_rr(a, map_at(g.regs, name), reg) }
+    } else {
+        x_mov_mr(a, mem(RBP, map_at(g.slots, name)), reg)
+    }
+}
+
+xf_fresh(g) = {
+    cg = g.cg
+    cg.n_labels = cg.n_labels + 1
+    return g.prefix + "_" + str(cg.n_labels)
+}
+
+arg_reg(i) = {                                          # integer arguments 1-4: RCX RDX R8 R9
+    if i == 0 { return RCX }
+    if i == 1 { return RDX }
+    return R8 + i - 2
+}
+
+xf_generate(g) = {
+    a = g.cg.a
+    fn = g.fn
+    x_label(a, "fn:" + fn.name)
+    x_push(a, RBP)
+    x_mov_rr(a, RBP, RSP)
+    remaining = g.frame
+    while remaining > 4096 {                            # touch each new stack page in order
+        x_alu_imm(a, "sub", RSP, 4096)
+        x_mov_mr(a, mem(RSP, 0), RAX)
+        remaining = remaining - 4096
+    }
+    x_alu_imm(a, "sub", RSP, remaining)
+    for i in 0..len(g.saved) {
+        r = g.saved[i]
+        x_mov_mr(a, mem(RBP, map_at(g.slots, "%save" + str(r))), r)
+    }
+    if fn.name == "main" { x_mov_rr(a, R14, RBP) }
+    for i in 0..len(fn.params) {
+        p = fn.params[i]
+        if i < 4 {
+            if fn.param_kinds[i] == "f" {
+                x_movq_from_xmm(a, RAX, i)
+                xf_store(g, p, RAX)
+            } else {
+                xf_store(g, p, arg_reg(i))
+            }
+        } else {
+            x_mov_rm(a, RAX, mem(RBP, 48 + 8 * (i - 4)))   # above return address + shadow space
+            xf_store(g, p, RAX)
+        }
+    }
+    if fn.name != "main" {
+        ok = xf_fresh(g)
+        x_mov_rm(a, RAX, rip("depth"))
+        x_alu_imm(a, "add", RAX, 1)
+        x_mov_mr(a, rip("depth"), RAX)
+        x_alu_imm(a, "cmp", RAX, MAX_DEPTH)
+        x_jcc(a, "le", ok)
+        x_call(a, "rt_overflow")
+        x_label(a, ok)
+    }
+    for i in 0..len(fn.code) { xf_instr(g, fn.code[i]) }
+}
+
+xf_epilogue(g) = {
+    a = g.cg.a
+    if g.fn.name != "main" {
+        x_mov_rm(a, RCX, rip("depth"))
+        x_alu_imm(a, "sub", RCX, 1)
+        x_mov_mr(a, rip("depth"), RCX)
+    }
+    for i in 0..len(g.saved) {
+        r = g.saved[i]
+        x_mov_rm(a, r, mem(RBP, map_at(g.slots, "%save" + str(r))))
+    }
+    x_mov_rr(a, RSP, RBP)
+    x_pop(a, RBP)
+    x_ret(a)
+}
+
+ICMP_OPS = ["i<", "i<=", "i>", "i>=", "i==", "i!="]
+ICMP_CC = ["l", "le", "g", "ge", "e", "ne"]
+FARITH_OPS = ["f+", "f-", "f*", "f/"]
+FARITH_SSE = ["addsd", "subsd", "mulsd", "divsd"]
+
+xf_instr(g, ins) = {
+    a = g.cg.a
+    op = ins.op
+    if op == "=" {
+        xf_load(g, RAX, ins.a1)
+        xf_store(g, ins.res, RAX)
+    } else if op == "i+" or op == "i-" or op == "i*" {
+        xf_load(g, RAX, ins.a1)
+        xf_load(g, RCX, ins.a2)
+        if op == "i*" {
+            x_imul(a, RAX, RCX)
+        } else if op == "i+" {
+            x_alu(a, "add", RAX, RCX)
+        } else {
+            x_alu(a, "sub", RAX, RCX)
+        }
+        xf_store(g, ins.res, RAX)
+    } else if op == "i//" or op == "i%" {
+        xf_floor_divide(g, ins)
+    } else if index_of(ICMP_OPS, op) >= 0 {
+        xf_load(g, RAX, ins.a1)
+        xf_load(g, RCX, ins.a2)
+        x_alu(a, "cmp", RAX, RCX)
+        x_setcc(a, ICMP_CC[index_of(ICMP_OPS, op)], RAX)
+        x_movzx8_r(a, RAX, RAX)
+        xf_store(g, ins.res, RAX)
+    } else if index_of(FARITH_OPS, op) >= 0 {
+        xf_load_floats(g, ins)
+        x_sse(a, FARITH_SSE[index_of(FARITH_OPS, op)], 0, 1)
+        x_movq_from_xmm(a, RAX, 0)
+        xf_store(g, ins.res, RAX)
+    } else if op == "f<" or op == "f<=" or op == "f>" or op == "f>=" or op == "f==" or op == "f!=" {
+        xf_float_compare(g, ins)
+    } else if op == "ineg" {
+        xf_load(g, RAX, ins.a1)
+        x_neg(a, RAX)
+        xf_store(g, ins.res, RAX)
+    } else if op == "not" {
+        xf_load(g, RAX, ins.a1)
+        x_alu_imm(a, "xor", RAX, 1)
+        xf_store(g, ins.res, RAX)
+    } else if op == "fneg" {                            # flip the sign bit
+        xf_load(g, RAX, ins.a1)
+        x_mov_imm(a, RCX, INT_MIN)
+        x_alu(a, "xor", RAX, RCX)
+        xf_store(g, ins.res, RAX)
+    } else if op == "itof" {
+        xf_load(g, RAX, ins.a1)
+        x_cvtsi2sd(a, 0, RAX)
+        x_movq_from_xmm(a, RAX, 0)
+        xf_store(g, ins.res, RAX)
+    } else if op == "ftoi" {
+        xf_load(g, RAX, ins.a1)
+        x_movq_to_xmm(a, 0, RAX)
+        x_cvttsd2si(a, RAX, 0)
+        xf_store(g, ins.res, RAX)
+    } else if op == "sqrt" {
+        xf_load(g, RAX, ins.a1)
+        x_movq_to_xmm(a, 0, RAX)
+        x_sse(a, "sqrtsd", 0, 0)
+        x_movq_from_xmm(a, RAX, 0)
+        xf_store(g, ins.res, RAX)
+    } else if op == "load" or op == "loadi" {
+        xf_load(g, RAX, ins.a1)
+        x_mov_rm(a, RAX, mem_x(R15, 0, RAX, 8))
+        xf_store(g, ins.res, RAX)
+    } else if op == "store" or op == "storei" {
+        xf_load(g, RAX, ins.a1)
+        xf_load(g, RCX, ins.a2)
+        x_mov_mr(a, mem_x(R15, 0, RAX, 8), RCX)
+    } else if op == "alloc" {                           # rt_alloc commits heap memory as needed
+        xf_load(g, RCX, ins.a1)
+        x_call(a, "rt_alloc")
+        xf_store(g, ins.res, RAX)
+    } else if op == "readf" or op == "cmdline" or op == "writef" {
+        if op != "cmdline" { xf_load(g, RCX, ins.a1) }
+        if op == "writef" { xf_load(g, RDX, ins.a2) }
+        x_call(a, "rt_" + op)
+        xf_store(g, ins.res, RAX)
+    } else if op == "ishl" or op == "ishr" {
+        xf_load(g, RAX, ins.a1)
+        xf_load(g, RCX, ins.a2)
+        if op == "ishl" {
+            x_shift_cl(a, "shl", RAX)
+        } else {
+            x_shift_cl(a, "sar", RAX)
+        }
+        xf_store(g, ins.res, RAX)
+    } else if op == "iand" or op == "ior" or op == "ixor" {
+        xf_load(g, RAX, ins.a1)
+        xf_load(g, RCX, ins.a2)
+        x_alu(a, substr(op, 1, len(op)), RAX, RCX)
+        xf_store(g, ins.res, RAX)
+    } else if op == "putc" {
+        xf_load(g, RCX, ins.a1)
+        x_call(a, "rt_putc")
+    } else if op == "exit" {
+        xf_load(g, RCX, ins.a1)
+        x_call(a, "rt_exit")
+    } else if op == "label" {
+        x_label(a, g.prefix + ins.res)
+    } else if op == "goto" {
+        x_jmp(a, g.prefix + ins.res)
+    } else if op == "iffalse" {
+        xf_load(g, RAX, ins.a1)
+        x_test(a, RAX, RAX)
+        x_jcc(a, "e", g.prefix + ins.res)
+    } else if op == "param" {
+        pending = g.pending
+        append(pending, ins.a1)
+    } else if op == "call" {
+        xf_call(g, ins)
+    } else {                                            # return
+        if ins.a1 != "" {
+            xf_load(g, RAX, ins.a1)
+            if g.fn.ret_kind == "f" { x_movq_to_xmm(a, 0, RAX) }
+        }
+        xf_epilogue(g)
+    }
+}
+
+xf_load_floats(g, ins) = {
+    xf_load(g, RAX, ins.a1)
+    xf_load(g, RCX, ins.a2)
+    x_movq_to_xmm(g.cg.a, 0, RAX)
+    x_movq_to_xmm(g.cg.a, 1, RCX)
+}
+
+# ucomisd sets ZF/PF/CF; "unordered" (a nan) sets all three, so every test below is false for
+# nan except !=, like Python
+xf_float_compare(g, ins) = {
+    a = g.cg.a
+    op = ins.op
+    xf_load_floats(g, ins)
+    if op == "f<" or op == "f<=" {
+        x_ucomisd(a, 1, 0)                              # b vs a: a < b  <=>  b above a
+        if op == "f<" { x_setcc(a, "a", RAX) } else { x_setcc(a, "ae", RAX) }
+    } else if op == "f>" or op == "f>=" {
+        x_ucomisd(a, 0, 1)
+        if op == "f>" { x_setcc(a, "a", RAX) } else { x_setcc(a, "ae", RAX) }
+    } else if op == "f==" {
+        x_ucomisd(a, 0, 1)
+        x_setcc(a, "e", RAX)
+        x_setcc(a, "np", RCX)
+        x_and8(a, RAX, RCX)
+    } else {
+        x_ucomisd(a, 0, 1)
+        x_setcc(a, "ne", RAX)
+        x_setcc(a, "p", RCX)
+        x_or8(a, RAX, RCX)
+    }
+    x_movzx8_r(a, RAX, RAX)
+    xf_store(g, ins.res, RAX)
+}
+
+# idiv rounds toward zero; Aql rounds toward minus infinity. x // -1 is done with neg, because
+# idiv faults on minimum-int / -1.
+xf_floor_divide(g, ins) = {
+    a = g.cg.a
+    is_div = ins.op == "i//"
+    normal = xf_fresh(g)
+    fixed = xf_fresh(g)
+    done = xf_fresh(g)
+    xf_load(g, RAX, ins.a1)
+    xf_load(g, RCX, ins.a2)
+    x_alu_imm(a, "cmp", RCX, -1)
+    x_jcc(a, "ne", normal)
+    if is_div { x_neg(a, RAX) } else { x_mov_imm(a, RAX, 0) }
+    x_jmp(a, done)
+    x_label(a, normal)
+    x_cqo(a)
+    x_idiv(a, RCX)                                      # rax = quotient, rdx = remainder
+    x_test(a, RDX, RDX)
+    x_jcc(a, "e", fixed)
+    x_mov_rr(a, R8, RDX)
+    x_alu(a, "xor", R8, RCX)                            # remainder and divisor signs differ?
+    x_jcc(a, "ns", fixed)
+    if is_div { x_alu_imm(a, "sub", RAX, 1) } else { x_alu(a, "add", RDX, RCX) }
+    x_label(a, fixed)
+    if not is_div { x_mov_rr(a, RAX, RDX) }
+    x_label(a, done)
+    xf_store(g, ins.res, RAX)
+}
+
+xf_call(g, ins) = {
+    a = g.cg.a
+    callee = g.cg.tg.fns[map_at(g.cg.fn_ids, ins.a1)]
+    n = int_of(ins.a2)
+    pending = g.pending
+    first = len(pending) - n
+    vals = empty_strs()
+    for i in first..len(pending) { append(vals, pending[i]) }
+    for i in 0..n { z = pop(pending) }
+    for i in 0..len(vals) {
+        if i < len(callee.param_kinds) {
+            if i < 4 {
+                if callee.param_kinds[i] == "f" {
+                    xf_load(g, RAX, vals[i])
+                    x_movq_to_xmm(a, i, RAX)
+                } else {
+                    xf_load(g, arg_reg(i), vals[i])
+                }
+            } else {
+                xf_load(g, RAX, vals[i])
+                x_mov_mr(a, mem(RSP, 32 + 8 * (i - 4)), RAX)
+            }
+        }
+    }
+    x_call(a, "fn:" + callee.name)
+    if ins.res != "" {
+        if callee.ret_kind == "f" { x_movq_from_xmm(a, RAX, 0) }
+        xf_store(g, ins.res, RAX)
+    }
+}
+
+# the whole program: start-up code, support routines, every function; then labels are patched
+x64_generate(tg) = {
+    a = new_asm()
+    fn_ids = new_counter(len(tg.fns))
+    for i in 0..len(tg.fns) { z = map_put(fn_ids, tg.fns[i].name, i) }
+    cg = XCg(tg, a, 0, new_counter(16), fn_ids, 0)
+    startup(cg)
+    support_routines(cg)
+    # globals that functions read (as @name) must stay in main's stack slots
+    globals_read = new_counter(256)
+    for f in 0..len(tg.fns) {
+        code = tg.fns[f].code
+        for i in 0..len(code) {
+            ins = code[i]
+            if len(ins.a1) > 0 and ins.a1[0] == 64 { z = map_put(globals_read, substr(ins.a1, 1, len(ins.a1)), 1) }
+            if len(ins.a2) > 0 and ins.a2[0] == 64 { z = map_put(globals_read, substr(ins.a2, 1, len(ins.a2)), 1) }
+        }
+    }
+    nothing = new_counter(16)
+    gens = list()
+    for f in 0..len(tg.fns) {
+        fn = tg.fns[f]
+        exclude = nothing
+        if fn.name == "main" { exclude = globals_read }
+        append(gens, new_xf(cg, fn, f, allocate(fn, exclude)))
+    }
+    cg.main_slots = gens[0].slots
+    for i in 0..len(gens) {
+        if gens[i].frame > cg.max_frame { cg.max_frame = gens[i].frame }
+    }
+    for i in 0..len(gens) { xf_generate(gens[i]) }
+    x_finish(a)
+    return cg
+}
+
+stack_arg(a, offset, value) = {
+    x_mov_imm(a, RAX, value)
+    x_mov_mr(a, mem(RSP, offset), RAX)
+}
+
+startup(cg) = {
+    a = cg.a
+    x_label(a, "start")
+    x_alu_imm(a, "sub", RSP, 40)                        # shadow space; aligns RSP to 16
+    x_mov_imm(a, RCX, -11)                              # STD_OUTPUT_HANDLE
+    x_call_mem(a, rip("GetStdHandle"))
+    x_mov_mr(a, rip("stdout"), RAX)
+    x_mov_imm(a, RCX, 0)                                # VirtualAlloc(NULL, 4 GB, MEM_RESERVE, RW)
+    x_mov_imm(a, RDX, HEAP_CELLS * 8)
+    x_mov_imm(a, R8, hx("2000"))
+    x_mov_imm(a, R9, 4)
+    x_call_mem(a, rip("VirtualAlloc"))
+    x_mov_rr(a, R15, RAX)
+    x_mov_imm(a, RAX, HEAP_START)
+    x_mov_mr(a, rip("heap_next"), RAX)
+    x_call(a, "fn:main")
+    x_mov_imm(a, RCX, 0)
+    x_call(a, "rt_exit")
+}
+
+support_routines(cg) = {
+    a = cg.a
+    heap_routines(cg)
+    file_routines(cg)
+    x_label(a, "rt_flush")                              # WriteFile(stdout, buf, len, &written, NULL)
+    x_alu_imm(a, "sub", RSP, 56)
+    x_mov_rm(a, RCX, rip("stdout"))
+    x_lea(a, RDX, rip("buf"))
+    x_mov_rm(a, R8, rip("buf_len"))
+    x_lea(a, R9, rip("written"))
+    x_mov_imm(a, RAX, 0)
+    x_mov_mr(a, mem(RSP, 32), RAX)
+    x_call_mem(a, rip("WriteFile"))
+    x_mov_imm(a, RAX, 0)
+    x_mov_mr(a, rip("buf_len"), RAX)
+    x_alu_imm(a, "add", RSP, 56)
+    x_ret(a)
+
+    x_label(a, "rt_putc")                               # buf[buf_len++] = cl; flush when full
+    x_mov_rm(a, RAX, rip("buf_len"))
+    x_lea(a, RDX, rip("buf"))
+    x_store8(a, mem_x(RDX, 0, RAX, 1), RCX)
+    x_alu_imm(a, "add", RAX, 1)
+    x_mov_mr(a, rip("buf_len"), RAX)
+    x_alu_imm(a, "cmp", RAX, BUF_SIZE)
+    x_jcc(a, "l", "rt_putc_done")
+    x_alu_imm(a, "sub", RSP, 8)
+    x_call(a, "rt_flush")
+    x_alu_imm(a, "add", RSP, 8)
+    x_label(a, "rt_putc_done")
+    x_ret(a)
+
+    x_label(a, "rt_exit")                               # flush, then ExitProcess(rcx)
+    x_mov_mr(a, rip("exit_code"), RCX)
+    x_alu_imm(a, "sub", RSP, 40)
+    x_call(a, "rt_flush")
+    x_mov_rm(a, RCX, rip("exit_code"))
+    x_call_mem(a, rip("ExitProcess"))
+
+    for k in 0..2 {
+        if k == 0 { x_label(a, "rt_oom") } else { x_label(a, "rt_overflow") }
+        x_lea(a, R12, rip(MSG_NAMES[k]))
+        x_mov_imm(a, R13, len(message(k)))
+        x_jmp(a, "rt_fatal")
+    }
+    x_label(a, "rt_fatal")                              # print [r12 .. r12+r13), exit 1
+    x_alu_imm(a, "sub", RSP, 40)
+    x_label(a, "rt_fatal_loop")
+    x_movzx8_m(a, RCX, mem(R12, 0))
+    x_call(a, "rt_putc")
+    x_alu_imm(a, "add", R12, 1)
+    x_alu_imm(a, "sub", R13, 1)
+    x_jcc(a, "ne", "rt_fatal_loop")
+    x_mov_imm(a, RCX, 1)
+    x_call(a, "rt_exit")
+}
+
+# rt_alloc: rcx = cells wanted -> rax = address (cell number); commits the heap in CHUNK steps
+heap_routines(cg) = {
+    a = cg.a
+    x_label(a, "rt_alloc")
+    x_alu_imm(a, "sub", RSP, 56)
+    x_mov_rm(a, RAX, rip("heap_next"))
+    x_mov_rr(a, RDX, RAX)
+    x_alu(a, "add", RDX, RCX)                           # rdx = new end
+    x_alu_imm(a, "cmp", RDX, HEAP_CELLS)
+    x_jcc(a, "le", "rt_alloc_fits")
+    x_call(a, "rt_oom")
+    x_label(a, "rt_alloc_fits")
+    x_mov_rm(a, R8, rip("committed"))
+    x_alu(a, "cmp", RDX, R8)
+    x_jcc(a, "le", "rt_alloc_done")
+    x_mov_mr(a, mem(RSP, 32), RAX)
+    x_mov_mr(a, mem(RSP, 40), RDX)
+    x_mov_rr(a, R8, RDX)                                # new committed = round up to a chunk
+    x_alu_imm(a, "add", R8, CHUNK - 1)
+    x_alu_imm(a, "and", R8, -CHUNK)
+    x_mov_mr(a, mem(RSP, 48), R8)
+    x_mov_rm(a, R9, rip("committed"))
+    x_lea(a, RCX, mem_x(R15, 0, R9, 8))                 # VirtualAlloc(base + committed*8, bytes, COMMIT, RW)
+    x_mov_rr(a, RDX, R8)
+    x_alu(a, "sub", RDX, R9)
+    for i in 0..3 { x_alu(a, "add", RDX, RDX) }         # cells -> bytes (x 8)
+    x_mov_imm(a, R8, hx("1000"))
+    x_mov_imm(a, R9, 4)
+    x_call_mem(a, rip("VirtualAlloc"))
+    x_test(a, RAX, RAX)
+    x_jcc(a, "ne", "rt_alloc_committed")
+    x_call(a, "rt_oom")
+    x_label(a, "rt_alloc_committed")
+    x_mov_rm(a, RAX, mem(RSP, 48))
+    x_mov_mr(a, rip("committed"), RAX)
+    x_mov_rm(a, RAX, mem(RSP, 32))
+    x_mov_rm(a, RDX, mem(RSP, 40))
+    x_label(a, "rt_alloc_done")
+    x_mov_mr(a, rip("heap_next"), RDX)
+    x_alu_imm(a, "add", RSP, 56)
+    x_ret(a)
+}
+
+# rt_path, rt_readf, rt_writef, rt_cmdline (kernel32 CreateFileA, ReadFile, WriteFile,
+# CloseHandle, GetCommandLineA); bytes are copied between heap cells and .data buffers
+file_routines(cg) = {
+    a = cg.a
+    # rt_path: rcx = Aql string -> pathbuf (zero-terminated); rax = 0, or -1 if too long
+    x_label(a, "rt_path")
+    x_mov_rm(a, RDX, mem_x(R15, 0, RCX, 8))
+    x_alu_imm(a, "cmp", RDX, PATH_MAX - 1)
+    x_jcc(a, "g", "rt_path_long")
+    x_lea(a, R8, rip("pathbuf"))
+    x_mov_imm(a, R9, 0)
+    x_label(a, "rt_path_loop")
+    x_alu(a, "cmp", R9, RDX)
+    x_jcc(a, "ge", "rt_path_end")
+    x_lea(a, R10, mem_x(RCX, 0, R9, 1))
+    x_mov_rm(a, RAX, mem_x(R15, 8, R10, 8))
+    x_store8(a, mem_x(R8, 0, R9, 1), RAX)
+    x_alu_imm(a, "add", R9, 1)
+    x_jmp(a, "rt_path_loop")
+    x_label(a, "rt_path_end")
+    x_mov_imm(a, RAX, 0)
+    x_store8(a, mem_x(R8, 0, RDX, 1), RAX)
+    x_ret(a)
+    x_label(a, "rt_path_long")
+    x_mov_imm(a, RAX, -1)
+    x_ret(a)
+
+    # rt_readf: rcx = path -> rax = new string with the file's bytes, or -1
+    x_label(a, "rt_readf")
+    x_alu_imm(a, "sub", RSP, 88)
+    x_call(a, "rt_path")
+    x_alu_imm(a, "cmp", RAX, 0)
+    x_jcc(a, "l", "rt_readf_fail")
+    x_lea(a, RCX, rip("pathbuf"))
+    x_mov_imm(a, RDX, hx("80000000"))                   # GENERIC_READ
+    x_mov_imm(a, R8, 1)                                 # FILE_SHARE_READ
+    x_mov_imm(a, R9, 0)
+    stack_arg(a, 32, 3)                                 # OPEN_EXISTING
+    stack_arg(a, 40, hx("80"))                          # FILE_ATTRIBUTE_NORMAL
+    stack_arg(a, 48, 0)
+    x_call_mem(a, rip("CreateFileA"))
+    x_alu_imm(a, "cmp", RAX, -1)
+    x_jcc(a, "e", "rt_readf_fail")
+    x_mov_mr(a, mem(RSP, 56), RAX)
+    x_mov_imm(a, RCX, 1)
+    x_call(a, "rt_alloc")
+    x_mov_mr(a, mem(RSP, 64), RAX)
+    stack_arg(a, 72, 0)
+    x_label(a, "rt_readf_loop")
+    x_mov_rm(a, RCX, mem(RSP, 56))                      # ReadFile(h, iobuf, IOBUF, &got, NULL)
+    x_lea(a, RDX, rip("iobuf"))
+    x_mov_imm(a, R8, IOBUF)
+    x_lea(a, R9, rip("got"))
+    stack_arg(a, 32, 0)
+    x_call_mem(a, rip("ReadFile"))
+    x_test(a, RAX, RAX)
+    x_jcc(a, "e", "rt_readf_done")
+    x_mov_rm(a, RCX, rip("got"))
+    x_test(a, RCX, RCX)
+    x_jcc(a, "e", "rt_readf_done")
+    x_call(a, "rt_alloc")
+    x_mov_rm(a, RCX, rip("got"))
+    x_lea(a, RDX, rip("iobuf"))
+    x_mov_imm(a, R8, 0)
+    x_label(a, "rt_readf_copy")
+    x_alu(a, "cmp", R8, RCX)
+    x_jcc(a, "ge", "rt_readf_copied")
+    x_movzx8_m(a, R9, mem_x(RDX, 0, R8, 1))
+    x_lea(a, R10, mem_x(RAX, 0, R8, 1))
+    x_mov_mr(a, mem_x(R15, 0, R10, 8), R9)
+    x_alu_imm(a, "add", R8, 1)
+    x_jmp(a, "rt_readf_copy")
+    x_label(a, "rt_readf_copied")
+    x_mov_rm(a, R8, mem(RSP, 72))
+    x_alu(a, "add", R8, RCX)
+    x_mov_mr(a, mem(RSP, 72), R8)
+    x_jmp(a, "rt_readf_loop")
+    x_label(a, "rt_readf_done")
+    x_mov_rm(a, RCX, mem(RSP, 56))
+    x_call_mem(a, rip("CloseHandle"))
+    x_mov_rm(a, RAX, mem(RSP, 64))
+    x_mov_rm(a, RCX, mem(RSP, 72))
+    x_mov_mr(a, mem_x(R15, 0, RAX, 8), RCX)
+    x_alu_imm(a, "add", RSP, 88)
+    x_ret(a)
+    x_label(a, "rt_readf_fail")
+    x_mov_imm(a, RAX, -1)
+    x_alu_imm(a, "add", RSP, 88)
+    x_ret(a)
+
+    # rt_writef: rcx = path, rdx = string -> rax = 0, or -1
+    x_label(a, "rt_writef")
+    x_alu_imm(a, "sub", RSP, 88)
+    x_mov_mr(a, mem(RSP, 64), RDX)
+    x_call(a, "rt_path")
+    x_alu_imm(a, "cmp", RAX, 0)
+    x_jcc(a, "l", "rt_writef_fail")
+    x_lea(a, RCX, rip("pathbuf"))
+    x_mov_imm(a, RDX, hx("40000000"))                   # GENERIC_WRITE
+    x_mov_imm(a, R8, 0)
+    x_mov_imm(a, R9, 0)
+    stack_arg(a, 32, 2)                                 # CREATE_ALWAYS
+    stack_arg(a, 40, hx("80"))
+    stack_arg(a, 48, 0)
+    x_call_mem(a, rip("CreateFileA"))
+    x_alu_imm(a, "cmp", RAX, -1)
+    x_jcc(a, "e", "rt_writef_fail")
+    x_mov_mr(a, mem(RSP, 56), RAX)
+    stack_arg(a, 72, 0)
+    x_label(a, "rt_writef_loop")
+    x_mov_rm(a, RAX, mem(RSP, 64))
+    x_mov_rm(a, RCX, mem_x(R15, 0, RAX, 8))
+    x_mov_rm(a, RDX, mem(RSP, 72))
+    x_alu(a, "sub", RCX, RDX)                           # bytes left
+    x_jcc(a, "le", "rt_writef_done")
+    x_alu_imm(a, "cmp", RCX, IOBUF)
+    x_jcc(a, "le", "rt_writef_k")
+    x_mov_imm(a, RCX, IOBUF)
+    x_label(a, "rt_writef_k")
+    x_mov_mr(a, mem(RSP, 80), RCX)
+    x_mov_rm(a, R11, mem(RSP, 64))
+    x_alu(a, "add", R11, RDX)
+    x_lea(a, R8, rip("iobuf"))
+    x_mov_imm(a, R9, 0)
+    x_label(a, "rt_writef_copy")
+    x_alu(a, "cmp", R9, RCX)
+    x_jcc(a, "ge", "rt_writef_copied")
+    x_lea(a, R10, mem_x(R11, 0, R9, 1))
+    x_mov_rm(a, RAX, mem_x(R15, 8, R10, 8))
+    x_store8(a, mem_x(R8, 0, R9, 1), RAX)
+    x_alu_imm(a, "add", R9, 1)
+    x_jmp(a, "rt_writef_copy")
+    x_label(a, "rt_writef_copied")
+    x_mov_rm(a, RCX, mem(RSP, 56))                      # WriteFile(h, iobuf, k, &written, NULL)
+    x_lea(a, RDX, rip("iobuf"))
+    x_mov_rm(a, R8, mem(RSP, 80))
+    x_lea(a, R9, rip("written"))
+    stack_arg(a, 32, 0)
+    x_call_mem(a, rip("WriteFile"))
+    x_mov_rm(a, RAX, mem(RSP, 72))
+    x_mov_rm(a, RCX, mem(RSP, 80))
+    x_alu(a, "add", RAX, RCX)
+    x_mov_mr(a, mem(RSP, 72), RAX)
+    x_jmp(a, "rt_writef_loop")
+    x_label(a, "rt_writef_done")
+    x_mov_rm(a, RCX, mem(RSP, 56))
+    x_call_mem(a, rip("CloseHandle"))
+    x_mov_imm(a, RAX, 0)
+    x_alu_imm(a, "add", RSP, 88)
+    x_ret(a)
+    x_label(a, "rt_writef_fail")
+    x_mov_imm(a, RAX, -1)
+    x_alu_imm(a, "add", RSP, 88)
+    x_ret(a)
+
+    # rt_cmdline: -> rax = new string with the process's command line
+    x_label(a, "rt_cmdline")
+    x_alu_imm(a, "sub", RSP, 56)
+    x_call_mem(a, rip("GetCommandLineA"))
+    x_mov_mr(a, mem(RSP, 32), RAX)
+    x_mov_imm(a, RCX, 0)
+    x_label(a, "rt_cmdline_len")
+    x_movzx8_m(a, RDX, mem_x(RAX, 0, RCX, 1))
+    x_test(a, RDX, RDX)
+    x_jcc(a, "e", "rt_cmdline_got_len")
+    x_alu_imm(a, "add", RCX, 1)
+    x_jmp(a, "rt_cmdline_len")
+    x_label(a, "rt_cmdline_got_len")
+    x_mov_mr(a, mem(RSP, 40), RCX)
+    x_alu_imm(a, "add", RCX, 1)
+    x_call(a, "rt_alloc")
+    x_mov_rm(a, RCX, mem(RSP, 40))
+    x_mov_mr(a, mem_x(R15, 0, RAX, 8), RCX)
+    x_mov_rm(a, RDX, mem(RSP, 32))
+    x_mov_imm(a, R8, 0)
+    x_label(a, "rt_cmdline_copy")
+    x_alu(a, "cmp", R8, RCX)
+    x_jcc(a, "ge", "rt_cmdline_done")
+    x_movzx8_m(a, R9, mem_x(RDX, 0, R8, 1))
+    x_lea(a, R10, mem_x(RAX, 0, R8, 1))
+    x_mov_mr(a, mem_x(R15, 8, R10, 8), R9)
+    x_alu_imm(a, "add", R8, 1)
+    x_jmp(a, "rt_cmdline_copy")
+    x_label(a, "rt_cmdline_done")
+    x_alu_imm(a, "add", RSP, 56)
+    x_ret(a)
+}
+
+# ---------- linking the code (the part of pe_writer.py that --asm needs) ----------
+
+align_up(n, k) = (n + k - 1) // k * k
+
+# where each section starts (relative addresses, like write_pe)
+TEXT_RVA = 4096
+
+rdata_rva(cg) = TEXT_RVA + align_up(len(cg.a.code), SECTION_ALIGN)
+data_rva(cg) = rdata_rva(cg) + SECTION_ALIGN            # .rdata holds the two messages (< 4096 bytes)
+idata_rva(cg) = data_rva(cg) + align_up(DATA_SIZE, SECTION_ALIGN)
+
+# the relative address of a symbol: a message, a .data variable or a kernel32 IAT slot
+symbol_rva(cg, sym) = {
+    k = index_of(MSG_NAMES, sym)
+    if k == 0 { return rdata_rva(cg) }
+    if k == 1 { return rdata_rva(cg) + len(message(0)) }
+    k = index_of(DATA_NAMES, sym)
+    if k >= 0 { return data_rva(cg) + data_offset(k) }
+    k = index_of(IMPORTS, sym)
+    return idata_rva(cg) + 40 + 8 * (len(IMPORTS) + 1) + 8 * k   # after the import directory and ILT
+}
+
+# the code with every [rip + symbol] filled in: rel32 = target - address of the next byte
+link_text(cg) = {
+    code = no_limbs()
+    for i in 0..len(cg.a.code) { append(code, cg.a.code[i]) }
+    for i in 0..len(cg.a.rel_pos) {
+        pos = cg.a.rel_pos[i]
+        v = symbol_rva(cg, cg.a.rel_names[i]) - (TEXT_RVA + pos + 4)
+        for k in 0..4 { code[pos + k] = band(shr(v, 8 * k), 255) }
+    }
+    return code
+}
+
+print_asm(tg) = {
+    cg = x64_generate(tg)
+    print_listing(cg.a, IMAGE_BASE + SECTION_ALIGN, link_text(cg))
+}

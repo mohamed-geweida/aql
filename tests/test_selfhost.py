@@ -63,7 +63,8 @@ m[0:2, ::-1] = v[1:]
 '''
 
 # Constant folding on purpose: inf/nan results (and variables called inf and nan), -0.0, shortest
-# float text, int wrap-around, floor division, bits, comparisons, and `5 // 0` (never folded).
+# float text, int wrap-around, floor division, bits, comparisons, `5 // 0` (never folded), and
+# the sign bit of nan results (both print "nan", but --asm shows the bits).
 FOLDS = b"""inf = 3
 nan = inf + 1
 a = 1.0 / 0.0
@@ -82,7 +83,13 @@ q = 100000000000000000000.0 * 3.0
 r = 0.000001 / 7.0 + 123456789.123456789
 s = inf * 2 + nan
 t = 5 // 0
-print(a, b, c, d, e, f, g, h, k, m, n, p, q, r, s, t)
+u = a - a
+w = -b
+v = u + b
+x = b + u
+y = u - b
+z = b * 2.0
+print(a, b, c, d, e, f, g, h, k, m, n, p, q, r, s, t, u, w, v, x, y, z)
 """
 
 # selfhost/floats.aql on its own: float(text), repr(x), sqrt and float -> int, one line per input.
@@ -98,7 +105,7 @@ for i in 0..len(text) {
 }
 """
 
-SELFHOST_FILES = ("lexer", "parser", "floats", "ast", "types", "symtab", "semantic", "ir", "optimize", "aqlc")
+SELFHOST_FILES = ("lexer", "parser", "floats", "ast", "types", "symtab", "semantic", "ir", "optimize", "x64", "aqlc")
 
 
 def float_inputs() -> list[str]:
@@ -257,8 +264,8 @@ class TestSelfHosted(unittest.TestCase):
             self.assertFalse(s.provisional, s.scope.name)
             self.assertEqual([t for t in s.types.values() if t.kind in ("unknown", "error")], [], s.scope.name)
 
-    def tac_all(self, path: str, opt: str) -> str:
-        """What the Python compiler generates for `path`: every function, runtime included."""
+    @staticmethod
+    def python_tac(path: str, opt: str):
         tokens, errors, smap = load_program(path)
         program, _ = build_ast(parse(tokens)[0])
         an = Analyzer(program, load_runtime(), smap.where)
@@ -266,7 +273,26 @@ class TestSelfHosted(unittest.TestCase):
         tac = generate(program, an, smap.real_line)
         if opt == "-O1":
             optimize(tac)
-        return format_tac(tac, include_runtime=True) + "\n"
+        return tac
+
+    def tac_all(self, path: str, opt: str) -> str:
+        """What the Python compiler generates for `path`: every function, runtime included."""
+        return format_tac(self.python_tac(path, opt), include_runtime=True) + "\n"
+
+    def python_asm(self, path: str, opt: str) -> str:
+        """The Python compiler's --asm listing for `path`."""
+        return build_exe(self.python_tac(path, opt), os.path.join(BUILD, "python_asm.exe")) + "\n"
+
+    def test_asm(self):
+        """--asm (encoder, register allocation, code generation, linked addresses) at -O0 and -O1."""
+        files = sorted(glob.glob(os.path.join(ROOT, "examples", "*.aql")))
+        files += sorted(glob.glob(os.path.join(ROOT, "tests", "programs", "*.aql"))) + [self.extra["folds.aql"]]
+        for path in files:
+            rel = os.path.relpath(path, ROOT).replace("\\", "/")
+            for opt in ("-O0", "-O1"):
+                with self.subTest(path=rel, opt=opt):
+                    r = subprocess.run([self.exe, "--asm", opt, rel], capture_output=True, cwd=ROOT, timeout=120)
+                    self.assertEqual(r.stdout.decode("utf-8"), self.python_asm(path, opt))
 
     def test_tac(self):
         """--tac at -O0 and -O1, and the full code of every runtime routine (--tac-all), on every program."""
@@ -306,8 +332,9 @@ class TestSelfHosted(unittest.TestCase):
             self.assertEqual(line, python_float_line(text), text)
 
     def test_compiles_itself(self):
-        """The self-hosted compiler's own source (its files joined, imports removed): same symbols
-        and the same complete TAC (about 60,000 lines), unoptimized and optimized, as the Python compiler."""
+        """The self-hosted compiler's own source (its files joined, imports removed): same symbols,
+        the same complete TAC (about 60,000 lines) and the same machine code (about 190,000 listing
+        lines), unoptimized and optimized, as the Python compiler."""
         flat = os.path.join(BUILD, "aqlc_flat.aql")
         with open(flat, "w", encoding="utf-8", newline="") as out:
             for name in SELFHOST_FILES:
@@ -321,6 +348,8 @@ class TestSelfHosted(unittest.TestCase):
             mine = r.stdout.decode("utf-8")
             self.assertGreater(mine.count("\n"), 40000)
             self.assertEqual(mine, self.tac_all(flat, opt), opt)
+            r = subprocess.run([self.exe, "--asm", opt, rel], capture_output=True, cwd=ROOT, timeout=300)
+            self.assertEqual(r.stdout.decode("utf-8"), self.python_asm(flat, opt), opt)
 
     def test_error_files_really_have_errors(self):
         self.assertGreaterEqual(len(lex(TRICKY.decode("utf-8"))[1]), 8)

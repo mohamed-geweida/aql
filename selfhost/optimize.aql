@@ -7,7 +7,8 @@
 #
 # Operands are text. A constant starts with a digit or "-"; the float values inf, -inf and nan
 # are written "#inf", "#-inf", "#nan" inside the compiler (a variable may be called inf) and
-# printed without the "#".
+# printed without the "#". A nan also keeps its sign bit ("#-nan"; printed "nan" like Python):
+# Aql cannot see it, but the machine code holds it, so it is worked out by the rules below.
 
 # Needs every earlier selfhost library imported first.
 
@@ -29,14 +30,31 @@ truth(b) = {
     return "0"
 }
 
+is_nan_text(a) = a == "#nan" or a == "#-nan"
+
+# the sign of a nan result, as Python on x86-64 makes it (measured): a nan operand passes its
+# sign on (with two, + and * keep the second one's, - and / the first one's); a new nan from
+# numbers (inf - inf, 0 * inf) is -nan; arith.fdiv returns +nan for 0/0 and nan/0
+float_result(op, a, b, r) = {
+    if r == r { return fl_operand(r) }
+    if op == "f/" and fl_value(b) == 0.0 { return "#nan" }
+    if is_nan_text(a) and is_nan_text(b) {
+        if op == "f+" or op == "f*" { return b }
+        return a
+    }
+    if is_nan_text(a) { return a }
+    if is_nan_text(b) { return b }
+    return "#-nan"
+}
+
 fold_binary(op, a, b) = {
     if op[0] == 102 {                                   # "f..."
         x = fl_value(a)
         y = fl_value(b)
-        if op == "f+" { return fl_operand(x + y) }
-        if op == "f-" { return fl_operand(x - y) }
-        if op == "f*" { return fl_operand(x * y) }
-        if op == "f/" { return fl_operand(x / y) }
+        if op == "f+" { return float_result(op, a, b, x + y) }
+        if op == "f-" { return float_result(op, a, b, x - y) }
+        if op == "f*" { return float_result(op, a, b, x * y) }
+        if op == "f/" { return float_result(op, a, b, x / y) }
         if op == "f<" { return truth(x < y) }
         if op == "f<=" { return truth(x <= y) }
         if op == "f>" { return truth(x > y) }
@@ -68,7 +86,12 @@ fold_unary(op, a) = {
     if op == "ineg" { return str(-int_of(a)) }
     if op == "not" { return str(1 - int_of(a)) }
     if op == "itof" { return fl_operand(int_of(a) + 0.0) }
-    if op == "fneg" { return fl_operand(-fl_value(a)) }
+    if op == "fneg" {
+        if a == "#nan" { return "#-nan" }
+        if a == "#-nan" { return "#nan" }
+        return fl_operand(-fl_value(a))
+    }
+    if op == "sqrt" and is_nan_text(a) { return a }
     if op == "ftoi" { return str(fl_trunc(fl_value(a))) }
     return fl_operand(fl_sqrt(fl_value(a)))
 }
