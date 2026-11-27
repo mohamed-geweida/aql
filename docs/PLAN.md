@@ -233,6 +233,9 @@ then retired. See SPEC §7 and §7a.
       the whole semantic rule table). Runtime-only parts (intrinsics, expression types for TAC) come
       with the IR step. Found and fixed a Python-compiler bug on the way: with long mutual recursion
       the TAC generator could use a stale provisional function copy (`Analyzer.current`)
-- [ ] `selfhost/ir.aql`, `optimize.aql`, `x64.aql`, `pe.aql`
+- [x] `selfhost/ir.aql`: `--tac -O0` identical to Python on every program, runtime routines included,
+      and on the compiler's own source (~53,000 TAC lines). Found/fixed Python bug: recursive
+      functions without `return` stayed provisional forever, so stale copies were used.
+- [ ] `selfhost/optimize.aql` (-O1), `x64.aql`, `pe.aql`
 - [ ] Bootstrap: stage 0 builds `aqlc1.exe`; `aqlc1.exe` builds `aqlc2.exe`; outputs identical
 - [ ] `aql.exe` built by itself becomes the official compiler

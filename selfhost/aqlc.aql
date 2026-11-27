@@ -4,9 +4,12 @@
 #     aqlc --tree prog.aql        like `python aql.py --tree prog.aql`
 #     aqlc --ast prog.aql         like `python aql.py --ast prog.aql`
 #     aqlc --symbols prog.aql     like `python aql.py --symbols prog.aql` (and the semantic errors)
+#     aqlc --tac -O0 prog.aql     like `python aql.py --tac -O0 prog.aql`
+#     aqlc --tac-all -O0 prog.aql the same plus the code of every runtime routine (for tests)
 #
 # Output goes to standard output; warnings and errors follow the listing in the standard format
 # (file:line:col: error: message, the source line, a caret). Exit code 1 if there were errors.
+# The runtime library is read from runtime/runtime.aql (relative to the current folder).
 
 import "lexer.aql"
 import "parser.aql"
@@ -14,6 +17,9 @@ import "ast.aql"
 import "types.aql"
 import "symtab.aql"
 import "semantic.aql"
+import "ir.aql"
+
+RUNTIME_PATH = "runtime/runtime.aql"
 
 print_tokens(toks) = {
     tab = chr(9)
@@ -38,11 +44,28 @@ print_diags(path, source, diags, severity) = {
     }
 }
 
-MODES = ["--tokens", "--tree", "--ast", "--symbols"]
+# the runtime library, through the same front end
+load_runtime_ast(g) = {
+    rt_toks = list()
+    rt_errs = list()
+    lex(read_file(RUNTIME_PATH), rt_toks, rt_errs)
+    rt_tree = parse(g, rt_toks, rt_errs)
+    rt_program = build_ast(rt_tree, rt_errs)
+    if len(rt_errs) > 0 {
+        print("internal error: " + RUNTIME_PATH + " line " + str(rt_errs[0].line) + ": " + rt_errs[0].message)
+        exit(3)
+    }
+    return rt_program
+}
+
+MODES = ["--tokens", "--tree", "--ast", "--symbols", "--tac", "--tac-all"]
 
 a = args()
+if len(a) == 3 and (a[0] == "--tac" or a[0] == "--tac-all") and a[1] == "-O0" {
+    a = [a[0], a[2]]
+}
 if len(a) != 2 or index_of(MODES, a[0]) < 0 {
-    print("usage: aqlc --tokens|--tree|--ast|--symbols file.aql")
+    print("usage: aqlc --tokens|--tree|--ast|--symbols file.aql   or   aqlc --tac -O0 file.aql")
     exit(2)
 }
 mode = a[0]
@@ -65,10 +88,14 @@ if mode == "--tokens" {
         if mode == "--ast" {
             format_node(program, 0)
         } else if len(errs) == 0 {                      # semantic checks only after a clean AST
-            an = analyze(program)
-            print_symbols(an)
+            an = analyze(program, load_runtime_ast(g))
             warnings = an.warnings
             errs = an.errors
+            if mode == "--symbols" {
+                print_symbols(an)
+            } else if len(errs) == 0 {                  # --tac -O0 (--tac-all: with the runtime's code)
+                print_tac(generate(an, program), mode == "--tac-all")
+            }
         }
     }
 }

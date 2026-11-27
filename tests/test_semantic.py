@@ -196,6 +196,26 @@ class TestInference(unittest.TestCase):
         errors = analyze("f(n) = g(n)\ng(n) = f(n)\nx = f(1)").errors
         self.assertIn("cannot infer the return type", errors[0].message)
 
+    def test_no_value_recursion_leaves_no_stale_copies(self):
+        """Regression (found while self-hosting): functions without `return` that call each other
+        were left provisional forever, so call sites kept stale copies."""
+        from aqlc.semantic import Analyzer
+        tree, errors = parse(lex("record R(x)\nwalk(n, out) = { if n > 0 { step(n, out) } }\n"
+                                 "step(n, out) = {\nappend(out, R(n))\nwalk(n - 1, out)\n}\n"
+                                 "xs = list()\nwalk(3, xs)\nprint(len(xs), xs[0].x)")[0])
+        program, _ = build_ast(tree)
+        an = Analyzer(program)
+        self.assertEqual(an.run().errors, [])
+        seen, todo = set(), list(an.main_callees.values())
+        while todo:
+            s = todo.pop()
+            if id(s) not in seen:
+                seen.add(id(s))
+                self.assertIs(an.current(s), s, s.scope.name)          # live, not a stale copy
+                self.assertFalse(s.provisional, s.scope.name)
+                todo += list(s.callees.values())
+        self.assertGreaterEqual(len(seen), 2)
+
     def test_one_specialization_per_type(self):
         result = analyze("double(v) = v * 2\na = double(1)\nb = double([1, 2])\nc = double(3)")
         names = [s.name for s in result.scopes[2:]]

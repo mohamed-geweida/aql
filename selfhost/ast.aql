@@ -10,10 +10,10 @@
 # format_node prints exactly like ast_nodes.format_ast (`--ast`).
 # Needs lexer.aql (Token, Diag, pyrepr) and parser.aql (Node, EPS) imported first.
 
-record N(kind, line, col, name, op, text, ival, isfloat, flag, strs, a, b, c, d, xs, ys)
+record N(kind, line, col, name, op, text, ival, isfloat, flag, strs, a, b, c, d, xs, ys, id, last)
 
 mk(kind, line, col) = N(kind, line, col, "", "", "", 0, false, false, list(), list(), list(), list(), list(),
-                        list(), list())
+                        list(), list(), 0, 0)
 
 one(n) = {
     xs = list()
@@ -236,6 +236,7 @@ if_stmt(n, errs) = {
     s.xs = block(k[2], errs)
     else_part = k[3].kids
     if else_part[0].symbol == "else" {
+        s.flag = true                                    # an else was written (even an empty one)
         body = else_part[1].kids[0]                      # ElseBody -> Block | If
         if body.symbol == "Block" { s.ys = block(body, errs) } else { s.ys = one(if_stmt(body, errs)) }
     }
@@ -414,6 +415,21 @@ slice_end(s, n, errs) = {
 step_expr(n, errs) = {
     if n.kids[0].symbol == EPS { return list() }
     return one(expr(n.kids[0], errs))
+}
+
+# give every node a number (preorder): a function's nodes form one range [id, last], so a
+# function copy can keep the type of each of its expressions in a list indexed by id - first
+number_nodes(n, next) = {
+    n.id = next
+    k = next + 1
+    for i in 0..len(n.a) { k = number_nodes(n.a[i], k) }
+    for i in 0..len(n.b) { k = number_nodes(n.b[i], k) }
+    for i in 0..len(n.c) { k = number_nodes(n.c[i], k) }
+    for i in 0..len(n.d) { k = number_nodes(n.d[i], k) }
+    for i in 0..len(n.xs) { k = number_nodes(n.xs[i], k) }
+    for i in 0..len(n.ys) { k = number_nodes(n.ys[i], k) }
+    n.last = k - 1
+    return k
 }
 
 build_ast(tree, errs) = {

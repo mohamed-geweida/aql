@@ -63,8 +63,8 @@ aqlc/                  the compiler package
   regalloc.py          liveness + linear-scan register allocation (Phase 6 stretch)
   pe_writer.py         PE32+ .exe writer (our linker)
 runtime/runtime.aql    runtime written in Aql (printing, matrix ops, train, RNG)
-selfhost/             the compiler rewritten in Aql (Phase 8e): aqlc.aql (driver: --tokens --tree --ast --symbols)
-                       imports lexer, parser, ast, types, symtab, semantic (.aql)
+selfhost/             the compiler rewritten in Aql (Phase 8e): aqlc.aql (driver: --tokens --tree --ast --symbols --tac -O0)
+                       imports lexer, parser, ast, types, symtab, semantic, ir (.aql)
 examples/              .aql programs (also test inputs)
 tests/                 unittest suites; tests/golden/ holds expected outputs
 tools/                 benchmark.py, make_report.py (report material)

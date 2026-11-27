@@ -248,6 +248,10 @@ class Analyzer:
         self.spec_counts[fdef.name] = count + 1
         label = f"{fdef.name}({', '.join(str(t) for t in argtypes)})"
         spec = Spec(fdef, argtypes, Scope(label, self.globals))
+        if not contains_return(fdef.body):
+            # Known from the start: no value. (Leaving it unknown until the end made every caller in a
+            # recursive cycle of no-value functions provisional forever, so stale copies survived.)
+            spec.ret = NONE
         self.memo[key] = spec
         params: set[str] = set()
         for p, t in zip(fdef.params, argtypes):

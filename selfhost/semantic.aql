@@ -6,15 +6,19 @@
 #   3. walk once more reporting errors. Functions are checked once per tuple of argument
 #      types (specialization); their errors are reported at the call.
 # Optional values use lists of 0 or 1 element (Aql has no None); a missing type is NOTYPE.
-# shortcut: runtime-only parts (intrinsics, runtime.aql functions, the expression types kept for
-# the TAC generator) come with the IR step; user programs never reach them.
+# For the TAC generator every reporting walk also records each expression's type (types, a list
+# indexed by node id - base) and the function copy each call goes to (callee_ids/callee_specs).
+# runtime.aql functions (names starting with __) live in their own namespace and may use the
+# intrinsics; runtime_spec checks one of them for given argument types.
 # Needs lexer.aql, parser.aql, ast.aql, types.aql and symtab.aql imported first.
 
-record Spec(fdef, argtypes, scope, ret, errors, reads, in_progress, used, provisional)
-record Ctx(scope, spec, report, errors, changed, definite, seen)
+record Spec(fdef, argtypes, scope, ret, errors, reads, in_progress, used, provisional,
+            types, base, callee_ids, callee_specs)
+record Ctx(scope, spec, report, errors, changed, definite, seen, types, base, callee_ids, callee_specs)
 record DR(definite, returns)
 record An(func_names, funcs, rec_names, recs, field_types, fields_changed, memo_keys, memo,
-          count_names, counts, errors, warnings, builtins, globals)
+          count_names, counts, errors, warnings, builtins, globals, rt_names, rt_funcs,
+          main_types, main_ids, main_specs)
 
 BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear", "len", "substr", "chr",
             "str", "list", "append", "pop", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
@@ -22,6 +26,8 @@ BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear
 LIST_BUILTINS = ["list", "append", "pop", "len"]
 STRING_BUILTINS = ["substr", "chr", "str", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
                    "exit", "args"]
+INTRINSIC_NAMES = ["__alloc", "__load", "__loadi", "__store", "__storei", "__putc", "__exit", "__float",
+                   "__trunc", "__sqrt", "__write", "__readf", "__writef", "__cmdline"]
 MAX_SPECS = 50
 MAX_PASSES = 50
 
@@ -149,10 +155,63 @@ contains_return(stmts) = {
 
 # ---------- the analyzer ----------
 
+empty_types() = {
+    out = list()
+    if false { append(out, NOTYPE) }
+    return out
+}
+
+empty_ints() = {
+    out = list()
+    if false { append(out, 0) }
+    return out
+}
+
+# an empty list[Spec] (the Spec built inside `if false` only tells the type checker the type)
+empty_specs() = {
+    out = list()
+    if false {
+        append(out, Spec(mk("", 0, 0), empty_types(), new_scope("", list()), NOTYPE, list(), empty_strs(),
+                         false, false, false, empty_types(), 0, empty_ints(), list()))
+    }
+    return out
+}
+
 new_ctx(scope, specs, report, errs) = {
     d = list()
     if false { append(d, "") }
-    return Ctx(scope, specs, report, errs, false, d, copy_strs(d))
+    callees = empty_specs()
+    return Ctx(scope, specs, report, errs, false, d, copy_strs(d), empty_types(), 0, empty_ints(), callees)
+}
+
+in_runtime(ctx) = len(ctx.spec) > 0 and starts_with(ctx.spec[0].fdef.name, "__")
+
+# the functions visible here: runtime code sees only runtime functions
+func_index_for(an, ctx, name) = {
+    if in_runtime(ctx) { return index_of(an.rt_names, name) }
+    return index_of(an.func_names, name)
+}
+
+func_for(an, ctx, k) = {
+    if in_runtime(ctx) { return an.rt_funcs[k] }
+    return an.funcs[k]
+}
+
+# remember an expression's type (reporting walks only; for the TAC generator)
+note_type(ctx, e, t) = {
+    if ctx.report and len(ctx.types) > 0 {
+        types = ctx.types
+        types[e.id - ctx.base] = t
+    }
+}
+
+# the type of an expression of a checked function copy (or of main)
+type_at(types, base, e) = types[e.id - base]
+
+types_for(first, last) = {
+    out = empty_types()
+    for i in first..last + 1 { append(out, NOTYPE) }
+    return out
 }
 
 has_spec(ctx) = len(ctx.spec) > 0
@@ -160,8 +219,8 @@ has_spec(ctx) = len(ctx.spec) > 0
 func_index(an, name) = index_of(an.func_names, name)
 rec_index(an, name) = index_of(an.rec_names, name)
 
-is_callable(an, ctx, name) = index_of(BUILTINS, name) >= 0 or func_index(an, name) >= 0
-    or rec_index(an, name) >= 0
+is_callable(an, ctx, name) = index_of(BUILTINS, name) >= 0 or func_index_for(an, ctx, name) >= 0
+    or (rec_index(an, name) >= 0 and not in_runtime(ctx))
 
 err(ctx, node, msg) = {
     if ctx.report { append(ctx.errors, Diag(msg, node.line, node.col)) }
@@ -169,7 +228,7 @@ err(ctx, node, msg) = {
 }
 
 warn(an, ctx, node, msg) = {
-    if ctx.report { append(an.warnings, Diag(msg, node.line, node.col)) }
+    if ctx.report and not in_runtime(ctx) { append(an.warnings, Diag(msg, node.line, node.col)) }
 }
 
 set_type(ctx, s, t, node) = {
@@ -198,13 +257,15 @@ typo_check(an, ctx, node, name) = {
     }
 }
 
-declare(an, sc, stmts) = {
+declare(an, sc, stmts, runtime) = {
     found = list()
     if false { append(found, mk("", 0, 0)) }
     assigned_names(stmts, found)
     for i in 0..len(found) {
         s = found[i]
-        if index_of(BUILTINS, s.name) < 0 and func_index(an, s.name) < 0 and rec_index(an, s.name) < 0 {
+        is_func = func_index(an, s.name) >= 0
+        if runtime { is_func = index_of(an.rt_names, s.name) >= 0 }
+        if index_of(BUILTINS, s.name) < 0 and not is_func and rec_index(an, s.name) < 0 {
             kind = "variable"
             if s.kind == "ModelDecl" { kind = "model" }
             ok = scope_insert(sc, Sym(s.name, kind, NOTYPE, s.line, s.col))
@@ -273,7 +334,11 @@ specialize(an, ctx, fdef, argtypes, call_node) = {
     sc = new_scope(key, parents)
     errs = list()
     if false { append(errs, Diag("", 0, 0)) }
-    spec = Spec(fdef, argtypes, sc, NOTYPE, errs, copy_strs(fdef.strs), true, false, false)
+    no_callees = list()
+    if false { append(no_callees, an.memo[0]) }
+    spec = Spec(fdef, argtypes, sc, NOTYPE, errs, copy_strs(fdef.strs), true, false, false,
+                empty_types(), fdef.id, empty_ints(), no_callees)
+    if not contains_return(fdef.xs) { spec.ret = T_NONE }      # no value, known from the start (see semantic.py)
     spec.reads = list()
     if false { append(spec.reads, "") }
     key_list = an.memo_keys
@@ -289,7 +354,7 @@ specialize(an, ctx, fdef, argtypes, call_node) = {
         }
         add_to(params, p)
     }
-    declare(an, sc, fdef.xs)
+    declare(an, sc, fdef.xs, starts_with(fdef.name, "__"))
     me = list()
     append(me, spec)
     passes = 0
@@ -303,6 +368,11 @@ specialize(an, ctx, fdef, argtypes, call_node) = {
     }
     spec.provisional = false
     c = new_ctx(sc, me, true, errs)
+    spec.types = types_for(fdef.id, fdef.last)
+    c.types = spec.types
+    c.base = fdef.id
+    c.callee_ids = spec.callee_ids
+    c.callee_specs = spec.callee_specs
     c.seen = copy_strs(fdef.strs)
     r = check_block(an, c, fdef.xs, copy_strs(params))
     if contains_return(fdef.xs) {
@@ -338,7 +408,7 @@ check_stmt(an, ctx, s, d) = {
     k = s.kind
     if k == "Assign" {
         t = value(an, ctx, s.a[0])
-        if starts_with(s.name, "__") {
+        if starts_with(s.name, "__") and not in_runtime(ctx) {
             e = err(ctx, s, "names starting with __ are reserved for the runtime")
             return DR(d, false)
         }
@@ -576,8 +646,11 @@ value(an, ctx, e) = {
     return t
 }
 
-# shortcut: the types of expressions per specialization (needed by the TAC generator) are not kept yet
-check_expr(an, ctx, e) = expr_type(an, ctx, e)
+check_expr(an, ctx, e) = {
+    t = expr_type(an, ctx, e)
+    note_type(ctx, e, t)
+    return t
+}
 
 expr_type(an, ctx, e) = {
     k = e.kind
@@ -642,7 +715,7 @@ read_name(an, ctx, e) = {
         return here[0].type
     }
     if is_callable(an, ctx, e.name) { return err(ctx, e, "'" + e.name + "' is a function; call it with ( )") }
-    if has_spec(ctx) {
+    if has_spec(ctx) and not in_runtime(ctx) {
         g = lookup_local(an.globals, e.name)
         if len(g) > 0 {
             reads = ctx.spec[0].reads
@@ -656,18 +729,19 @@ read_name(an, ctx, e) = {
 
 call(an, ctx, e) = {
     if index_of(BUILTINS, e.name) >= 0 { return builtin(an, ctx, e) }
-    if starts_with(e.name, "__") {
+    if starts_with(e.name, "__") and not in_runtime(ctx) {
         for i in 0..len(e.xs) { t = check_expr(an, ctx, e.xs[i]) }
         return err(ctx, e, "names starting with __ are reserved for the runtime")
     }
-    if rec_index(an, e.name) >= 0 { return construct(an, ctx, e) }
-    fi = func_index(an, e.name)
+    if index_of(INTRINSIC_NAMES, e.name) >= 0 { return intrinsic(an, ctx, e) }
+    if rec_index(an, e.name) >= 0 and not in_runtime(ctx) { return construct(an, ctx, e) }
+    fi = func_index_for(an, ctx, e.name)
     if fi < 0 {
         for i in 0..len(e.xs) { t = check_expr(an, ctx, e.xs[i]) }
         if len(lookup(ctx.scope, e.name)) > 0 { return err(ctx, e, "'" + e.name + "' is not a function") }
         return err(ctx, e, "function '" + e.name + "' is not defined")
     }
-    fdef = an.funcs[fi]
+    fdef = func_for(an, ctx, fi)
     argtypes = list()
     for i in 0..len(e.xs) { append(argtypes, value(an, ctx, e.xs[i])) }
     if len(argtypes) != len(fdef.strs) {
@@ -685,6 +759,12 @@ call(an, ctx, e) = {
                 if not is_none_ty(u) and not ty_eq(u, argtypes[i]) { refine(an, ctx, e.xs[i], u) }
             }
         }
+    }
+    if ctx.report {
+        ids = ctx.callee_ids
+        callees = ctx.callee_specs
+        append(ids, e.id)
+        append(callees, spec)
     }
     other = has_spec(ctx) and not (spec == ctx.spec[0])
     if other {
@@ -723,6 +803,44 @@ call(an, ctx, e) = {
     }
     if is_none_ty(spec.ret) { return T_UNKNOWN }
     return spec.ret
+}
+
+intrinsic_params(name) = {
+    if name == "__store" { return [T_INT, T_FLOAT] }
+    if name == "__storei" { return [T_INT, T_INT] }
+    if name == "__writef" { return [T_INT, T_INT] }
+    if name == "__trunc" or name == "__sqrt" { return [T_FLOAT] }
+    if name == "__write" { return [T_STR] }
+    if name == "__cmdline" { return empty_types() }
+    return [T_INT]
+}
+
+intrinsic_result(name) = {
+    if name == "__load" or name == "__float" or name == "__sqrt" { return T_FLOAT }
+    if name == "__store" or name == "__storei" or name == "__putc" or name == "__exit" or name == "__write" {
+        return T_NONE
+    }
+    return T_INT
+}
+
+intrinsic(an, ctx, e) = {
+    params = intrinsic_params(e.name)
+    if len(e.xs) != len(params) {
+        return err(ctx, e, "'" + e.name + "' takes " + str(len(params)) + " argument(s), got " + str(len(e.xs)))
+    }
+    for i in 0..len(params) {
+        want = params[i]
+        a = e.xs[i]
+        if want.kind == "str" {
+            if a.kind != "Str" { x = err(ctx, a, "'" + e.name + "' needs a string literal") }
+        } else {
+            t = value(an, ctx, a)
+            if not is_poison(t) and not ty_eq(t, want) and not (want.kind == "float" and t.kind == "int") {
+                x = err(ctx, a, "'" + e.name + "' needs " + ty_str(want) + ", found " + ty_str(t))
+            }
+        }
+    }
+    return intrinsic_result(e.name)
 }
 
 builtin(an, ctx, e) = {
@@ -1238,7 +1356,7 @@ unique_sorted(ds) = {
     return out
 }
 
-analyze(program) = {
+analyze(program, runtime) = {
     builtins = new_scope("builtins", list())
     for i in 0..len(BUILTINS) { ok = scope_insert(builtins, Sym(BUILTINS[i], "builtin", NOTYPE, 0, 0)) }
     parents = list()
@@ -1252,14 +1370,23 @@ analyze(program) = {
     if false { append(fts, [NOTYPE]) }
     no_specs = list()
     if false {
-        append(no_specs, Spec(program, list(), globals, NOTYPE, list(), list(), false, false, false))
+        append(no_specs, Spec(program, list(), globals, NOTYPE, list(), list(), false, false, false,
+                              empty_types(), 0, empty_ints(), list()))
     }
     an = An(empty_strs(), nodes, empty_strs(), copy_nodes(nodes), fts, false,
             empty_strs(), no_specs, empty_strs(), list(), diags, copy_diags(diags),
-            builtins, globals)
+            builtins, globals, empty_strs(), copy_nodes(nodes), empty_types(), empty_ints(), copy_specs(no_specs))
     if false { append(an.counts, 0) }
+    last = number_nodes(program, 0)
+    last = number_nodes(runtime, last)                   # runtime nodes get their own numbers
+    rt_names = an.rt_names
+    rt_funcs = an.rt_funcs
+    for i in 0..len(runtime.xs) {
+        append(rt_names, runtime.xs[i].name)
+        append(rt_funcs, runtime.xs[i])
+    }
     top_level(an, program)
-    declare(an, globals, program.xs)
+    declare(an, globals, program.xs, false)
     passes = 0
     going = true
     while going and passes < MAX_PASSES {
@@ -1272,10 +1399,55 @@ analyze(program) = {
     }
     reset_memo(an)
     c = new_ctx(globals, list(), true, an.errors)
+    an.main_types = types_for(program.id, program.last)
+    c.types = an.main_types
+    c.base = program.id
+    c.callee_ids = an.main_ids
+    c.callee_specs = an.main_specs
     r = check_block(an, c, program.xs, empty_strs())
     an.errors = unique_sorted(an.errors)
     an.warnings = unique_sorted(an.warnings)
     return an
+}
+
+copy_specs(xs) = {
+    out = list()
+    for i in 0..len(xs) { append(out, xs[i]) }
+    return out
+}
+
+# the checked copy of a runtime.aql function for these argument types (for the TAC generator);
+# an error here is a bug in runtime.aql, not in the user's program
+runtime_spec(an, name, argtypes) = {
+    errs = list()
+    if false { append(errs, Diag("", 0, 0)) }
+    ctx = new_ctx(an.globals, list(), true, errs)
+    k = index_of(an.rt_names, name)
+    call_node = name_at(0, 0, name)
+    found = specialize(an, ctx, an.rt_funcs[k], argtypes, call_node)
+    problems = copy_diags(errs)
+    if len(found) > 0 { for i in 0..len(found[0].errors) { append(problems, found[0].errors[i]) } }
+    if len(found) == 0 or len(problems) > 0 {
+        print("internal error: runtime.aql " + name + ": " + problems[0].message)
+        exit(3)
+    }
+    spec = found[0]
+    spec.used = true
+    return spec
+}
+
+# the live copy for spec's key (a call site may have seen a provisional copy that was rebuilt)
+current(an, spec) = {
+    k = index_of(an.memo_keys, spec_label(spec.fdef, spec.argtypes))
+    if k < 0 { return spec }
+    return an.memo[k]
+}
+
+# the function copy a call goes to (in a checked function copy, or main)
+callee_at(ids, specs, e) = {
+    k = -1
+    for i in 0..len(ids) { if ids[i] == e.id { k = i } }       # the last record wins (like a dict)
+    return specs[k]
 }
 
 copy_nodes(xs) = {

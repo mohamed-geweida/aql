@@ -12,7 +12,7 @@ from test_run import ROOT  # noqa: E402
 
 from aqlc.codegen_x64 import build_exe  # noqa: E402
 from aqlc.interpreter import run  # noqa: E402
-from aqlc.ir import generate, load_runtime  # noqa: E402
+from aqlc.ir import format_tac, generate, load_runtime  # noqa: E402
 from aqlc.lexer import lex  # noqa: E402
 from aqlc.ll1_parser import parse  # noqa: E402
 from aqlc.ast_nodes import build_ast, format_ast  # noqa: E402
@@ -188,6 +188,43 @@ class TestSelfHosted(unittest.TestCase):
             self.assertIs(an.current(s), s)
             self.assertFalse(s.provisional, s.scope.name)
             self.assertEqual([t for t in s.types.values() if t.kind in ("unknown", "error")], [], s.scope.name)
+
+    def tac_all(self, path: str) -> str:
+        """What the Python compiler generates for `path`: every function, runtime included."""
+        tokens, errors, smap = load_program(path)
+        program, _ = build_ast(parse(tokens)[0])
+        an = Analyzer(program, load_runtime(), smap.where)
+        an.run()
+        return format_tac(generate(program, an, smap.real_line), include_runtime=True) + "\n"
+
+    def test_tac(self):
+        """--tac -O0, and the full code of every runtime routine (--tac-all), on every program."""
+        files = sorted(glob.glob(os.path.join(ROOT, "examples", "*.aql")))
+        files += sorted(glob.glob(os.path.join(ROOT, "tests", "programs", "*.aql")))
+        for path in files:
+            rel = os.path.relpath(path, ROOT).replace("\\", "/")
+            with self.subTest(path=rel):
+                r = subprocess.run([self.exe, "--tac-all", "-O0", rel], capture_output=True, cwd=ROOT, timeout=120)
+                self.assertEqual(r.stdout.decode("utf-8"), self.tac_all(path))
+                py = subprocess.run([sys.executable, "aql.py", "--tac", "-O0", rel], capture_output=True, cwd=ROOT)
+                r = subprocess.run([self.exe, "--tac", "-O0", rel], capture_output=True, cwd=ROOT, timeout=120)
+                self.assertEqual(r.stdout, py.stdout.replace(b"\r\n", b"\n"))
+
+    def test_compiles_itself(self):
+        """The self-hosted compiler's own source (its files joined, imports removed): same symbols
+        and the same complete TAC (about 53,000 lines) as the Python compiler."""
+        flat = os.path.join(BUILD, "aqlc_flat.aql")
+        with open(flat, "w", encoding="utf-8", newline="") as out:
+            for name in ("lexer", "parser", "ast", "types", "symtab", "semantic", "ir", "aqlc"):
+                with open(os.path.join(ROOT, "selfhost", name + ".aql"), encoding="utf-8", newline="") as fh:
+                    out.writelines(line for line in fh if not line.startswith('import "'))
+                out.write("\n")
+        self.check("--symbols", flat)
+        rel = os.path.relpath(flat, ROOT).replace("\\", "/")
+        r = subprocess.run([self.exe, "--tac-all", "-O0", rel], capture_output=True, cwd=ROOT, timeout=300)
+        mine = r.stdout.decode("utf-8")
+        self.assertGreater(mine.count("\n"), 40000)
+        self.assertEqual(mine, self.tac_all(flat))
 
     def test_error_files_really_have_errors(self):
         self.assertGreaterEqual(len(lex(TRICKY.decode("utf-8"))[1]), 8)

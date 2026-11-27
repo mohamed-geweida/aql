@@ -1,0 +1,872 @@
+# Three-address code (TAC), written in Aql (Phase 8e). A library, imported by selfhost/aqlc.aql.
+#
+# A translation of aqlc/ir.py: the same quadruples, temporaries, labels and runtime calls, in the
+# same order, so `aqlc --tac -O0` prints exactly what `aql --tac -O0` prints. Operands are strings:
+# variables, temporaries t1 t2 ..., `@name` for a global read in a function, int constants ("60")
+# and float constants already in Python's repr form ("10.0", "-1.0"); "" means "none".
+# Needs every earlier selfhost library imported first.
+
+record Instr(op, a1, a2, res)
+record TacFn(name, params, code, temps, runtime, param_kinds, ret_kind)
+record TG(an, fns, spec_objs, spec_names, todo, current)
+record FG(tg, fn, types, base, callee_ids, callee_specs, scope, is_main, var_names, n_temps, n_labels)
+
+ARITH_OPS = ["+", "-", "*", "/", "//", "%", "<", "<=", ">", ">=", "==", "!="]
+
+new_fn(name, params, runtime, kinds, ret) = {
+    code = list()
+    if false { append(code, Instr("", "", "", "")) }
+    return TacFn(name, params, code, empty_strs(), runtime, kinds, ret)
+}
+
+scope_names(sc) = {
+    out = empty_strs()
+    for i in 0..BUCKETS {
+        chain = sc.buckets[i]
+        for k in 0..len(chain) { append(out, chain[k].name) }
+    }
+    return out
+}
+
+new_fg(tg, fn, types, base, ids, specs, sc, is_main) = FG(tg, fn, types, base, ids, specs, sc, is_main,
+                                                         scope_names(sc), 0, 0)
+
+emit(g, op, a1, a2, res) = {
+    code = g.fn.code
+    append(code, Instr(op, a1, a2, res))
+}
+
+temp(g) = {
+    name = ""
+    while name == "" {
+        g.n_temps = g.n_temps + 1
+        candidate = "t" + str(g.n_temps)
+        if index_of(g.var_names, candidate) < 0 { name = candidate }
+    }
+    temps = g.fn.temps
+    add_to(temps, name)
+    return name
+}
+
+new_label(g) = {
+    g.n_labels = g.n_labels + 1
+    return "L" + str(g.n_labels)
+}
+
+op3(g, op, a, b) = {
+    t = temp(g)
+    emit(g, op, a, b, t)
+    return t
+}
+
+to_float(g, x, t) = {
+    if t.kind == "int" {
+        r = temp(g)
+        emit(g, "itof", x, "", r)
+        return r
+    }
+    return x
+}
+
+# the TAC name of a function copy; the first time, it is queued for generation
+name_of(tg, spec) = {
+    for i in 0..len(tg.spec_objs) { if tg.spec_objs[i] == spec { return tg.spec_names[i] } }
+    name = spec_label(spec.fdef, spec.argtypes)
+    if starts_with(spec.fdef.name, "__") {
+        name = spec.fdef.name
+        if index_of(tg.spec_names, name) >= 0 {
+            print("internal error: runtime routine " + name + " used with two type tuples")
+            exit(3)
+        }
+    }
+    objs = tg.spec_objs
+    name_list = tg.spec_names
+    todo = tg.todo
+    append(objs, spec)
+    append(name_list, name)
+    append(todo, spec)
+    return name
+}
+
+call_spec(g, spec, vals) = {
+    for i in 0..len(vals) { emit(g, "param", vals[i], "", "") }
+    r = ""
+    if spec.ret.kind != "none" { r = temp(g) }
+    emit(g, "call", name_of(g.tg, spec), str(len(vals)), r)
+    return r
+}
+
+# call a runtime.aql routine
+rt(g, name, vals, types) = call_spec(g, runtime_spec(g.tg.an, name, types), vals)
+
+var(g, name) = {
+    if g.is_main or len(lookup_local(g.scope, name)) > 0 { return name }
+    return "@" + name                                    # a global read inside a function
+}
+
+var_type(g, name) = lookup_local(g.scope, name)[0].type
+
+ty(g, e) = g.types[e.id - g.base]
+
+lit(v) = str(v)
+
+# ---------- statements ----------
+
+gen_stmts(g, body) = {
+    for i in 0..len(body) { gen_stmt(g, body[i]) }
+}
+
+gen_stmt(g, s) = {
+    k = s.kind
+    if k == "Assign" {
+        v = copied(g, s.a[0])
+        if var_type(g, s.name).kind == "float" { v = to_float(g, v, ty(g, s.a[0])) }
+        emit(g, "=", v, "", s.name)
+    } else if k == "IndexAssign" {
+        gen_index_assign(g, s)
+    } else if k == "ExprStmt" {
+        x = gen_expr(g, s.a[0])
+    } else if k == "If" {
+        c = gen_expr(g, s.a[0])
+        else_l = new_label(g)
+        emit(g, "iffalse", c, "", else_l)
+        gen_stmts(g, s.xs)
+        if not s.flag {
+            emit(g, "label", "", "", else_l)
+        } else {
+            end = new_label(g)
+            emit(g, "goto", "", "", end)
+            emit(g, "label", "", "", else_l)
+            gen_stmts(g, s.ys)
+            emit(g, "label", "", "", end)
+        }
+    } else if k == "While" {
+        top = new_label(g)
+        end = new_label(g)
+        emit(g, "label", "", "", top)
+        c = gen_expr(g, s.a[0])
+        emit(g, "iffalse", c, "", end)
+        gen_stmts(g, s.xs)
+        emit(g, "goto", "", "", top)
+        emit(g, "label", "", "", end)
+    } else if k == "For" {
+        emit(g, "=", gen_expr(g, s.a[0]), "", s.name)
+        stop_t = temp(g)
+        emit(g, "=", gen_expr(g, s.b[0]), "", stop_t)
+        top = new_label(g)
+        end = new_label(g)
+        emit(g, "label", "", "", top)
+        c = op3(g, "i<", s.name, stop_t)
+        emit(g, "iffalse", c, "", end)
+        gen_stmts(g, s.xs)
+        emit(g, "i+", s.name, "1", s.name)
+        emit(g, "goto", "", "", top)
+        emit(g, "label", "", "", end)
+    } else if k == "Return" {
+        v = copied(g, s.a[0])
+        if g.tg.current[0].ret.kind == "float" { v = to_float(g, v, ty(g, s.a[0])) }
+        emit(g, "return", v, "", "")
+    } else if k == "ModelDecl" {
+        emit(g, "=", rt(g, "__linear", [lit(int_literal(s.xs[0]))], [T_INT]), "", s.name)
+    } else if k == "Train" {
+        seed_v = "42"
+        if len(s.xs) > 0 { seed_v = gen_expr(g, s.xs[0]) }
+        alpha_v = to_float(g, gen_expr(g, s.d[0]), ty(g, s.d[0]))
+        x = rt(g, "__train", [var(g, s.name), gen_expr(g, s.a[0]), gen_expr(g, s.b[0]), gen_expr(g, s.c[0]), alpha_v, seed_v],
+               [T_INT, T_INT, T_INT, T_INT, T_FLOAT, T_INT])
+    } else if k == "FieldAssign" {                       # r.f = v
+        r = gen_expr(g, s.a[0])
+        rname = ty(g, s.a[0]).rname
+        an = g.tg.an
+        fk = index_of(an.recs[rec_index(an, rname)].strs, s.name)
+        store_field(g, r, fk, an.field_types[rec_index(an, rname)][fk], copied(g, s.b[0]), ty(g, s.b[0]))
+    } else if k == "BlockStmt" {
+        gen_stmts(g, s.xs)
+    }
+    # FuncDef and RecordDecl produce no code
+}
+
+gen_index_assign(g, s) = {
+    target = s.a[0]
+    base_t = ty(g, target.a[0])
+    base = var(g, target.a[0].name)
+    line = lit(s.line)
+    if base_t.kind == "list" {                           # xs[i] = v
+        iv = gen_expr(g, target.xs[0])
+        x = copied(g, s.b[0])
+        if elem_of(base_t).kind == "float" {
+            r = rt(g, "__list_setf", [base, iv, x, line], [T_INT, T_INT, T_FLOAT, T_INT])
+        } else {
+            r = rt(g, "__list_set", [base, iv, x, line], [T_INT, T_INT, T_INT, T_INT])
+        }
+        return 0
+    }
+    if is_element(target, base_t) {
+        x = to_float(g, gen_expr(g, s.b[0]), ty(g, s.b[0]))
+        idx = empty_strs()
+        for i in 0..len(target.xs) { append(idx, gen_expr(g, target.xs[i])) }
+        if base_t.kind == "vector" {
+            r = rt(g, "__set1", [base, idx[0], x, line], [T_INT, T_INT, T_FLOAT, T_INT])
+        } else {
+            r = rt(g, "__set2", [base, idx[0], idx[1], x, line], [T_INT, T_INT, T_INT, T_FLOAT, T_INT])
+        }
+        return 0
+    }
+    src = gen_expr(g, s.b[0])
+    vals = block_parts(g, target, base_t, line)
+    insert_first(vals, base)
+    append(vals, src)
+    r = rt(g, "__scatter", vals, int_types(8))
+    return 0
+}
+
+int_types(n) = {
+    out = empty_types()
+    for i in 0..n { append(out, T_INT) }
+    return out
+}
+
+insert_first(xs, x) = {
+    append(xs, x)
+    i = len(xs) - 1
+    while i > 0 {
+        xs[i] = xs[i - 1]
+        i = i - 1
+    }
+    xs[0] = x
+}
+
+# ---------- expressions ----------
+
+# the value of e; arrays read straight from a variable, a list or a field are copied
+copied(g, e) = {
+    v = gen_expr(g, e)
+    if not is_array(ty(g, e)) { return v }
+    from_list = e.kind == "Index" and ty(g, e.a[0]).kind == "list"
+    if e.kind == "Name" or from_list or (e.kind == "Field" and e.name != "T") {
+        return rt(g, "__copy", [v], [T_INT])
+    }
+    return v
+}
+
+gen_expr(g, e) = {
+    k = e.kind
+    if k == "Num" {
+        if e.isfloat { return float_repr(e.text) }
+        return lit(e.ival)
+    }
+    if k == "Bool" {
+        if e.flag { return "1" }
+        return "0"
+    }
+    if k == "Str" {                                      # a new string: length, then one byte per cell
+        s = rt(g, "__str_new", [lit(len(e.text))], [T_INT])
+        for i in 0..len(e.text) { emit(g, "storei", op3(g, "i+", s, lit(1 + i)), lit(e.text[i]), "") }
+        return s
+    }
+    if k == "Name" { return var(g, e.name) }
+    if k == "Call" { return gen_call(g, e) }
+    if k == "Binary" { return gen_binary(g, e) }
+    if k == "Unary" {
+        x = gen_expr(g, e.a[0])
+        t = ty(g, e.a[0])
+        if e.op == "not" { return op3(g, "not", x, "") }
+        if is_array(t) { return rt(g, "__ews", [x, "-1.0", "2", "0"], [T_INT, T_FLOAT, T_INT, T_INT]) }
+        if t.kind == "int" { return op3(g, "ineg", x, "") }
+        return op3(g, "fneg", x, "")
+    }
+    if k == "Predict" {
+        x = gen_expr(g, e.a[0])
+        m = var(g, e.name)
+        if ty(g, e.a[0]).kind == "vector" { return rt(g, "__predict1", [m, x], [T_INT, T_INT]) }
+        return rt(g, "__predictm", [m, x], [T_INT, T_INT])
+    }
+    if k == "Index" { return gen_index(g, e) }
+    if k == "Field" {
+        base = gen_expr(g, e.a[0])
+        base_t = ty(g, e.a[0])
+        if base_t.kind == "record" {                     # field k lives at r + k
+            an = g.tg.an
+            fk = index_of(an.recs[rec_index(an, base_t.rname)].strs, e.name)
+            op = "loadi"
+            if an.field_types[rec_index(an, base_t.rname)][fk].kind == "float" { op = "load" }
+            return op3(g, op, op3(g, "i+", base, lit(fk)), "")
+        }
+        if e.name == "T" { return rt(g, "__transpose", [base], [T_INT]) }
+        if e.name == "w" { return op3(g, "loadi", op3(g, "i+", base, "1"), "") }
+        return op3(g, "load", op3(g, "i+", base, "2"), "")
+    }
+    return gen_vector_lit(g, e)
+}
+
+ew_code(op) = {
+    if op == "+" { return "0" }
+    if op == "-" { return "1" }
+    if op == "*" { return "2" }
+    return "3"
+}
+
+gen_binary(g, e) = {
+    op = e.op
+    if op == "and" or op == "or" {
+        r = temp(g)
+        emit(g, "=", gen_expr(g, e.a[0]), "", r)
+        skip = new_label(g)
+        if op == "and" {
+            emit(g, "iffalse", r, "", skip)
+            emit(g, "=", gen_expr(g, e.b[0]), "", r)
+            emit(g, "label", "", "", skip)
+        } else {
+            do_right = new_label(g)
+            emit(g, "iffalse", r, "", do_right)
+            emit(g, "goto", "", "", skip)
+            emit(g, "label", "", "", do_right)
+            emit(g, "=", gen_expr(g, e.b[0]), "", r)
+            emit(g, "label", "", "", skip)
+        }
+        return r
+    }
+    lt = ty(g, e.a[0])
+    rt_ = ty(g, e.b[0])
+    a = gen_expr(g, e.a[0])
+    b = gen_expr(g, e.b[0])
+    if lt.kind == "list" or lt.kind == "record" { return op3(g, "i" + op, a, b) }   # the same object?
+    if lt.kind == "str" {
+        if op == "+" { return rt(g, "__str_cat", [a, b], [T_INT, T_INT]) }
+        order = rt(g, "__str_cmp", [a, b], [T_INT, T_INT])        # -1, 0 or 1
+        return op3(g, "i" + op, order, "0")
+    }
+    if op == "@" {
+        if lt.kind == "vector" and rt_.kind == "vector" { return rt(g, "__dot", [a, b], [T_INT, T_INT]) }
+        rows = 1
+        inner = lt.d1
+        if lt.kind == "matrix" {
+            rows = lt.d1
+            inner = lt.d2
+        }
+        cols = 1
+        if rt_.kind == "matrix" { cols = rt_.d2 }
+        vec = "0"
+        if ty(g, e).kind == "vector" { vec = "1" }
+        return rt(g, "__matmul", [a, b, lit(rows), lit(inner), lit(cols), vec], int_types(6))
+    }
+    if is_array(lt) and is_array(rt_) { return rt(g, "__ew", [a, b, ew_code(op)], int_types(3)) }
+    if is_array(lt) {
+        return rt(g, "__ews", [a, to_float(g, b, rt_), ew_code(op), "0"], [T_INT, T_FLOAT, T_INT, T_INT])
+    }
+    if is_array(rt_) {
+        return rt(g, "__ews", [b, to_float(g, a, lt), ew_code(op), "1"], [T_INT, T_FLOAT, T_INT, T_INT])
+    }
+    if op == "//" or op == "%" {
+        if not (e.b[0].kind == "Num" and not e.b[0].isfloat and e.b[0].ival != 0) {
+            z = op3(g, "i==", b, "0")
+            ok = new_label(g)
+            emit(g, "iffalse", z, "", ok)
+            x = rt(g, "__div_zero", [lit(e.line)], [T_INT])
+            emit(g, "label", "", "", ok)
+        }
+        return op3(g, "i" + op, a, b)
+    }
+    if lt.kind == "bool" or (op != "/" and lt.kind == "int" and rt_.kind == "int") { return op3(g, "i" + op, a, b) }
+    return op3(g, "f" + op, to_float(g, a, lt), to_float(g, b, rt_))
+}
+
+printer_name(t) = {
+    if t.kind == "int" { return "__print_int" }
+    if t.kind == "float" { return "__print_float" }
+    if t.kind == "bool" { return "__print_bool" }
+    if t.kind == "vector" { return "__print_vector" }
+    if t.kind == "matrix" { return "__print_matrix" }
+    return "__print_str"
+}
+
+# the type a value is passed to a runtime printer as
+print_arg_type(t) = {
+    if t.kind == "bool" or t.kind == "int" or t.kind == "float" { return t }
+    return T_INT
+}
+
+bit_op(name) = {
+    if name == "shl" { return "ishl" }
+    if name == "shr" { return "ishr" }
+    if name == "band" { return "iand" }
+    if name == "bor" { return "ior" }
+    return "ixor"
+}
+
+intrinsic_op(name) = {
+    if name == "__float" { return "itof" }
+    if name == "__trunc" { return "ftoi" }
+    return substr(name, 2, len(name))                    # __alloc -> alloc, ...
+}
+
+gen_call(g, e) = {
+    name = e.name
+    an = g.tg.an
+    if name == "print" {
+        for i in 0..len(e.xs) {
+            arg = e.xs[i]
+            if i > 0 { emit(g, "putc", "32", "", "") }
+            if arg.kind == "Str" {
+                write_text(g, arg.text)
+            } else {
+                t = ty(g, arg)
+                x = gen_expr(g, arg)
+                if t.kind == "list" or t.kind == "record" {          # a printer generated for this type
+                    emit(g, "param", x, "", "")
+                    emit(g, "call", printer_for(g.tg, t), "1", "")
+                } else {
+                    r = rt(g, printer_name(t), [x], [print_arg_type(t)])
+                }
+            }
+        }
+        emit(g, "putc", "10", "", "")
+        return ""
+    }
+    if name == "shl" or name == "shr" or name == "band" or name == "bor" or name == "bxor" {
+        a = gen_expr(g, e.xs[0])
+        b = gen_expr(g, e.xs[1])
+        return op3(g, bit_op(name), a, b)
+    }
+    if name == "read_file" { return rt(g, "__read_file", [gen_expr(g, e.xs[0]), lit(e.line)], [T_INT, T_INT]) }
+    if name == "write_file" {
+        p = gen_expr(g, e.xs[0])
+        s = gen_expr(g, e.xs[1])
+        r = rt(g, "__write_file", [p, s, lit(e.line)], int_types(3))
+        return ""
+    }
+    if name == "args" { return rt(g, "__args", empty_strs(), empty_types()) }
+    if name == "exit" {
+        emit(g, "exit", gen_expr(g, e.xs[0]), "", "")
+        return ""
+    }
+    if name == "__write" {
+        write_text(g, e.xs[0].text)
+        return ""
+    }
+    if index_of(INTRINSIC_NAMES, name) >= 0 {
+        op = intrinsic_op(name)
+        vals = empty_strs()
+        for i in 0..len(e.xs) { append(vals, gen_expr(g, e.xs[i])) }
+        if op == "store" { vals[1] = to_float(g, vals[1], ty(g, e.xs[1])) }
+        if op == "store" or op == "storei" {
+            emit(g, op, vals[0], vals[1], "")
+            return ""
+        }
+        if op == "putc" or op == "exit" {
+            emit(g, op, vals[0], "", "")
+            return ""
+        }
+        if op == "cmdline" { return op3(g, op, "", "") }
+        if op == "writef" { return op3(g, op, vals[0], vals[1]) }
+        return op3(g, op, vals[0], "")
+    }
+    if name == "list" { return rt(g, "__list_new", empty_strs(), empty_types()) }
+    if name == "append" or name == "pop" {
+        xs = gen_expr(g, e.xs[0])
+        floats = elem_of(ty(g, e.xs[0])).kind == "float"
+        if name == "pop" {
+            if floats { return rt(g, "__list_popf", [xs, lit(e.line)], [T_INT, T_INT]) }
+            return rt(g, "__list_pop", [xs, lit(e.line)], [T_INT, T_INT])
+        }
+        x = copied(g, e.xs[1])
+        if floats {
+            r = rt(g, "__list_appendf", [xs, x], [T_INT, T_FLOAT])
+        } else {
+            r = rt(g, "__list_append", [xs, x], [T_INT, T_INT])
+        }
+        return ""
+    }
+    if name == "len" { return op3(g, "loadi", gen_expr(g, e.xs[0]), "") }   # str and list keep it at +0
+    if name == "substr" {
+        s = gen_expr(g, e.xs[0])
+        a = gen_expr(g, e.xs[1])
+        b = gen_expr(g, e.xs[2])
+        return rt(g, "__substr", [s, a, b, lit(e.line)], int_types(4))
+    }
+    if name == "chr" { return rt(g, "__chr", [gen_expr(g, e.xs[0]), lit(e.line)], [T_INT, T_INT]) }
+    if name == "str" {
+        t = ty(g, e.xs[0])
+        x = gen_expr(g, e.xs[0])
+        if t.kind == "str" { return x }
+        return rt(g, "__str_" + t.kind, [x], [t])
+    }
+    if name == "sum" or name == "mean" or name == "std" {
+        v = gen_expr(g, e.xs[0])
+        kind = "0"
+        if name == "mean" { kind = "1" }
+        if name == "std" { kind = "2" }
+        if ty(g, e.xs[0]).kind == "vector" { return rt(g, "__vreduce", [v, kind], [T_INT, T_INT]) }
+        return rt(g, "__mreduce", [v, kind], [T_INT, T_INT])
+    }
+    if name == "dot" {
+        a = gen_expr(g, e.xs[0])
+        b = gen_expr(g, e.xs[1])
+        return rt(g, "__dot", [a, b], [T_INT, T_INT])
+    }
+    if name == "normalize" or name == "minmax" { return rt(g, "__" + name, [gen_expr(g, e.xs[0])], [T_INT]) }
+    if rec_index(an, name) >= 0 and not current_runtime(g.tg) {      # Name(e1, e2, ...)
+        fts = an.field_types[rec_index(an, name)]
+        n = len(fts)
+        if n < 1 { n = 1 }                               # one cell per field (never 0: identity)
+        r = op3(g, "alloc", lit(n), "")
+        for i in 0..len(e.xs) { store_field(g, r, i, fts[i], copied(g, e.xs[i]), ty(g, e.xs[i])) }
+        return r
+    }
+    spec = current(an, callee_at(g.callee_ids, g.callee_specs, e))   # a user function or runtime routine
+    vals = empty_strs()
+    for i in 0..len(e.xs) { append(vals, copied(g, e.xs[i])) }
+    return call_spec(g, spec, vals)
+}
+
+store_field(g, r, k, field_t, v, value_t) = {
+    addr = op3(g, "i+", r, lit(k))
+    if field_t.kind == "float" {                         # look-ahead may have widened the field
+        emit(g, "store", addr, to_float(g, v, value_t), "")
+    } else {
+        emit(g, "storei", addr, v, "")
+    }
+}
+
+write_text(g, text) = {
+    for i in 0..len(text) { emit(g, "putc", lit(text[i]), "", "") }
+}
+
+# ---------- indexing ----------
+
+is_element(e, base_t) = {
+    if len(e.xs) != dim_count(base_t) { return false }
+    ok = true
+    for i in 0..len(e.xs) { if e.xs[i].kind == "Slice" { ok = false } }
+    return ok
+}
+
+# start of range(n)[a:b:c] (like Python's slice.indices); only used when the slice is not empty
+slice_start(n, has_start, start, step) = {
+    lower = 0
+    upper = n
+    if step < 0 {
+        lower = -1
+        upper = n - 1
+    }
+    a = lower
+    if step < 0 { a = upper }
+    if has_start {
+        a = start
+        if a < 0 { a = a + n }
+        if a < lower { a = lower } else if a > upper { a = upper }
+    }
+    return a
+}
+
+# (start, step, count) of one dimension: a whole dimension, a slice, or one checked index
+part(g, items, size, line) = {
+    if len(items) == 0 { return ["0", "1", lit(size)] }
+    it = items[0]
+    if it.kind == "Slice" {
+        # (separate ints: a bracket literal of numbers would be a vector of floats)
+        lo = 0
+        hi = 0
+        step = 1
+        if len(it.a) > 0 { lo = int_literal(it.a[0]) }
+        if len(it.b) > 0 { hi = int_literal(it.b[0]) }
+        if len(it.c) > 0 { step = int_literal(it.c[0]) }
+        count = slice_length(size, len(it.a) > 0, lo, len(it.b) > 0, hi, len(it.c) > 0, step)
+        start = 0
+        if count > 0 { start = slice_start(size, len(it.a) > 0, lo, step) }
+        return [lit(start), lit(step), lit(count)]
+    }
+    k = rt(g, "__index", [gen_expr(g, it), lit(size), line], int_types(3))
+    return [k, "1", "1"]
+}
+
+block_parts(g, e, base_t, line) = {
+    out = empty_strs()
+    first = list()
+    append(first, e.xs[0])
+    if base_t.kind == "vector" {
+        out = ["0", "1", "1"]
+        more = part(g, first, base_t.d1, line)
+        for i in 0..3 { append(out, more[i]) }
+        return out
+    }
+    out = part(g, first, base_t.d1, line)
+    second = list()
+    if len(e.xs) > 1 { append(second, e.xs[1]) }
+    more = part(g, second, base_t.d2, line)
+    for i in 0..3 { append(out, more[i]) }
+    return out
+}
+
+gen_index(g, e) = {
+    base_t = ty(g, e.a[0])
+    base = gen_expr(g, e.a[0])
+    line = lit(e.line)
+    if base_t.kind == "list" {
+        iv = gen_expr(g, e.xs[0])
+        if elem_of(base_t).kind == "float" { return rt(g, "__list_getf", [base, iv, line], int_types(3)) }
+        return rt(g, "__list_get", [base, iv, line], int_types(3))
+    }
+    if base_t.kind == "str" { return rt(g, "__str_get", [base, gen_expr(g, e.xs[0]), line], int_types(3)) }
+    if is_element(e, base_t) {
+        idx = empty_strs()
+        for i in 0..len(e.xs) { append(idx, gen_expr(g, e.xs[i])) }
+        if base_t.kind == "vector" { return rt(g, "__get1", [base, idx[0], line], int_types(3)) }
+        return rt(g, "__get2", [base, idx[0], idx[1], line], int_types(4))
+    }
+    vals = block_parts(g, e, base_t, line)
+    insert_first(vals, base)
+    vec = "0"
+    if ty(g, e).kind == "vector" { vec = "1" }
+    append(vals, vec)
+    return rt(g, "__gather", vals, int_types(8))
+}
+
+gen_vector_lit(g, e) = {
+    t = ty(g, e)
+    if t.kind == "list" {                                # ["a", "b"]: a new list, appended in order
+        xs = rt(g, "__list_new", empty_strs(), empty_types())
+        floats = elem_of(t).kind == "float"
+        for i in 0..len(e.xs) {
+            if floats {
+                r = rt(g, "__list_appendf", [xs, copied(g, e.xs[i])], [T_INT, T_FLOAT])
+            } else {
+                r = rt(g, "__list_append", [xs, copied(g, e.xs[i])], [T_INT, T_INT])
+            }
+        }
+        return xs
+    }
+    if t.kind == "vector" {
+        q = rt(g, "__new", ["1", lit(len(e.xs))], [T_INT, T_INT])
+        for i in 0..len(e.xs) {
+            x = to_float(g, gen_expr(g, e.xs[i]), ty(g, e.xs[i]))
+            addr = op3(g, "i+", q, lit(2 + i))
+            emit(g, "store", addr, x, "")
+        }
+        return q
+    }
+    q = rt(g, "__new", [lit(t.d1), lit(t.d2)], [T_INT, T_INT])
+    for i in 0..len(e.xs) {
+        row = gen_expr(g, e.xs[i])
+        r = rt(g, "__scatter", [q, lit(i), "1", "1", "0", "1", lit(t.d2), row], int_types(8))
+    }
+    return q
+}
+
+# ---------- printers for lists and records (generated per type) ----------
+
+fn_index(tg, name) = {
+    k = -1
+    for i in 0..len(tg.fns) { if k < 0 and tg.fns[i].name == name { k = i } }
+    return k
+}
+
+printer_for(tg, t) = {
+    name = "__show:" + ty_str(t)
+    if fn_index(tg, name) >= 0 { return name }
+    fn = new_fn(name, ["x"], true, ["i"], "")
+    fns = tg.fns
+    append(fns, fn)
+    g = new_fg(tg, fn, empty_types(), 0, empty_ints(), tg.todo, new_scope(name, list()), false)
+    if t.kind == "list" {
+        emit(g, "putc", "91", "", "")
+        n = op3(g, "loadi", "x", "")
+        i = temp(g)
+        emit(g, "=", "0", "", i)
+        top = new_label(g)
+        end = new_label(g)
+        no_sep = new_label(g)
+        emit(g, "label", "", "", top)
+        emit(g, "iffalse", op3(g, "i<", i, n), "", end)
+        emit(g, "iffalse", op3(g, "i>", i, "0"), "", no_sep)
+        write_text(g, ", ")
+        emit(g, "label", "", "", no_sep)
+        if elem_of(t).kind != "unknown" {                # list[?] has no elements: nothing to show
+            getter = "__list_get"
+            if elem_of(t).kind == "float" { getter = "__list_getf" }
+            show_value(tg, g, rt(g, getter, ["x", i, "0"], int_types(3)), elem_of(t))
+        }
+        emit(g, "i+", i, "1", i)
+        emit(g, "goto", "", "", top)
+        emit(g, "label", "", "", end)
+        emit(g, "putc", "93", "", "")
+    } else {
+        an = tg.an
+        decl = an.recs[rec_index(an, t.rname)]
+        write_text(g, t.rname + "(")
+        for k in 0..len(decl.strs) {
+            sep = ""
+            if k > 0 { sep = ", " }
+            write_text(g, sep + decl.strs[k] + "=")
+            ft = an.field_types[rec_index(an, t.rname)][k]
+            if is_none_ty(ft) or ft.kind == "unknown" {
+                write_text(g, "?")
+            } else {
+                op = "loadi"
+                if ft.kind == "float" { op = "load" }
+                show_value(tg, g, op3(g, op, op3(g, "i+", "x", lit(k)), ""), ft)
+            }
+        }
+        write_text(g, ")")
+    }
+    emit(g, "return", "", "", "")
+    return name
+}
+
+# one value inside a list or record (strings quoted there)
+show_value(tg, g, v, t) = {
+    if t.kind == "list" or t.kind == "record" {
+        emit(g, "param", v, "", "")
+        emit(g, "call", printer_for(tg, t), "1", "")
+    } else if t.kind == "str" {
+        r = rt(g, "__print_quoted", [v], [T_INT])
+    } else {
+        r = rt(g, printer_name(t), [v], [print_arg_type(t)])
+    }
+}
+
+# ---------- the program ----------
+
+kind_letter(t) = {
+    if t.kind == "float" { return "f" }
+    return "i"
+}
+
+generate(an, program) = {
+    no_specs = list()
+    if false { append(no_specs, an.memo[0]) }
+    fns = list()
+    if false { append(fns, new_fn("", empty_strs(), false, empty_strs(), "")) }
+    tg = TG(an, fns, copy_specs(no_specs), empty_strs(), copy_specs(no_specs), copy_specs(no_specs))
+    main = new_fn("main", empty_strs(), false, empty_strs(), "")
+    g = new_fg(tg, main, an.main_types, program.id, an.main_ids, an.main_specs, an.globals, true)
+    gen_stmts(g, program.xs)
+    emit(g, "return", "", "", "")
+    all_fns = tg.fns
+    append(all_fns, main)
+    k = 0
+    while k < len(tg.todo) {
+        spec = tg.todo[k]
+        kinds = empty_strs()
+        for i in 0..len(spec.argtypes) { append(kinds, kind_letter(spec.argtypes[i])) }
+        ret = ""
+        if spec.ret.kind != "none" { ret = kind_letter(spec.ret) }
+        fn = new_fn(tg.spec_names[index_of_spec(tg, spec)], copy_strs(spec.fdef.strs),
+                    starts_with(spec.fdef.name, "__"), kinds, ret)
+        cur = list()
+        append(cur, spec)
+        tg.current = cur
+        g = new_fg(tg, fn, spec.types, spec.base, spec.callee_ids, spec.callee_specs, spec.scope, false)
+        for i in 0..len(spec.fdef.strs) {
+            p = spec.fdef.strs[i]
+            if spec.argtypes[i].kind == "int" and lookup_local(spec.scope, p)[0].type.kind == "float" {
+                emit(g, "itof", p, "", p)              # the look-ahead widened this parameter
+            }
+        }
+        gen_stmts(g, spec.fdef.xs)
+        if spec.ret.kind == "none" { emit(g, "return", "", "", "") }
+        all_fns = tg.fns
+        append(all_fns, fn)
+        k = k + 1
+    }
+    ordered = list()
+    for i in 0..len(tg.fns) { if not tg.fns[i].runtime { append(ordered, tg.fns[i]) } }
+    for i in 0..len(tg.fns) { if tg.fns[i].runtime { append(ordered, tg.fns[i]) } }
+    tg.fns = ordered
+    return tg
+}
+
+current_runtime(tg) = len(tg.current) > 0 and starts_with(tg.current[0].fdef.name, "__")
+
+index_of_spec(tg, spec) = {
+    k = -1
+    for i in 0..len(tg.spec_objs) { if k < 0 and tg.spec_objs[i] == spec { k = i } }
+    return k
+}
+
+# ---------- printing (like format_tac) ----------
+
+instr_text(ins) = {
+    op = ins.op
+    r = ins.res
+    a1 = ins.a1
+    a2 = ins.a2
+    if op == "=" { return r + " = " + a1 }
+    if (substr(op, 0, 1) == "i" or substr(op, 0, 1) == "f") and index_of(ARITH_OPS, substr(op, 1, len(op))) >= 0 {
+        return r + " = " + a1 + " " + substr(op, 1, len(op)) + " " + a2
+    }
+    if op == "itof" { return r + " = inttofloat(" + a1 + ")" }
+    if op == "ineg" or op == "fneg" { return r + " = -" + a1 }
+    if op == "not" { return r + " = not " + a1 }
+    if op == "ishl" or op == "ishr" or op == "iand" or op == "ior" or op == "ixor" {
+        return r + " = " + substr(op, 1, len(op)) + "(" + a1 + ", " + a2 + ")"
+    }
+    if op == "cmdline" { return r + " = cmdline()" }
+    if op == "writef" { return r + " = writef(" + a1 + ", " + a2 + ")" }
+    if op == "ftoi" or op == "sqrt" or op == "alloc" or op == "load" or op == "loadi" or op == "readf" {
+        return r + " = " + op + "(" + a1 + ")"
+    }
+    if op == "store" or op == "storei" { return op + "(" + a1 + ", " + a2 + ")" }
+    if op == "putc" or op == "exit" { return op + "(" + a1 + ")" }
+    if op == "label" { return r + ":" }
+    if op == "goto" { return "goto " + r }
+    if op == "iffalse" { return "if_false " + a1 + " goto " + r }
+    if op == "param" { return "param " + a1 }
+    if op == "call" {
+        if r != "" { return r + " = call " + a1 + ", " + a2 }
+        return "call " + a1 + ", " + a2
+    }
+    if a1 == "" { return "return" }                      # op == "return"
+    return "return " + a1
+}
+
+# split at leaders: the first instruction, every label, every instruction after a jump/return/exit
+basic_blocks(code) = {
+    blocks = list()
+    cur = list()
+    if false {
+        append(cur, code[0])
+        append(blocks, cur)
+    }
+    for i in 0..len(code) {
+        ins = code[i]
+        if ins.op == "label" and len(cur) > 0 {
+            append(blocks, cur)
+            cur = list()
+        }
+        append(cur, ins)
+        if ins.op == "goto" or ins.op == "iffalse" or ins.op == "return" or ins.op == "exit" {
+            append(blocks, cur)
+            cur = list()
+        }
+    }
+    if len(cur) > 0 { append(blocks, cur) }
+    return blocks
+}
+
+# include_runtime: also print the runtime routines' code (like format_tac(..., include_runtime=True))
+print_tac(tg, include_runtime) = {
+    used = empty_strs()
+    for f in 0..len(tg.fns) {
+        fn = tg.fns[f]
+        if fn.runtime and not include_runtime {
+            append(used, fn.name)
+        } else {
+            head = "function " + fn.name
+            if len(fn.params) > 0 { head = head + "  params: " + join_strs(fn.params, ", ") }
+            print(head)
+            blocks = basic_blocks(fn.code)
+            for i in 0..len(blocks) {
+                print("  B" + str(i + 1) + ":")
+                b = blocks[i]
+                for j in 0..len(b) {
+                    pad = "    "
+                    if b[j].op == "label" { pad = "  " }
+                    print(pad + instr_text(b[j]))
+                }
+            }
+            print("")
+        }
+    }
+    if len(used) > 0 { print("runtime routines used: " + join_strs(sort_strs(used), ", ")) }
+}
