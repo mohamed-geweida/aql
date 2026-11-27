@@ -15,7 +15,8 @@ from aqlc.interpreter import run  # noqa: E402
 from aqlc.ir import generate, load_runtime  # noqa: E402
 from aqlc.lexer import lex  # noqa: E402
 from aqlc.ll1_parser import parse  # noqa: E402
-from aqlc.ast_nodes import build_ast  # noqa: E402
+from aqlc.ast_nodes import build_ast, format_ast  # noqa: E402
+from aqlc.ast_nodes import build_ast as py_build_ast  # noqa: E402
 from aqlc.optimize import optimize  # noqa: E402
 from aqlc.semantic import Analyzer  # noqa: E402
 from aqlc.sources import load_program  # noqa: E402
@@ -47,6 +48,17 @@ return
 '''
 
 
+# AST conversion errors and the float formats of Python's repr() (fixed and scientific).
+AST_CASES = b'''f(x + 1, y) = 2
+record R(a, b.c, 3)
+floats = [0.0, 10.0, 2.50, 007.25, 0.00001, 0.0001, 0.000123, 1234567890123456.0, 10000000000000000.0]
+more = [100000000000000000000.0, 123456789012345.0, 3.14159, 0.5]
+s = ["tab\\n", "q'uote", "d\\"q", "both'\\"", "back\\\\slash"]
+g(v) = v |> h(2) |> k
+m[0:2, ::-1] = v[1:]
+'''
+
+
 def compile_driver():
     tokens, errors, smap = load_program(os.path.join(ROOT, "selfhost", "aqlc.aql"))
     assert not errors, errors
@@ -68,10 +80,17 @@ def expected(mode: str, path_arg: str, source: str) -> str:
     tokens, errors = lex(source)
     if mode == "--tokens":
         lines = ["line:col\tkind\tlexeme"] + [str(t) for t in tokens]
-    else:
+    elif mode == "--tree":
         tree, syntax = parse(tokens)
         lines = [tree.format()]
         errors = errors + syntax
+    else:                                                 # --ast: only from a clean lex + parse
+        tree, syntax = parse(tokens)
+        errors = errors + syntax
+        lines = []
+        if not errors:
+            program, errors = py_build_ast(tree)
+            lines = [format_ast(program)]
     lines += [e.format(path_arg, source) for e in errors]
     return "\n".join(lines) + "\n"
 
@@ -85,7 +104,7 @@ class TestSelfHosted(unittest.TestCase):
         cls.exe = os.path.join(BUILD, "aqlc.exe")
         build_exe(cls.tac, cls.exe)
         cls.extra = {}
-        for name, data in (("tricky.aql", TRICKY), ("broken.aql", BROKEN)):
+        for name, data in (("tricky.aql", TRICKY), ("broken.aql", BROKEN), ("ast_cases.aql", AST_CASES)):
             path = os.path.join(BUILD, name)
             with open(path, "wb") as fh:
                 fh.write(data)
@@ -105,7 +124,7 @@ class TestSelfHosted(unittest.TestCase):
         out = sorted(glob.glob(os.path.join(ROOT, "examples", "**", "*.aql"), recursive=True))
         out += sorted(glob.glob(os.path.join(ROOT, "tests", "programs", "*.aql")))
         out += [os.path.join(ROOT, "runtime", "runtime.aql")]
-        out += [os.path.join(ROOT, "selfhost", f) for f in ("lexer.aql", "parser.aql")]   # no imports in them
+        out += [os.path.join(ROOT, "selfhost", f) for f in ("lexer.aql", "parser.aql", "ast.aql")]   # no imports in them
         return out + list(self.extra.values())
 
     def test_tokens(self):
@@ -117,6 +136,11 @@ class TestSelfHosted(unittest.TestCase):
         for path in self.files():
             with self.subTest(path=path):
                 self.check("--tree", path)
+
+    def test_ast(self):
+        for path in self.files():
+            with self.subTest(path=path):
+                self.check("--ast", path)
 
     def test_error_files_really_have_errors(self):
         self.assertGreaterEqual(len(lex(TRICKY.decode("utf-8"))[1]), 8)

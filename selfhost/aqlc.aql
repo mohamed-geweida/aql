@@ -2,12 +2,14 @@
 #
 #     aqlc --tokens prog.aql      like `python aql.py --tokens prog.aql`
 #     aqlc --tree prog.aql        like `python aql.py --tree prog.aql`
+#     aqlc --ast prog.aql         like `python aql.py --ast prog.aql`
 #
 # Output goes to standard output; errors follow the listing in the standard format
 # (file:line:col: error: message, the source line, a caret). Exit code 1 if there were errors.
 
 import "lexer.aql"
 import "parser.aql"
+import "ast.aql"
 
 print_tokens(toks) = {
     tab = chr(9)
@@ -33,8 +35,8 @@ print_errors(path, source, errs) = {
 }
 
 a = args()
-if len(a) != 2 or (a[0] != "--tokens" and a[0] != "--tree") {
-    print("usage: aqlc --tokens|--tree file.aql")
+if len(a) != 2 or (a[0] != "--tokens" and a[0] != "--tree" and a[0] != "--ast") {
+    print("usage: aqlc --tokens|--tree|--ast file.aql")
     exit(2)
 }
 mode = a[0]
@@ -48,7 +50,12 @@ if mode == "--tokens" {
 } else {
     g = build_grammar()
     tree = parse(g, toks, errs)
-    print_tree(tree, 0)
+    if mode == "--tree" {
+        print_tree(tree, 0)
+    } else if len(errs) == 0 {                          # the AST is built only from a clean parse
+        program = build_ast(tree, errs)
+        format_node(program, 0)
+    }
 }
 print_errors(path, source, errs)
 if len(errs) > 0 { exit(1) }

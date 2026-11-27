@@ -227,6 +227,9 @@ then retired. See SPEC §7 and §7a.
 - [x] `selfhost/parser.aql`: grammar text, FIRST/FOLLOW, LL(1) table and the predictive parser with
       panic mode, all in Aql; `aqlc --tree` prints exactly what `aql --tree` prints (plus errors)
 - [x] Imports (SPEC §7a): `selfhost/aqlc.aql` is the driver; it imports `lexer.aql` and `parser.aql`
-- [ ] `selfhost/semantic.aql`, `ir.aql`, `x64.aql`, `pe.aql`
+- [x] `selfhost/ast.aql`: parse tree -> AST; `aqlc --ast` prints exactly what `aql --ast` prints
+- [ ] `selfhost/symtab.aql` (own hash table, scopes) and `semantic.aql` (types, shapes,
+      specialization); `aqlc --symbols` identical, same semantic errors and warnings
+- [ ] `selfhost/ir.aql`, `optimize.aql`, `x64.aql`, `pe.aql`
 - [ ] Bootstrap: stage 0 builds `aqlc1.exe`; `aqlc1.exe` builds `aqlc2.exe`; outputs identical
 - [ ] `aql.exe` built by itself becomes the official compiler

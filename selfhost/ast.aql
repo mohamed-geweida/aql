@@ -1,0 +1,520 @@
+# Parse tree -> AST, written in Aql (Phase 8e). A library, imported by selfhost/aqlc.aql.
+#
+# A translation of aqlc/ast_nodes.py. Aql records have no inheritance, so every AST node is one
+# record N with general slots; `kind` says which Python class it stands for and SCHEMA-like
+# tables (schema_of) say which slot holds which field:
+#   name, op, text  strings          ival / text + isfloat   a number literal
+#   flag            Bool value       strs                    params / record fields
+#   a, b, c, d      one child each (a list of 0 or 1 nodes: Aql has no "none")
+#   xs, ys          child lists
+# format_node prints exactly like ast_nodes.format_ast (`--ast`).
+# Needs lexer.aql (Token, Diag, pyrepr) and parser.aql (Node, EPS) imported first.
+
+record N(kind, line, col, name, op, text, ival, isfloat, flag, strs, a, b, c, d, xs, ys)
+
+mk(kind, line, col) = N(kind, line, col, "", "", "", 0, false, false, list(), list(), list(), list(), list(),
+                        list(), list())
+
+one(n) = {
+    xs = list()
+    append(xs, n)
+    return xs
+}
+
+tok_node(kind, t) = mk(kind, t.line, t.col)
+
+name_node(t) = {
+    n = tok_node("Name", t)
+    n.name = t.lexeme
+    return n
+}
+
+binary(t, op, left, right) = {
+    n = tok_node("Binary", t)
+    n.op = op
+    n.a = one(left)
+    n.b = one(right)
+    return n
+}
+
+# ---------- literals ----------
+
+parse_int(s) = {
+    v = 0
+    for i in 0..len(s) { v = v * 10 + s[i] - 48 }
+    return v
+}
+
+# the value of a string literal: \" \\ \n, and an unknown escape keeps its character
+unescape(lexeme) = {
+    out = ""
+    i = 1
+    while i < len(lexeme) - 1 {
+        c = lexeme[i]
+        if c == 92 {
+            e = lexeme[i + 1]
+            if e == 110 { out = out + chr(10) } else { out = out + chr(e) }
+            i = i + 2
+        } else {
+            out = out + chr(c)
+            i = i + 1
+        }
+    }
+    return out
+}
+
+zeros(k) = {
+    s = ""
+    for i in 0..k { s = s + "0" }
+    return s
+}
+
+# Python's repr() of float(literal) for a literal `digits.digits`: the shortest digits, fixed
+# notation for exponents -4..15, otherwise 1.5e+16 / 1e-05.
+# shortcut: exact for literals with at most 15 significant digits (all floats round-trip there);
+# longer literals keep their digits instead of Python's rounded shortest form.
+float_repr(lexeme) = {
+    point = 0
+    while lexeme[point] != 46 { point = point + 1 }
+    digits = substr(lexeme, 0, point) + substr(lexeme, point + 1, len(lexeme))
+    z = 0
+    while z < len(digits) and digits[z] == 48 { z = z + 1 }
+    if z == len(digits) { return "0.0" }
+    last = len(digits)
+    while digits[last - 1] == 48 { last = last - 1 }
+    sig = substr(digits, z, last)
+    e = point - 1 - z                                   # the power of ten of the first significant digit
+    if e >= -4 and e < 16 {
+        if e < 0 { return "0." + zeros(-e - 1) + sig }
+        if len(sig) <= e + 1 { return sig + zeros(e + 1 - len(sig)) + ".0" }
+        return substr(sig, 0, e + 1) + "." + substr(sig, e + 1, len(sig))
+    }
+    mant = substr(sig, 0, 1)
+    if len(sig) > 1 { mant = mant + "." + substr(sig, 1, len(sig)) }
+    esign = "+"
+    if e < 0 { esign = "-" }
+    ae = e
+    if ae < 0 { ae = -ae }
+    ex = str(ae)
+    if len(ex) < 2 { ex = "0" + ex }
+    return mant + "e" + esign + ex
+}
+
+# ---------- conversion (one function per non-terminal, like Converter in ast_nodes.py) ----------
+
+stmt_list(n, errs) = {
+    out = list()
+    while n.kids[0].symbol != EPS {
+        append(out, stmt(n.kids[0].kids[0], errs))
+        n = n.kids[1]
+    }
+    return out
+}
+
+block(n, errs) = stmt_list(n.kids[1], errs)
+
+stmt(n, errs) = {
+    k = n.kids
+    s = n.symbol
+    if s == "IdStmt" { return id_stmt(n, errs) }
+    if s == "If" { return if_stmt(n, errs) }
+    if s == "While" {
+        w = tok_node("While", k[0].tok)
+        w.a = one(expr(k[1], errs))
+        w.xs = block(k[2], errs)
+        return w
+    }
+    if s == "For" {
+        f = tok_node("For", k[0].tok)
+        f.name = k[1].tok.lexeme
+        f.a = one(expr(k[3], errs))
+        f.b = one(expr(k[5], errs))
+        f.xs = block(k[6], errs)
+        return f
+    }
+    if s == "Return" {
+        r = tok_node("Return", k[0].tok)
+        r.a = one(expr(k[1], errs))
+        return r
+    }
+    if s == "Model" {
+        m = tok_node("ModelDecl", k[1].tok)
+        m.name = k[1].tok.lexeme
+        m.op = k[3].tok.lexeme
+        m.xs = arg_list(k[5], errs)
+        return m
+    }
+    if s == "Train" {
+        t = tok_node("Train", k[1].tok)
+        t.name = k[1].tok.lexeme
+        t.a = one(expr(k[3], errs))
+        t.b = one(expr(k[5], errs))
+        t.c = one(expr(k[7], errs))
+        t.d = one(expr(k[9], errs))
+        if k[10].kids[0].symbol == "seed" { t.xs = one(expr(k[10].kids[1], errs)) }
+        return t
+    }
+    if s == "Record" {
+        r = tok_node("RecordDecl", k[1].tok)
+        r.name = k[1].tok.lexeme
+        items = arg_list(k[3], errs)
+        for i in 0..len(items) {
+            if items[i].kind == "Name" {
+                append(r.strs, items[i].name)
+            } else {
+                append(errs, Diag("fields of record '" + r.name + "' must be plain names", items[i].line, items[i].col))
+            }
+        }
+        return r
+    }
+    b = tok_node("BlockStmt", k[0].tok)                  # s == "Block"
+    b.xs = block(n, errs)
+    return b
+}
+
+id_stmt(n, errs) = {
+    t = n.kids[0].tok
+    rest = n.kids[1].kids
+    first = rest[0].symbol
+    if first == "=" {                                    # id = Expr
+        a = tok_node("Assign", t)
+        a.name = t.lexeme
+        a.a = one(expr(rest[1], errs))
+        return a
+    }
+    if first == "DOT" {                                  # id . id = Expr
+        f = tok_node("FieldAssign", t)
+        f.a = one(name_node(t))
+        f.name = rest[1].tok.lexeme
+        f.b = one(expr(rest[3], errs))
+        return f
+    }
+    if first == "[" {                                    # id [ IndexList ] = Expr
+        target = tok_node("Index", rest[0].tok)
+        target.a = one(name_node(t))
+        target.xs = index_list(rest[1], errs)
+        ia = tok_node("IndexAssign", t)
+        ia.a = one(target)
+        ia.b = one(expr(rest[4], errs))
+        return ia
+    }
+    items = arg_list(rest[1], errs)                       # id ( ArgList ) CallRest
+    call_rest = rest[3].kids
+    if call_rest[0].symbol == EPS {
+        c = tok_node("Call", t)
+        c.name = t.lexeme
+        c.xs = items
+        es = tok_node("ExprStmt", t)
+        es.a = one(c)
+        return es
+    }
+    f = tok_node("FuncDef", t)
+    f.name = t.lexeme
+    for i in 0..len(items) {
+        if items[i].kind == "Name" {
+            append(f.strs, items[i].name)
+        } else {
+            append(errs, Diag("parameters of '" + t.lexeme + "' must be plain names", items[i].line, items[i].col))
+        }
+    }
+    body = call_rest[1].kids[0]                          # FnBody -> Expr | Block
+    if body.symbol == "Block" {
+        f.xs = block(body, errs)
+    } else {
+        e = expr(body, errs)
+        r = mk("Return", e.line, e.col)
+        r.a = one(e)
+        f.xs = one(r)
+    }
+    return f
+}
+
+if_stmt(n, errs) = {
+    k = n.kids
+    s = tok_node("If", k[0].tok)
+    s.a = one(expr(k[1], errs))
+    s.xs = block(k[2], errs)
+    else_part = k[3].kids
+    if else_part[0].symbol == "else" {
+        body = else_part[1].kids[0]                      # ElseBody -> Block | If
+        if body.symbol == "Block" { s.ys = block(body, errs) } else { s.ys = one(if_stmt(body, errs)) }
+    }
+    return s
+}
+
+arg_list(n, errs) = {
+    out = list()
+    if n.kids[0].symbol == EPS { return out }
+    append(out, expr(n.kids[0], errs))
+    tail = n.kids[1]
+    while tail.kids[0].symbol != EPS {                   # ArgTail -> , Expr ArgTail | ε
+        append(out, expr(tail.kids[1], errs))
+        tail = tail.kids[2]
+    }
+    return out
+}
+
+has_call(n) = n.kids[0].symbol != EPS                    # CallOpt -> ( ArgList ) | ε
+
+expr(n, errs) = {
+    s = n.symbol
+    k = n.kids
+    if s == "Expr" {                                     # Or PipeRest: x |> f(a) -> f(x, a)
+        e = expr(k[0], errs)
+        rest = k[1]
+        while rest.kids[0].symbol != EPS {
+            r = rest.kids
+            c = tok_node("Call", r[1].tok)
+            c.name = r[1].tok.lexeme
+            append(c.xs, e)
+            if has_call(r[2]) {
+                extra = arg_list(r[2].kids[1], errs)
+                for i in 0..len(extra) { append(c.xs, extra[i]) }
+            }
+            e = c
+            rest = r[3]
+        }
+        return e
+    }
+    if s == "Or" or s == "And" or s == "Add" or s == "Mul" {     # X -> Y XRest: fold left
+        e = expr(k[0], errs)
+        rest = k[1]
+        while rest.kids[0].symbol != EPS {
+            r = rest.kids
+            e = binary(r[0].tok, r[0].tok.lexeme, e, expr(r[1], errs))
+            rest = r[2]
+        }
+        return e
+    }
+    if s == "Not" {
+        if k[0].symbol == "not" {
+            u = tok_node("Unary", k[0].tok)
+            u.op = "not"
+            u.a = one(expr(k[1], errs))
+            return u
+        }
+        return expr(k[0], errs)
+    }
+    if s == "Cmp" {                                      # Add CmpRest
+        e = expr(k[0], errs)
+        if k[1].kids[0].symbol == EPS { return e }
+        op = k[1].kids[0].kids[0].tok                    # CmpRest -> RelOp Add
+        return binary(op, op.lexeme, e, expr(k[1].kids[1], errs))
+    }
+    if s == "Unary" {
+        first = k[0]
+        if first.symbol == "-" {
+            u = tok_node("Unary", first.tok)
+            u.op = "-"
+            u.a = one(expr(k[1], errs))
+            return u
+        }
+        if first.symbol == "predict" {
+            p = tok_node("Predict", first.tok)
+            p.name = k[1].tok.lexeme
+            p.a = one(expr(k[3], errs))
+            return p
+        }
+        return expr(first, errs)
+    }
+    if s == "Postfix" {                                  # Primary PostRest
+        e = expr(k[0], errs)
+        rest = k[1]
+        while rest.kids[0].symbol != EPS {
+            r = rest.kids
+            if r[0].tok.kind == "[" {
+                ix = tok_node("Index", r[0].tok)
+                ix.a = one(e)
+                ix.xs = index_list(r[1], errs)
+                e = ix
+                rest = r[3]
+            } else {
+                f = tok_node("Field", r[0].tok)
+                f.a = one(e)
+                f.name = r[1].tok.lexeme
+                e = f
+                rest = r[2]
+            }
+        }
+        return e
+    }
+    return primary(n, errs)
+}
+
+primary(n, errs) = {
+    k = n.kids
+    t = k[0].tok
+    kind = k[0].symbol
+    if kind == "num" {
+        v = tok_node("Num", t)
+        v.text = t.lexeme
+        v.isfloat = has_byte(t.lexeme, 46)
+        if not v.isfloat { v.ival = parse_int(t.lexeme) }
+        return v
+    }
+    if kind == "str" {
+        v = tok_node("Str", t)
+        v.text = unescape(t.lexeme)
+        return v
+    }
+    if kind == "true" or kind == "false" {
+        v = tok_node("Bool", t)
+        v.flag = kind == "true"
+        return v
+    }
+    if kind == "id" {
+        if not has_call(k[1]) { return name_node(t) }
+        c = tok_node("Call", t)
+        c.name = t.lexeme
+        c.xs = arg_list(k[1].kids[1], errs)
+        return c
+    }
+    if kind == "(" { return expr(k[1], errs) }
+    v = tok_node("VectorLit", t)                         # [ ArgList ]
+    v.xs = arg_list(k[1], errs)
+    return v
+}
+
+index_list(n, errs) = {                                  # Index IndexTail
+    items = list()
+    append(items, index(n.kids[0], errs))
+    tail = n.kids[1]
+    if tail.kids[0].symbol != EPS { append(items, index(tail.kids[1], errs)) }
+    return items
+}
+
+index(n, errs) = {
+    k = n.kids
+    if k[0].symbol == ":" {                              # : SliceEnd
+        s = tok_node("Slice", k[0].tok)
+        slice_end(s, k[1], errs)
+        return s
+    }
+    e = expr(k[0], errs)                                 # Expr SliceRest
+    rest = k[1].kids
+    if rest[0].symbol == EPS { return e }
+    s = tok_node("Slice", rest[0].tok)
+    s.a = one(e)
+    slice_end(s, rest[1], errs)
+    return s
+}
+
+# fills stop (b) and step (c) of slice s
+slice_end(s, n, errs) = {
+    k = n.kids
+    if k[0].symbol == ":" {                              # : StepExpr
+        s.c = step_expr(k[1], errs)
+    } else if k[0].symbol != EPS {                       # Expr StepOpt
+        s.b = one(expr(k[0], errs))
+        step_opt = k[1].kids
+        if step_opt[0].symbol == ":" { s.c = step_expr(step_opt[1], errs) }
+    }
+}
+
+step_expr(n, errs) = {
+    if n.kids[0].symbol == EPS { return list() }
+    return one(expr(n.kids[0], errs))
+}
+
+build_ast(tree, errs) = {
+    p = mk("Program", 1, 1)
+    p.xs = stmt_list(tree.kids[0], errs)
+    return p
+}
+
+# ---------- printing (like ast_nodes.format_ast) ----------
+
+# "field:slot" for each field of a Python AST class, in dataclass order
+schema_of(kind) = {
+    if kind == "Num" { return ["value:num"] }
+    if kind == "Str" { return ["value:text"] }
+    if kind == "Bool" { return ["value:flag"] }
+    if kind == "Name" { return ["name:name"] }
+    if kind == "Call" { return ["name:name", "args:xs"] }
+    if kind == "Binary" { return ["op:op", "left:a", "right:b"] }
+    if kind == "Unary" { return ["op:op", "operand:a"] }
+    if kind == "Predict" { return ["model:name", "x:a"] }
+    if kind == "Slice" { return ["start:a", "stop:b", "step:c"] }
+    if kind == "Index" { return ["base:a", "items:xs"] }
+    if kind == "Field" { return ["base:a", "name:name"] }
+    if kind == "VectorLit" { return ["elements:xs"] }
+    if kind == "Assign" { return ["target:name", "value:a"] }
+    if kind == "IndexAssign" { return ["target:a", "value:b"] }
+    if kind == "ExprStmt" { return ["call:a"] }
+    if kind == "FuncDef" { return ["name:name", "params:strs", "body:xs"] }
+    if kind == "If" { return ["cond:a", "then:xs", "orelse:ys"] }
+    if kind == "While" { return ["cond:a", "body:xs"] }
+    if kind == "For" { return ["var:name", "start:a", "stop:b", "body:xs"] }
+    if kind == "Return" { return ["value:a"] }
+    if kind == "ModelDecl" { return ["name:name", "ctor:op", "args:xs"] }
+    if kind == "Train" { return ["model:name", "x:a", "y:b", "epochs:c", "alpha:d", "seed:xs"] }
+    if kind == "RecordDecl" { return ["name:name", "fields:strs"] }
+    if kind == "FieldAssign" { return ["target:a", "field:name", "value:b"] }
+    return ["body:xs"]                                   # BlockStmt, Program
+}
+
+colon_at(s) = {
+    i = 0
+    while s[i] != 58 { i = i + 1 }
+    return i
+}
+
+slot_nodes(n, slot) = {
+    if slot == "a" { return n.a }
+    if slot == "b" { return n.b }
+    if slot == "c" { return n.c }
+    if slot == "d" { return n.d }
+    if slot == "xs" { return n.xs }
+    return n.ys
+}
+
+is_child_slot(slot) = slot == "a" or slot == "b" or slot == "c" or slot == "d" or slot == "xs" or slot == "ys"
+
+# a plain field's text, or "" when Python would leave it out (None or [])
+plain_text(n, slot) = {
+    if slot == "name" { return n.name }
+    if slot == "op" { return n.op }
+    if slot == "text" { return pyrepr(n.text) }
+    if slot == "flag" {
+        if n.flag { return "True" }
+        return "False"
+    }
+    if slot == "num" {
+        if n.isfloat { return float_repr(n.text) }
+        return str(n.ival)
+    }
+    if len(n.strs) == 0 { return "" }                    # slot == "strs": like str() of a Python list
+    out = "["
+    for i in 0..len(n.strs) {
+        if i > 0 { out = out + ", " }
+        out = out + pyrepr(n.strs[i])
+    }
+    return out + "]"
+}
+
+format_node(n, depth) = {
+    pad = indent(depth)
+    schema = schema_of(n.kind)
+    head = pad + n.kind
+    plain = ""
+    for i in 0..len(schema) {
+        c = colon_at(schema[i])
+        slot = substr(schema[i], c + 1, len(schema[i]))
+        if not is_child_slot(slot) {
+            t = plain_text(n, slot)
+            if len(t) > 0 { plain = plain + " " + t }
+        }
+    }
+    print(head + plain + "  @" + str(n.line) + ":" + str(n.col))
+    for i in 0..len(schema) {
+        c = colon_at(schema[i])
+        slot = substr(schema[i], c + 1, len(schema[i]))
+        if is_child_slot(slot) {
+            kids = slot_nodes(n, slot)
+            if len(kids) > 0 {
+                print(pad + "  " + substr(schema[i], 0, c) + ":")
+                for j in 0..len(kids) { format_node(kids[j], depth + 2) }
+            }
+        }
+    }
+}
