@@ -31,40 +31,80 @@ def activate(act: int, row: list[float]) -> list[float]:
 
 
 class Net:
-    """The runtime's network in plain Python: layers [(units, activation code)]."""
+    """The runtime's network in plain Python. Layers as network_layers gives them:
+    (kind 0 dense / 1 conv / 2 maxpool, units or filters, size, h, w, c, activation code)."""
 
-    def __init__(self, n: int, layers: list[tuple[int, int]], seed: int) -> None:
+    def __init__(self, n: int, layers: list[tuple[int, ...]], seed: int) -> None:
         self.s = seed % M or M - 1
-        self.layers, self.W, self.B = layers, [], []
+        self.layers, self.W, self.B, self.idx = layers, [], [], [None] * len(layers)
         width = n
-        for units, act in layers:
-            lim = math.sqrt(6.0 / width) if act == 1 else math.sqrt(6.0 / (width + units))
-            w = []
-            for _ in range(width * units):
+        for kind, units, size, h, w, c, act in layers:
+            if kind == 2:
+                self.W.append([])
+                self.B.append([])
+                width = (h // size) * (w // size) * c
+                continue
+            fan_in, fan_out = (width, units) if kind == 0 else (size * size * c, units * size * size)
+            lim = math.sqrt(6.0 / fan_in) if act == 1 else math.sqrt(6.0 / (fan_in + fan_out))
+            v = []
+            for _ in range(fan_in * units):
                 self.s = self.s * 48271 % M
-                w.append((self.s / 2147483647.0 * 2.0 - 1.0) * lim)
-            self.W.append([w[i * units:(i + 1) * units] for i in range(width)])
+                v.append((self.s / 2147483647.0 * 2.0 - 1.0) * lim)
+            self.W.append([v[i * units:(i + 1) * units] for i in range(fan_in)])
             self.B.append([0.0] * units)
-            width = units
+            width = units if kind == 0 else (h - size + 1) * (w - size + 1) * units
+
+    @staticmethod
+    def patches(row, layer):
+        _, _, k, h, w, c, _ = layer
+        return [[row[((oy + di) * w + ox + dj) * c + ch] for di in range(k) for dj in range(k) for ch in range(c)]
+                for oy in range(h - k + 1) for ox in range(w - k + 1)]
+
+    @staticmethod
+    def dense(rows, W, B, act):
+        out = []
+        for row in rows:
+            sums = []
+            for c in range(len(B)):
+                s = 0.0
+                for t in range(len(row)):
+                    s = s + row[t] * W[t][c]
+                sums.append(s + B[c])
+            out.append(activate(act, sums))
+        return out
 
     def forward(self, X: list[list[float]]) -> list[list[list[float]]]:
         outs, inp = [], X
-        for (units, act), W, B in zip(self.layers, self.W, self.B):
-            z = []
-            for row in inp:
-                sums = []
-                for c in range(units):
-                    s = 0.0
-                    for t in range(len(row)):
-                        s = s + row[t] * W[t][c]
-                    sums.append(s + B[c])
-                z.append(activate(act, sums))
+        for j, layer in enumerate(self.layers):
+            kind, units, k, h, w, c, act = layer
+            if kind == 0:
+                z = self.dense(inp, self.W[j], self.B[j], act)
+            elif kind == 1:
+                z = [[v for pos in self.dense(self.patches(row, layer), self.W[j], self.B[j], act) for v in pos]
+                     for row in inp]
+            else:
+                z, self.idx[j] = [], []
+                for row in inp:
+                    vals, where = [], []
+                    for oy in range(h // k):
+                        for ox in range(w // k):
+                            for ch in range(c):
+                                best = ((oy * k) * w + ox * k) * c + ch
+                                for di in range(k):
+                                    for dj in range(k):
+                                        at = ((oy * k + di) * w + ox * k + dj) * c + ch
+                                        if row[at] > row[best]:
+                                            best = at
+                                vals.append(row[best])
+                                where.append(best)
+                    z.append(vals)
+                    self.idx[j].append(where)
             outs.append(z)
             inp = z
         return outs
 
     def loss(self, X, Y) -> float:
-        out, act = self.forward(X)[-1], self.layers[-1][1]
+        out, act = self.forward(X)[-1], self.layers[-1][6]
         if act == 4:
             return -sum(math.log(o[int(y)]) for o, y in zip(out, Y)) / len(X)
         if act == 2:
@@ -72,7 +112,7 @@ class Net:
         return sum((o[0] - y) ** 2 for o, y in zip(out, Y)) / (2 * len(X))
 
     def grads(self, X, Y):
-        outs, act, g = self.forward(X), self.layers[-1][1], 1.0 / len(X)
+        outs, act, g = self.forward(X), self.layers[-1][6], 1.0 / len(X)
         D = []
         for o, y in zip(outs[-1], Y):
             if act == 4:
@@ -81,17 +121,46 @@ class Net:
                 D.append([(o[0] - y) * g])
             else:
                 D.append([(o[0] - y) * SLOPE[act](o[0]) * g])
-        gW, gB = [None] * len(self.layers), [None] * len(self.layers)
+        gW, gB = [[] for _ in self.layers], [[] for _ in self.layers]
         for j in range(len(self.layers) - 1, -1, -1):
+            layer = self.layers[j]
+            kind, units = layer[0], layer[1]
             inp = X if j == 0 else outs[j - 1]
-            units, width = self.layers[j][0], len(inp[0])
-            gW[j] = [[sum_in_order(inp[r][i] * D[r][c] for r in range(len(X))) for c in range(units)]
-                     for i in range(width)]
-            gB[j] = [sum_in_order(D[r][c] for r in range(len(X))) for c in range(units)]
+            width = len(inp[0])
+            below = [[0.0] * width for _ in inp]
+            if kind == 2:
+                for i in range(len(inp)):
+                    for o, at in enumerate(self.idx[j][i]):
+                        below[i][at] = below[i][at] + D[i][o]
+            else:
+                if kind == 0:
+                    R, DR = inp, D
+                else:
+                    R = [p for row in inp for p in self.patches(row, layer)]
+                    DR = [d[q:q + units] for d in D for q in range(0, len(d), units)]
+                W = self.W[j]
+                gW[j] = [[sum_in_order(R[r][i] * DR[r][c] for r in range(len(R))) for c in range(units)]
+                         for i in range(len(W))]
+                gB[j] = [sum_in_order(DR[r][c] for r in range(len(R))) for c in range(units)]
+                dP = [[sum_in_order(DR[r][c] * W[i][c] for c in range(units)) for i in range(len(W))] for r in range(len(R))]
+                if kind == 0:
+                    below = dP
+                else:
+                    _, _, k, h, w, c, _ = layer
+                    spots = (h - k + 1) * (w - k + 1)
+                    for r, row in enumerate(dP):
+                        i, pos = divmod(r, spots)
+                        oy, ox = divmod(pos, w - k + 1)
+                        col = 0
+                        for di in range(k):
+                            for e in range(k * c):
+                                at = ((oy + di) * w + ox) * c + e
+                                below[i][at] = below[i][at] + row[col]
+                                col += 1
             if j > 0:
-                under = self.layers[j - 1][1]
-                D = [[sum_in_order(D[r][c] * self.W[j][i][c] for c in range(units)) * SLOPE[under](inp[r][i])
-                      for i in range(width)] for r in range(len(X))]
+                under = self.layers[j - 1][6]
+                D = [[below[r][i] * SLOPE[under](inp[r][i]) if under else below[r][i] for i in range(width)]
+                     for r in range(len(inp))]
         return gW, gB
 
     def train(self, X, Y, epochs: int, alpha: float, batch: int, adam: bool) -> None:
@@ -131,30 +200,59 @@ def sum_in_order(values) -> float:
 X = [[round(0.1 * ((i * 7) % 11) - 0.5, 2), round(0.2 * ((i * 5) % 7) - 0.6, 2), round(0.05 * i, 2)] for i in range(12)]
 Y = [float(f"{math.sin(3 * a) + b * c:.15f}") for a, b, c in X]      # as written in the Aql source
 DATA = "x = " + str(X) + "\ny = [" + ", ".join(f"{v:.15f}" for v in Y) + "]\n"
+# 10 small images, 4 x 4 pixels with 2 channels (32 numbers per row, channels last)
+XI = [[round(((i * 13 + p * 7) % 17) / 8 - 1, 3) for p in range(32)] for i in range(10)]
+YI = [float(f"{math.sin(sum(row[::3])):.15f}") for row in XI]
+IMAGES = "x = " + str(XI) + "\ny = [" + ", ".join(f"{v:.15f}" for v in YI) + "]\n"
+
+
+def layers_of(text: str) -> tuple[int, list[tuple[int, ...]]]:
+    """The layers the compiler makes of `network(...)` (so the reference is built like the runtime)."""
+    from aqlc.ast_nodes import build_ast
+    from aqlc.lexer import lex
+    from aqlc.ll1_parser import parse
+    from aqlc.semantic import network_layers
+    program, _ = build_ast(parse(lex(f"model net = network({text})")[0])[0])
+    n, layers, _, message = network_layers(program.body[0].args)
+    assert not message, message
+    return n, layers
+
+
+GRADIENT_CASES = [
+    ("input(3), dense(5), tanh, dense(4), relu, dense(1)", X, Y),
+    ("input(3), dense(4), sigmoid, dense(3), softmax", X, [i % 3 for i in range(12)]),
+    ("input(3), dense(3), relu, dense(1), sigmoid", X, [i % 2 for i in range(12)]),
+    ("input(3), dense(3), tanh, dense(1), tanh", X, [v / 4 for v in Y]),
+    ("input(4, 4, 2), conv(3, 2), tanh, maxpool(2), flatten, dense(1)", XI, YI),
+    ("input(4, 4, 2), conv(2, 3), sigmoid, flatten, dense(3), softmax", XI, [i % 3 for i in range(10)]),
+    ("input(4, 4, 2), conv(2, 2), tanh, conv(3, 2), relu, flatten, dense(2), tanh, dense(1)", XI, YI),
+]
 
 
 class TestReference(unittest.TestCase):
     def test_gradients_match_finite_differences(self):
         h = 1e-6
-        for layers, ys in (([(5, 3), (4, 1), (1, 0)], Y), ([(4, 2), (3, 4)], [i % 3 for i in range(12)]),
-                           ([(3, 1), (1, 2)], [i % 2 for i in range(12)]), ([(3, 3), (1, 3)], [v / 4 for v in Y])):
-            net = Net(3, layers, 5)
-            gW, gB = net.grads(X, ys)
-            for j, (units, _) in enumerate(layers):
-                for i, c in ((0, 0), (2, units - 1)):
-                    with self.subTest(layers=layers, j=j, i=i, c=c):
+        for text, xs, ys in GRADIENT_CASES:
+            n, layers = layers_of(text)
+            net = Net(n, layers, 5)
+            gW, gB = net.grads(xs, ys)
+            for j in range(len(layers)):
+                if not net.W[j]:
+                    continue                            # maxpool: nothing to learn
+                for i, c in ((0, 0), (len(net.W[j]) - 1, len(net.B[j]) - 1)):
+                    with self.subTest(layers=text, j=j, i=i, c=c):
                         keep = net.W[j][i][c]
                         net.W[j][i][c] = keep + h
-                        up = net.loss(X, ys)
+                        up = net.loss(xs, ys)
                         net.W[j][i][c] = keep - h
-                        down = net.loss(X, ys)
+                        down = net.loss(xs, ys)
                         net.W[j][i][c] = keep
                         self.assertAlmostEqual(gW[j][i][c], (up - down) / (2 * h), delta=1e-7)
                 keep = net.B[j][0]
                 net.B[j][0] = keep + h
-                up = net.loss(X, ys)
+                up = net.loss(xs, ys)
                 net.B[j][0] = keep - h
-                down = net.loss(X, ys)
+                down = net.loss(xs, ys)
                 net.B[j][0] = keep
                 self.assertAlmostEqual(gB[j][0], (up - down) / (2 * h), delta=1e-7)
 
@@ -168,19 +266,26 @@ class TestNetworks(unittest.TestCase):
     def test_same_as_reference(self):
         """Aql's training gives the reference network's predictions (to 1e-9): the backpropagation,
         the starting weights, the batch order and both optimizers are what the SPEC says."""
-        cases = [("dense(5), tanh, dense(4), relu, dense(1)", [(5, 3), (4, 1), (1, 0)], 40, 0.1, 5, False, 9),
-                 ("dense(6), sigmoid, dense(1), tanh", [(6, 2), (1, 3)], 25, 0.3, 4, False, 2),
-                 ("dense(5), relu, dense(1)", [(5, 1), (1, 0)], 30, 0.02, 32, True, 4)]
-        for text, layers, epochs, alpha, batch, adam, seed in cases:
+        cases = [("input(3), dense(5), tanh, dense(4), relu, dense(1)", 40, 0.1, 5, False, 9),
+                 ("input(3), dense(6), sigmoid, dense(1), tanh", 25, 0.3, 4, False, 2),
+                 ("input(3), dense(5), relu, dense(1)", 30, 0.02, 32, True, 4),
+                 ("input(4, 4, 2), conv(3, 2), relu, maxpool(2), flatten, dense(1)", 30, 0.05, 3, False, 6),
+                 ("input(4, 4, 2), conv(2, 2), tanh, conv(3, 2), relu, maxpool(2), flatten, dense(2), tanh, dense(1)",
+                  20, 0.01, 4, True, 8)]
+        for text, epochs, alpha, batch, adam, seed in cases:
             with self.subTest(layers=text):
+                xs, ys = (XI, YI) if "conv" in text else (X, Y)
                 opt = " optimizer adam" if adam else ""
-                src = DATA + (f"model net = network(input(3), {text})\n"
-                              f"train net on x, y epochs {epochs} alpha {alpha} batch {batch} seed {seed}{opt}\n"
-                              "p = predict net on x\nprint(p * 1000000.0)\n")
+                src = (IMAGES if "conv" in text else DATA) + (
+                    f"model net = network({text})\n"
+                    f"train net on x, y epochs {epochs} alpha {alpha} batch {batch} seed {seed}{opt}\n"
+                    "p = predict net on x\nprint(p * 1000000.0)\n")
                 got = [float(v) / 1e6 for v in exe_output(src, "net_ref").strip().strip("[]").split(", ")]
-                net = Net(3, layers, seed)
-                net.train(X, Y, epochs, alpha, batch, adam)
-                want = [o[0] for o in net.forward(X)[-1]]
+                n, layers = layers_of(text)
+                net = Net(n, layers, seed)
+                net.train(xs, ys, epochs, alpha, batch, adam)
+                want = [o[0] for o in net.forward(xs)[-1]]
+                self.assertEqual(len(got), len(want))
                 for g, w in zip(got, want):
                     self.assertAlmostEqual(g, w, delta=1e-9)
 
@@ -195,6 +300,10 @@ model c = network(input(2), dense(3), sigmoid, dense(2), tanh, dense(1))
 train c on x, y epochs 3 alpha 0.1 batch 3
 print(predict a on x, predict b on x)
 print(predict c on x, predict c on x[1])
+img = [[0, 1, 2, 3, 1, 0, 2, 1, 3], [3, 2, 1, 0, 1, 2, 1, 3, 0], [1, 1, 0, 2, 3, 2, 0, 1, 1]]
+model d = network(input(3, 3, 1), conv(2, 2), relu, maxpool(2), flatten, dense(2), softmax)
+train d on img, [0, 1, 1] epochs 4 alpha 0.1 batch 2 seed 5
+print(predict d on img)
 '''
         out, code = both(self, src, "net_xor")
         self.assertEqual(code, 0)
@@ -214,11 +323,15 @@ print(accuracy(predict b on tx, digits[1300:, 64]))
 model c = network(input(64), dense(32), relu, dense(10), softmax)
 train c on x, digits[0:1300, 64] epochs 30 alpha 0.01 optimizer adam
 print(accuracy(predict c on tx, digits[1300:, 64]))
+model d = network(input(8, 8, 1), conv(16, 3), relu, conv(16, 3), relu, maxpool(2), flatten, dense(10), softmax)
+train d on x, digits[0:1300, 64] epochs 40 alpha 0.002 optimizer adam seed 1
+print(accuracy(predict d on tx, digits[1300:, 64]))
 '''
         accs = [float(v) for v in exe_output(src, "net_data").split()]
-        for name, acc in zip(("iris", "digits sgd", "digits adam"), accs):
+        self.assertEqual(len(accs), 4)
+        for name, acc, least in zip(("iris", "digits sgd", "digits adam", "digits cnn"), accs, (0.95, 0.95, 0.95, 0.97)):
             with self.subTest(data=name):
-                self.assertGreaterEqual(acc, 0.95)
+                self.assertGreaterEqual(acc, least)
 
     def test_option_errors_in_ast(self):
         from aqlc.ast_nodes import build_ast

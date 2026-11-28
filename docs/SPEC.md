@@ -449,6 +449,29 @@ only special in a model declaration; `tree` etc. remain usable as names):
 - Exact like everything else: the interpreter and the .exe give the same bits; a plain-Python reference
   (gradients checked against finite differences) gives the same predictions to 1e-9 (tested).
 
+**Phase 9e: convolutional networks** (agreed 28 Nov). The same `network(...)` list also takes images:
+
+- `input(height, width, channels)`: each row of x holds one image, row by row with the channels last
+  (`(i * width + j) * channels + c`), so `input(8, 8, 1)` reads the 64 pixels of a digit.
+- `conv(filters, size)`: `filters` windows of `size x size x channels`, stride 1, no padding ("valid"):
+  an h x w x c image becomes (h - size + 1) x (w - size + 1) x filters. One bias per filter; an
+  activation may follow, as after `dense`. size must fit the image.
+- `maxpool(size)`: the largest value of each `size x size` window, windows side by side (step = size),
+  each channel on its own; a leftover edge is dropped (`h // size`). The first largest value wins a tie.
+  No activation may follow it.
+- `flatten`: turns the image into a flat row (nothing moves in memory). It is required before the first
+  `dense` after conv/maxpool layers (`dense needs flat input: put flatten after the conv and maxpool
+  layers`); conv, maxpool and flatten need an image. The last layer is a dense one as in 9d.
+- How it runs: im2col. For a batch, P has one row per output position and `size*size*channels` columns
+  in (di, dj, channel) order; `P @ W` (W: `size*size*channels x filters`, on the `@` kernel) is already
+  the output image in the layout above. Backward: `G = Pᵀ @ D`, `dP = D @ Wᵀ`, then dP is added back
+  onto the image positions (col2im); maxpool sends each delta to the position its maximum came from.
+- Starting weights: Glorot uniform with fan_in = `size*size*channels`, fan_out = `size*size*filters`
+  (He before `relu`), drawn in order after the layers before; biases 0.
+- Checked like 9d: the reference's conv/maxpool gradients against finite differences, and Aql equal to
+  the reference to 1e-9. Digits: `conv(16, 3), relu, conv(16, 3), relu, maxpool(2), flatten, dense(10),
+  softmax` with Adam reaches 0.99 on 497 test images (exe, 2.5 s for 40 epochs on 1300 images).
+
 ## 8. Feature map
 
 | Topic | Where |

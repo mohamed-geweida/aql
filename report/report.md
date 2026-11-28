@@ -853,7 +853,7 @@ Every module has unit tests (standard library `unittest`). The most important te
 | `tests/test_x64_encoder.py` | 8 |
 | **total** | **151** |
 
-Result of `python -m unittest discover -s tests`: Ran 136 tests in 262.997s FAILED (failures=2, errors=1)
+Result of `python -m unittest discover -s tests`: Ran 136 tests in 326.309s FAILED (errors=1)
 
 (test methods; many of them loop over dozens of programs as sub-tests)
 

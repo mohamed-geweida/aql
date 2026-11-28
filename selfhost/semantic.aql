@@ -38,70 +38,148 @@ option_allowed(kind, what) = {
 option_required(kind, what) = (kind == "linear" or kind == "logistic" or kind == "softmax" or kind == "network")
                               and (what == "epochs" or what == "alpha")
 
-# network layers (Phase 9d): an activation code per dense layer (0: none)
+# network layers (Phases 9d, 9e): per layer a kind (0 dense, 1 conv, 2 maxpool), units or filters,
+# window size, the image it gets (h, w, c) and an activation code (0: none); flatten adds no layer
 NET_ACTS = ["", "relu", "sigmoid", "tanh", "softmax"]
 NET_LAST = "the last layer must be dense(1) (a number), dense(1), sigmoid (a 0/1 label) or dense(c), softmax with c >= 2 (a class label)"
-record NetSpec(n, units, acts, where, message)          # where: the offending argument (a list of 0 or 1)
+record NetSpec(n, kinds, units, sizes, hs, ws, cs, acts, where, message)   # where: the offending argument (0 or 1)
 
 positive_literal(e) = {
     if is_int_literal(e) { return int_literal(e) >= 1 }
     return false
 }
 
-# network(input(n), dense(k), act, ...); on a mistake `message` says what is wrong
+# a call `name(...)` with `count` int literal arguments, all >= 1?
+int_args(e, name, count) = {
+    if e.kind != "Call" or e.name != name or len(e.xs) != count { return false }
+    for i in 0..count {
+        if not positive_literal(e.xs[i]) { return false }
+    }
+    return true
+}
+
+add_layer(spec, kind, units, size, shape) = {
+    kind_list = spec.kinds
+    append(kind_list, kind)
+    unit_list = spec.units
+    append(unit_list, units)
+    size_list = spec.sizes
+    append(size_list, size)
+    hs = spec.hs
+    ws = spec.ws
+    cs = spec.cs
+    if len(shape) == 3 {
+        append(hs, shape[0])
+        append(ws, shape[1])
+        append(cs, shape[2])
+    } else {
+        append(hs, 0)
+        append(ws, 0)
+        append(cs, 0)
+    }
+    acts = spec.acts
+    append(acts, 0)
+}
+
+net_fail(spec, where, message) = {
+    spec.where = where
+    spec.message = message
+    return spec
+}
+
+ints3(a, b, c) = {
+    out = empty_ints()
+    append(out, a)
+    append(out, b)
+    append(out, c)
+    return out
+}
+
+# network(input(...), layer, ...); on a mistake `message` says what is wrong (see network_layers in
+# aqlc/semantic.py)
 network_layers(args) = {
     nowhere = list()
     if false { append(nowhere, mk("", 0, 0)) }
-    spec = NetSpec(0, empty_ints(), empty_ints(), nowhere, "")
-    starts = false
+    spec = NetSpec(0, empty_ints(), empty_ints(), empty_ints(), empty_ints(), empty_ints(), empty_ints(), empty_ints(),
+                   nowhere, "")
+    shape = empty_ints()
     if len(args) > 0 {
-        if args[0].kind == "Call" and args[0].name == "input" and len(args[0].xs) == 1 { starts = positive_literal(args[0].xs[0]) }
-    }
-    if not starts {
-        if len(args) > 0 { spec.where = one(args[0]) }
-        spec.message = "a network starts with input(n): n >= 1 features (an int literal)"
-        return spec
-    }
-    units = spec.units
-    acts = spec.acts
-    for i in 1..len(args) {
-        a = args[i]
-        dense = false
-        if a.kind == "Call" and a.name == "dense" and len(a.xs) == 1 { dense = positive_literal(a.xs[0]) }
-        code = -1
-        if a.kind == "Name" { code = index_of(NET_ACTS, a.name) }
-        if dense {
-            append(units, int_literal(a.xs[0]))
-            append(acts, 0)
-        } else if code >= 1 {
-            if len(acts) == 0 {
-                spec.message = "'" + a.name + "' must follow a dense(k) layer (one activation per layer)"
-            } else if acts[len(acts) - 1] != 0 {
-                spec.message = "'" + a.name + "' must follow a dense(k) layer (one activation per layer)"
-            }
-            if len(spec.message) > 0 {
-                spec.where = one(a)
-                return spec
-            }
-            acts[len(acts) - 1] = code
-        } else {
-            spec.where = one(a)
-            spec.message = "a network layer is dense(k) with k >= 1, or relu, sigmoid, tanh, softmax"
-            return spec
+        if int_args(args[0], "input", 1) or int_args(args[0], "input", 3) {
+            for i in 0..len(args[0].xs) { append(shape, int_literal(args[0].xs[i])) }
         }
     }
-    if len(units) == 0 {
-        spec.message = "a network needs at least one dense(k) layer"
+    if len(shape) == 0 {
+        if len(args) > 0 { spec.where = one(args[0]) }
+        spec.message = "a network starts with input(n) or input(height, width, channels): int literals >= 1"
         return spec
     }
-    last = len(units) - 1
-    wrong = (acts[last] == 4 and units[last] < 2) or (acts[last] != 4 and units[last] != 1)
+    can_act = false
+    for i in 1..len(args) {
+        a = args[i]
+        name = ""
+        if a.kind == "Call" or a.kind == "Name" { name = a.name }
+        image = len(shape) == 3
+        if (name == "conv" or name == "maxpool" or name == "flatten") and not image {
+            return net_fail(spec, one(a), name + " needs an image: start with input(height, width, channels)")
+        }
+        smallest = 0
+        if image {
+            smallest = shape[0]
+            if shape[1] < smallest { smallest = shape[1] }
+        }
+        if a.kind == "Call" and name == "dense" {
+            if not int_args(a, "dense", 1) { return net_fail(spec, one(a), "dense(units) needs an int literal >= 1") }
+            if image { return net_fail(spec, one(a), "dense needs flat input: put flatten after the conv and maxpool layers") }
+            add_layer(spec, 0, int_literal(a.xs[0]), 0, shape)
+            shape = empty_ints()
+            append(shape, int_literal(a.xs[0]))
+            can_act = true
+        } else if a.kind == "Call" and name == "conv" {
+            ok = int_args(a, "conv", 2)
+            if ok { ok = int_literal(a.xs[1]) <= smallest }
+            if not ok {
+                return net_fail(spec, one(a), "conv(filters, size) needs int literals >= 1 with size <= " + str(smallest))
+            }
+            f = int_literal(a.xs[0])
+            k = int_literal(a.xs[1])
+            add_layer(spec, 1, f, k, shape)
+            shape = ints3(shape[0] - k + 1, shape[1] - k + 1, f)
+            can_act = true
+        } else if a.kind == "Call" and name == "maxpool" {
+            ok = int_args(a, "maxpool", 1)
+            if ok { ok = int_literal(a.xs[0]) <= smallest }
+            if not ok { return net_fail(spec, one(a), "maxpool(size) needs an int literal from 1 to " + str(smallest)) }
+            p = int_literal(a.xs[0])
+            add_layer(spec, 2, 0, p, shape)
+            shape = ints3(shape[0] // p, shape[1] // p, shape[2])
+            can_act = false
+        } else if a.kind == "Name" and name == "flatten" {
+            flat = shape[0] * shape[1] * shape[2]
+            shape = empty_ints()
+            append(shape, flat)
+            can_act = false
+        } else if a.kind == "Name" and index_of(NET_ACTS, name) >= 1 {
+            if not can_act {
+                return net_fail(spec, one(a), "'" + name + "' must follow a dense or conv layer (one activation per layer)")
+            }
+            acts = spec.acts
+            acts[len(acts) - 1] = index_of(NET_ACTS, name)
+            can_act = false
+        } else {
+            return net_fail(spec, one(a), "a network layer is dense(k), conv(f, k), maxpool(p), flatten, relu, sigmoid, tanh or softmax")
+        }
+    }
+    last = len(spec.kinds) - 1
+    if last < 0 { return net_fail(spec, nowhere, NET_LAST) }
+    if spec.kinds[last] != 0 or len(shape) != 1 { return net_fail(spec, nowhere, NET_LAST) }
+    acts = spec.acts
+    units = spec.units[last]
+    wrong = (acts[last] == 4 and units < 2) or (acts[last] != 4 and units != 1)
     for i in 0..last { if acts[i] == 4 { wrong = true } }
-    if wrong {
-        spec.message = NET_LAST
-        return spec
-    }
-    spec.n = int_literal(args[0].xs[0])
+    if wrong { return net_fail(spec, nowhere, NET_LAST) }
+    n = 1
+    for i in 0..len(args[0].xs) { n = n * int_literal(args[0].xs[i]) }
+    spec.n = n
     return spec
 }
 LIST_BUILTINS = ["list", "append", "pop", "len"]

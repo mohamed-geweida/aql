@@ -25,3 +25,8 @@ header line, then one row of numbers per line, the label in the last column. Loa
 - This copy is the test part of that dataset (1797 of its 5620 images) as shipped with
   scikit-learn (`sklearn/datasets/data/digits.csv.gz`), with a header line added and the numbers
   written as integers.
+
+## `digits_small.csv`: the first 250 rows of `digits.csv`
+
+Same source, licence and columns as `digits.csv` (the header line and its first 250 images, unchanged).
+Used by `examples/cnn.aql`, so that the interpreter, which is slow at reading files, runs it quickly.

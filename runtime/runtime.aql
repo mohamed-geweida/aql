@@ -1875,42 +1875,98 @@ __predict_tree(m, x) = {
     return q
 }
 
-# ---------- neural networks (Phase 9d) ----------
-# network(input(n), dense(k), act, ...): m+0 n, m+1 L (the number of dense layers), m+2 a table of
-# 5 cells per layer: inputs, units, activation (0 none, 1 relu, 2 sigmoid, 3 tanh, 4 softmax),
-# W (matrix[inputs,units]), B (vector[units]). The last layer decides what predict gives:
-# softmax a class label, sigmoid a 0/1 label, otherwise the number itself.
+# ---------- neural networks (Phases 9d, 9e) ----------
+# network(input(...), layer, ...): m+0 n (input features), m+1 L (layers), m+2 a table of 11 cells
+# per layer: kind (0 dense, 1 conv, 2 maxpool), inputs, outputs (numbers per row), activation (0 none,
+# 1 relu, 2 sigmoid, 3 tanh, 4 softmax), W, B, then for conv/maxpool the image it gets (height,
+# width, channels), the window size, and the units (dense) or filters (conv).
+# A row holds one example; an image is stored row by row, channels last (h, w, c). conv uses
+# im2col: P (one row per output position, k*k*c columns in (di, dj, channel) order) @ W (k*k*c x
+# filters) gives the output image directly in the same layout. The last layer is dense and decides
+# what predict gives: softmax a class label, sigmoid a 0/1 label, otherwise the number itself.
 
 __net_new(n, layers) = {
     m = __alloc(3)
     __storei(m, n)
     __storei(m + 1, layers)
-    __storei(m + 2, __alloc(5 * layers))
+    __storei(m + 2, __alloc(11 * layers))
     return m
 }
 
-__net_dense(m, j, units, act) = {
-    t = __loadi(m + 2) + 5 * j
-    if j == 0 { width = __loadi(m) } else { width = __loadi(t - 4) }
-    __storei(t, width)
-    __storei(t + 1, units)
-    __storei(t + 2, act)
-    __storei(t + 3, __new(width, units))
-    __storei(t + 4, __new(1, units))
+__net_layer(m, j) = __loadi(m + 2) + 11 * j
+
+# a new layer's input size: the outputs of the layer before (or the network's inputs)
+__net_inputs(m, j) = {
+    if j == 0 { return __loadi(m) }
+    return __loadi(__net_layer(m, j - 1) + 2)
 }
 
-# per layer 4 cells: A (outputs, rows x units); with full == 1 also D (deltas, rows x units),
-# G (weight gradient, inputs x units) and WT (W transposed, units x inputs)
+__net_dense(m, j, units, act) = {
+    t = __net_layer(m, j)
+    width = __net_inputs(m, j)
+    __storei(t, 0)
+    __storei(t + 1, width)
+    __storei(t + 2, units)
+    __storei(t + 3, act)
+    __storei(t + 4, __new(width, units))
+    __storei(t + 5, __new(1, units))
+    __storei(t + 10, units)
+}
+
+__net_image(t, kind, h, w, c, size) = {
+    __storei(t, kind)
+    __storei(t + 1, h * w * c)
+    __storei(t + 6, h)
+    __storei(t + 7, w)
+    __storei(t + 8, c)
+    __storei(t + 9, size)
+}
+
+__net_conv(m, j, h, w, c, filters, size, act) = {
+    t = __net_layer(m, j)
+    __net_image(t, 1, h, w, c, size)
+    __storei(t + 2, (h - size + 1) * (w - size + 1) * filters)
+    __storei(t + 3, act)
+    __storei(t + 4, __new(size * size * c, filters))
+    __storei(t + 5, __new(1, filters))
+    __storei(t + 10, filters)
+}
+
+__net_pool(m, j, h, w, c, size) = {
+    t = __net_layer(m, j)
+    __net_image(t, 2, h, w, c, size)
+    __storei(t + 2, (h // size) * (w // size) * c)
+}
+
+# output positions of a conv layer per image
+__net_spots(t) = (__loadi(t + 6) - __loadi(t + 9) + 1) * (__loadi(t + 7) - __loadi(t + 9) + 1)
+
+# per layer 8 cells: A (outputs, rows x outputs), P (conv: im2col), IDX (maxpool: where each maximum
+# came from); with full == 1 also D (deltas, like A), G (like W), WT (W transposed), PT (P transposed)
+# and DP (the deltas of P)
 __net_bufs(m, rows, full) = {
     count = __loadi(m + 1)
-    bufs = __alloc(4 * count)
+    bufs = __alloc(8 * count)
     for j in 0..count {
-        t = __loadi(m + 2) + 5 * j
-        __storei(bufs + 4 * j, __new(rows, __loadi(t + 1)))
+        t = __net_layer(m, j)
+        cell = bufs + 8 * j
+        __storei(cell, __new(rows, __loadi(t + 2)))
+        if __loadi(t) == 1 {
+            kc = __loadi(t + 9) * __loadi(t + 9) * __loadi(t + 8)
+            __storei(cell + 1, __new(rows * __net_spots(t), kc))
+            if full == 1 {
+                __storei(cell + 6, __new(kc, rows * __net_spots(t)))
+                __storei(cell + 7, __new(rows * __net_spots(t), kc))
+            }
+        }
+        if __loadi(t) == 2 { __storei(cell + 2, __alloc(rows * __loadi(t + 2))) }
         if full == 1 {
-            __storei(bufs + 4 * j + 1, __new(rows, __loadi(t + 1)))
-            __storei(bufs + 4 * j + 2, __new(__loadi(t), __loadi(t + 1)))
-            __storei(bufs + 4 * j + 3, __new(__loadi(t + 1), __loadi(t)))
+            __storei(cell + 3, __new(rows, __loadi(t + 2)))
+            if __loadi(t) != 2 {
+                w = __loadi(t + 4)
+                __storei(cell + 4, __new(__loadi(w), __loadi(w + 1)))
+                __storei(cell + 5, __new(__loadi(w + 1), __loadi(w)))
+            }
         }
     }
     return bufs
@@ -1923,39 +1979,111 @@ __transpose_into(src, dst, r, c) = {
     }
 }
 
+# im2col for `rows` images (add == 0), or its reverse (add == 1): add p's values back into the
+# image positions they came from (img must be zero first)
+__im2col(img, p, rows, t, add) = {
+    w = __loadi(t + 7)
+    c = __loadi(t + 8)
+    k = __loadi(t + 9)
+    oh = __loadi(t + 6) - k + 1
+    ow = w - k + 1
+    kc = k * k * c
+    insize = __loadi(t + 1)
+    r = 0
+    for i in 0..rows {
+        for oy in 0..oh {
+            for ox in 0..ow {
+                dst = p + 2 + r * kc
+                for di in 0..k {
+                    src = img + 2 + i * insize + ((oy + di) * w + ox) * c
+                    for e in 0..k * c {                  # dj and the channel together: next to each other
+                        if add == 1 {
+                            __store(src + e, __load(src + e) + __load(dst + di * k * c + e))
+                        } else {
+                            __store(dst + di * k * c + e, __load(src + e))
+                        }
+                    }
+                }
+                r = r + 1
+            }
+        }
+    }
+}
+
+# maxpool: the largest value of each size x size window (the first on ties) and where it is
+__pool_forward(inp, a, idx, rows, t) = {
+    w = __loadi(t + 7)
+    c = __loadi(t + 8)
+    k = __loadi(t + 9)
+    oh = __loadi(t + 6) // k
+    ow = w // k
+    insize = __loadi(t + 1)
+    outsize = __loadi(t + 2)
+    for i in 0..rows {
+        for oy in 0..oh {
+            for ox in 0..ow {
+                for ch in 0..c {
+                    best = ((oy * k) * w + ox * k) * c + ch
+                    for di in 0..k {
+                        for dj in 0..k {
+                            at = ((oy * k + di) * w + ox * k + dj) * c + ch
+                            if __load(inp + 2 + i * insize + at) > __load(inp + 2 + i * insize + best) { best = at }
+                        }
+                    }
+                    o = i * outsize + (oy * ow + ox) * c + ch
+                    __store(a + 2 + o, __load(inp + 2 + i * insize + best))
+                    __storei(idx + o, best)
+                }
+            }
+        }
+    }
+}
+
+# add the bias (one per column) and apply the activation to rows x cols values
+__net_activate(a, rows, cols, bias, act) = {
+    for r in 0..rows {
+        row = a + 2 + r * cols
+        for c in 0..cols {
+            v = __load(row + c) + __load(bias + 2 + c)
+            if act == 1 and v < 0.0 { v = 0.0 }
+            if act == 2 { v = __sigmoid(v) }
+            if act == 3 { v = __tanh(v) }
+            __store(row + c, v)
+        }
+        if act == 4 {                                       # probabilities: exp(v - largest) / total
+            top = __load(row)
+            for c in 1..cols {
+                if __load(row + c) > top { top = __load(row + c) }
+            }
+            total = 0.0
+            for c in 0..cols {
+                v = __exp(__load(row + c) - top)
+                __store(row + c, v)
+                total = total + v
+            }
+            for c in 0..cols { __store(row + c, __load(row + c) / total) }
+        }
+    }
+}
+
 # the first `rows` rows of xb through every layer; returns the last layer's outputs
 __net_forward(m, xb, rows, bufs) = {
     inp = xb
     for j in 0..__loadi(m + 1) {
-        t = __loadi(m + 2) + 5 * j
-        width = __loadi(t)
-        units = __loadi(t + 1)
-        act = __loadi(t + 2)
-        bias = __loadi(t + 4)
-        a = __loadi(bufs + 4 * j)
-        __mmk(inp, __loadi(t + 3), a, rows, width, units)
-        for r in 0..rows {
-            row = a + 2 + r * units
-            for c in 0..units {
-                v = __load(row + c) + __load(bias + 2 + c)
-                if act == 1 and v < 0.0 { v = 0.0 }
-                if act == 2 { v = __sigmoid(v) }
-                if act == 3 { v = __tanh(v) }
-                __store(row + c, v)
-            }
-            if act == 4 {                                   # probabilities: exp(v - largest) / total
-                top = __load(row)
-                for c in 1..units {
-                    if __load(row + c) > top { top = __load(row + c) }
-                }
-                total = 0.0
-                for c in 0..units {
-                    v = __exp(__load(row + c) - top)
-                    __store(row + c, v)
-                    total = total + v
-                }
-                for c in 0..units { __store(row + c, __load(row + c) / total) }
-            }
+        t = __net_layer(m, j)
+        kind = __loadi(t)
+        a = __loadi(bufs + 8 * j)
+        if kind == 0 {
+            __mmk(inp, __loadi(t + 4), a, rows, __loadi(t + 1), __loadi(t + 10))
+            __net_activate(a, rows, __loadi(t + 10), __loadi(t + 5), __loadi(t + 3))
+        } else if kind == 1 {
+            p = __loadi(bufs + 8 * j + 1)
+            w = __loadi(t + 4)
+            __im2col(inp, p, rows, t, 0)
+            __mmk(p, w, a, rows * __net_spots(t), __loadi(w), __loadi(t + 10))
+            __net_activate(a, rows * __net_spots(t), __loadi(t + 10), __loadi(t + 5), __loadi(t + 3))
+        } else {
+            __pool_forward(inp, a, __loadi(bufs + 8 * j + 2), rows, t)
         }
         inp = a
     }
@@ -1973,12 +2101,85 @@ __net_slope(act, a) = {
     return 1.0
 }
 
+# starting weights of a dense or conv layer: Glorot uniform (He before relu), bias 0; returns the
+# generator state
+__net_init(t, s) = {
+    w = __loadi(t + 4)
+    fan_in = __loadi(w)
+    fan_out = __loadi(w + 1)
+    if __loadi(t) == 1 { fan_out = fan_out * __loadi(t + 9) * __loadi(t + 9) }
+    if __loadi(t + 3) == 1 { lim = __sqrt(6.0 / __float(fan_in)) } else { lim = __sqrt(6.0 / __float(fan_in + fan_out)) }
+    g = s
+    for i in 0..__size(w) {
+        g = g * 48271 % 2147483647
+        __store(w + 2 + i, (__float(g) / 2147483647.0 * 2.0 - 1.0) * lim)
+    }
+    for i in 0..__size(__loadi(t + 5)) { __store(__loadi(t + 5) + 2 + i, 0.0) }
+    return g
+}
+
+# the gradients of layer j (G for W, gb for B) from its deltas d and inputs inp; with j > 0 also the
+# deltas of the layer below (before the slope)
+__net_backward(m, j, bufs, d, inp, rows, at, gb) = {
+    t = __net_layer(m, j)
+    kind = __loadi(t)
+    cell = bufs + 8 * j
+    width = __loadi(t + 1)
+    below = 0
+    if j > 0 { below = __loadi(cell - 8 + 3) }
+    if kind == 2 {                                      # maxpool: each delta goes back to its maximum
+        if j > 0 {
+            outsize = __loadi(t + 2)
+            idx = __loadi(cell + 2)
+            for i in 0..rows * width { __store(below + 2 + i, 0.0) }
+            for i in 0..rows {
+                for o in 0..outsize {
+                    q = below + 2 + i * width + __loadi(idx + i * outsize + o)
+                    __store(q, __load(q) + __load(d + 2 + i * outsize + o))
+                }
+            }
+        }
+        return 0
+    }
+    w = __loadi(t + 4)
+    units = __loadi(t + 10)
+    grad = __loadi(cell + 4)
+    wt = __loadi(cell + 5)
+    if kind == 0 {
+        spots = rows
+        __transpose_into(inp, at, rows, width)
+        __mmk(at, d, grad, width, rows, units)          # G = inputs^T @ D
+    } else {
+        spots = rows * __net_spots(t)
+        p = __loadi(cell + 1)
+        pt = __loadi(cell + 6)
+        __transpose_into(p, pt, spots, __loadi(w))
+        __mmk(pt, d, grad, __loadi(w), spots, units)    # G = P^T @ D
+    }
+    for c in 0..units {
+        total = 0.0
+        for i in 0..spots { total = total + __load(d + 2 + i * units + c) }
+        __store(gb + 2 + c, total)
+    }
+    if j > 0 {
+        __transpose_into(w, wt, __loadi(w), units)
+        if kind == 0 {
+            __mmk(d, wt, below, rows, units, width)     # D below = D @ W^T
+        } else {
+            dp = __loadi(cell + 7)
+            __mmk(d, wt, dp, spots, units, __loadi(w))
+            for i in 0..rows * width { __store(below + 2 + i, 0.0) }
+            __im2col(below, dp, rows, t, 1)
+        }
+    }
+    return 0
+}
+
 # mini-batch gradient descent (opt 1: Adam) on the cross-entropy (softmax), the binary
 # cross-entropy (sigmoid) or half the squared error (otherwise); rows reshuffled every epoch
 __train_network(m, x, y, ep, step, sd, size, opt, line) = {
     n = __loadi(m)
     count = __loadi(m + 1)
-    table = __loadi(m + 2)
     k = __loadi(x)
     if size < 1 {
         __fail(line)
@@ -1988,9 +2189,9 @@ __train_network(m, x, y, ep, step, sd, size, opt, line) = {
         __exit(1)
     }
     if size > k { size = k }
-    top = table + 5 * (count - 1)
-    outs = __loadi(top + 1)
-    act = __loadi(top + 2)
+    top = __net_layer(m, count - 1)
+    outs = __loadi(top + 2)
+    act = __loadi(top + 3)
     labels = __alloc(k)
     if act == 4 or act == 2 {
         limit = outs
@@ -2000,34 +2201,28 @@ __train_network(m, x, y, ep, step, sd, size, opt, line) = {
     s = sd % 2147483647                                 # the generator of shuffle
     if s <= 0 { s = s + 2147483646 }
     widest = n
-    for j in 0..count {                                  # Glorot uniform (He for relu), bias 0
-        t = table + 5 * j
-        width = __loadi(t)
-        units = __loadi(t + 1)
-        if width > widest { widest = width }
-        if units > widest { widest = units }
-        if __loadi(t + 2) == 1 { lim = __sqrt(6.0 / __float(width)) } else { lim = __sqrt(6.0 / __float(width + units)) }
-        w = __loadi(t + 3)
-        for i in 0..width * units {
-            s = s * 48271 % 2147483647
-            __store(w + 2 + i, (__float(s) / 2147483647.0 * 2.0 - 1.0) * lim)
-        }
-        for i in 0..units { __store(__loadi(t + 4) + 2 + i, 0.0) }
+    for j in 0..count {
+        t = __net_layer(m, j)
+        if __loadi(t + 1) > widest { widest = __loadi(t + 1) }
+        if __loadi(t + 10) > widest { widest = __loadi(t + 10) }
+        if __loadi(t) != 2 { s = __net_init(t, s) }
     }
     bufs = __net_bufs(m, size, 1)
     xb = __new(size, n)
     at = __new(widest, size)
+    gb = __new(1, widest)
     moments = __alloc(4 * count)                          # Adam: mW, vW, mB, vB per layer
     if opt == 1 {
         for j in 0..count {
-            t = table + 5 * j
-            __storei(moments + 4 * j, __new(__loadi(t), __loadi(t + 1)))
-            __storei(moments + 4 * j + 1, __new(__loadi(t), __loadi(t + 1)))
-            __storei(moments + 4 * j + 2, __new(1, __loadi(t + 1)))
-            __storei(moments + 4 * j + 3, __new(1, __loadi(t + 1)))
+            t = __net_layer(m, j)
+            if __loadi(t) != 2 {
+                for e in 0..2 {
+                    __storei(moments + 4 * j + e, __new(__loadi(__loadi(t + 4)), __loadi(__loadi(t + 4) + 1)))
+                    __storei(moments + 4 * j + 2 + e, __new(1, __loadi(t + 10)))
+                }
+            }
         }
     }
-    gb = __new(1, widest)
     order = __alloc(k)
     for r in 0..k { __storei(order + r, r) }
     p1 = 1.0                                             # Adam: 0.9^t and 0.999^t
@@ -2051,7 +2246,7 @@ __train_network(m, x, y, ep, step, sd, size, opt, line) = {
                 for f in 0..n { __store(xb + 2 + i2 * n + f, __load(x + 2 + r * n + f)) }
             }
             out = __net_forward(m, xb, b, bufs)
-            d = __loadi(bufs + 4 * (count - 1) + 1)
+            d = __loadi(bufs + 8 * (count - 1) + 3)
             g = 1.0 / __float(b)
             for i2 in 0..b {                              # the error at the outputs, / b
                 r = __loadi(order + first + i2)
@@ -2073,39 +2268,31 @@ __train_network(m, x, y, ep, step, sd, size, opt, line) = {
             }
             j = count - 1
             while j >= 0 {                               # backwards through the layers
-                t = table + 5 * j
-                width = __loadi(t)
-                units = __loadi(t + 1)
-                w = __loadi(t + 3)
-                bias = __loadi(t + 4)
-                d = __loadi(bufs + 4 * j + 1)
-                grad = __loadi(bufs + 4 * j + 2)
-                if j == 0 { inp = xb } else { inp = __loadi(bufs + 4 * (j - 1)) }
-                __transpose_into(inp, at, b, width)
-                __mmk(at, d, grad, width, b, units)       # G = inputs^T @ D
-                for c in 0..units {
-                    total = 0.0
-                    for i2 in 0..b { total = total + __load(d + 2 + i2 * units + c) }
-                    __store(gb + 2 + c, total)
-                }
-                if j > 0 {                                # D below = (D @ W^T) * slope
-                    wt = __loadi(bufs + 4 * j + 3)
-                    below = __loadi(bufs + 4 * (j - 1) + 1)
-                    __transpose_into(w, wt, width, units)
-                    __mmk(d, wt, below, b, units, width)
-                    under = __loadi(table + 5 * (j - 1) + 2)
+                t = __net_layer(m, j)
+                d = __loadi(bufs + 8 * j + 3)
+                if j == 0 { inp = xb } else { inp = __loadi(bufs + 8 * (j - 1)) }
+                z = __net_backward(m, j, bufs, d, inp, b, at, gb)
+                if j > 0 {                                # times the slope of the layer below
+                    under = __loadi(__net_layer(m, j - 1) + 3)
+                    below = __loadi(bufs + 8 * (j - 1) + 3)
                     if under != 0 {
-                        for i2 in 0..b * width {
+                        for i2 in 0..b * __loadi(t + 1) {
                             __store(below + 2 + i2, __load(below + 2 + i2) * __net_slope(under, __load(inp + 2 + i2)))
                         }
                     }
                 }
-                if opt == 1 {
-                    __adam(w, grad, __loadi(moments + 4 * j), __loadi(moments + 4 * j + 1), width * units, step, p1, p2)
-                    __adam(bias, gb, __loadi(moments + 4 * j + 2), __loadi(moments + 4 * j + 3), units, step, p1, p2)
-                } else {
-                    for i2 in 0..width * units { __store(w + 2 + i2, __load(w + 2 + i2) - step * __load(grad + 2 + i2)) }
-                    for c in 0..units { __store(bias + 2 + c, __load(bias + 2 + c) - step * __load(gb + 2 + c)) }
+                if __loadi(t) != 2 {
+                    w = __loadi(t + 4)
+                    bias = __loadi(t + 5)
+                    grad = __loadi(bufs + 8 * j + 4)
+                    units = __loadi(t + 10)
+                    if opt == 1 {
+                        __adam(w, grad, __loadi(moments + 4 * j), __loadi(moments + 4 * j + 1), __size(w), step, p1, p2)
+                        __adam(bias, gb, __loadi(moments + 4 * j + 2), __loadi(moments + 4 * j + 3), units, step, p1, p2)
+                    } else {
+                        for i2 in 0..__size(w) { __store(w + 2 + i2, __load(w + 2 + i2) - step * __load(grad + 2 + i2)) }
+                        for c in 0..units { __store(bias + 2 + c, __load(bias + 2 + c) - step * __load(gb + 2 + c)) }
+                    }
                 }
                 j = j - 1
             }
@@ -2128,9 +2315,9 @@ __adam(p, grad, mo, ve, count, step, p1, p2) = {
 
 __predict_network(m, x) = {
     k = __loadi(x)
-    top = __loadi(m + 2) + 5 * (__loadi(m + 1) - 1)
-    outs = __loadi(top + 1)
-    act = __loadi(top + 2)
+    top = __net_layer(m, __loadi(m + 1) - 1)
+    outs = __loadi(top + 2)
+    act = __loadi(top + 3)
     out = __net_forward(m, x, k, __net_bufs(m, k, 0))
     q = __new(1, k)
     for r in 0..k {

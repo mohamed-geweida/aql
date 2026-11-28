@@ -246,8 +246,13 @@ class FuncGen:
         elif isinstance(s, A.ModelDecl) and s.ctor == "network":
             n, layers, _, _ = network_layers(s.args)
             m = self.rt("__net_new", (n, INT), (len(layers), INT))
-            for j, (units, act) in enumerate(layers):
-                self.rt("__net_dense", (m, INT), (j, INT), (units, INT), (act, INT))
+            for j, (kind, units, size, h, w, c, act) in enumerate(layers):
+                if kind == 0:
+                    self.rt("__net_dense", (m, INT), (j, INT), (units, INT), (act, INT))
+                elif kind == 1:
+                    self.rt("__net_conv", (m, INT), (j, INT), (h, INT), (w, INT), (c, INT), (units, INT), (size, INT), (act, INT))
+                else:
+                    self.rt("__net_pool", (m, INT), (j, INT), (h, INT), (w, INT), (c, INT), (size, INT))
             self.emit("=", m, None, s.name)
         elif isinstance(s, A.ModelDecl):
             args = [(literal_int(a), INT) for a in s.args]

@@ -1,0 +1,13 @@
+# A small convolutional network on handwritten digits: 8 x 8 pixel images, one row each.
+# data/digits_small.csv is the first 250 rows of data/digits.csv (data/README.md), so the interpreter
+# runs this quickly; trained on all digits, a bigger network reaches 0.99 (tests/test_networks.py).
+data = read_csv("data/digits_small.csv")
+images = data[:, 0:64] / 16.0                   # pixels 0..16 -> 0..1
+digits = data[:, 64]
+
+model cnn = network(input(8, 8, 1), conv(4, 3), relu, maxpool(2), flatten, dense(10), softmax)
+train cnn on images[0:200, :], digits[0:200] epochs 4 alpha 0.01 batch 16 optimizer adam seed 1
+test = images[200:, :]
+print("test accuracy:", accuracy(predict cnn on test, digits[200:]))
+print("predicted:", predict cnn on test[0:10, :])
+print("actual:   ", digits[200:210])

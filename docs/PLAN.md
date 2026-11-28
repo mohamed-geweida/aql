@@ -301,7 +301,10 @@ Cut line if late: 9e (CNN) moves after 14 Dec.
       (two-spirals left out: XOR already needs the hidden layer)
 
 ### 9e — Convolutional networks
-- [ ] `input(h, w, c)`, `conv(f, k)`, `maxpool(2)`, `flatten`; im2col on the fast kernel; digits >= 0.97
+- [x] `input(h, w, c)`, `conv(f, k)` (valid, stride 1), `maxpool(p)`, `flatten` (required before dense);
+      im2col + col2im on the fast kernel; both compilers byte-identical
+- [x] Gradient check and Aql == reference for conv/maxpool; digits CNN 0.99 (>= 0.97 tested);
+      `examples/cnn.aql` on `data/digits_small.csv` (first 250 rows, so the interpreter runs it quickly)
 
 ### 9f — Benchmark, docs, demo
 - [ ] Kernel and model benchmarks vs NumPy (honest), README/SPEC/demo updated

@@ -171,7 +171,15 @@ gen_stmt(g, s) = {
         spec = network_layers(s.xs)
         m = rt(g, "__net_new", [lit(spec.n), lit(len(spec.units))], int_types(2))
         for j in 0..len(spec.units) {
-            x = rt(g, "__net_dense", [m, lit(j), lit(spec.units[j]), lit(spec.acts[j])], int_types(4))
+            if spec.kinds[j] == 0 {
+                x = rt(g, "__net_dense", [m, lit(j), lit(spec.units[j]), lit(spec.acts[j])], int_types(4))
+            } else if spec.kinds[j] == 1 {
+                x = rt(g, "__net_conv", [m, lit(j), lit(spec.hs[j]), lit(spec.ws[j]), lit(spec.cs[j]), lit(spec.units[j]),
+                                         lit(spec.sizes[j]), lit(spec.acts[j])], int_types(8))
+            } else {
+                x = rt(g, "__net_pool", [m, lit(j), lit(spec.hs[j]), lit(spec.ws[j]), lit(spec.cs[j]), lit(spec.sizes[j])],
+                       int_types(6))
+            }
         }
         emit(g, "=", m, "", s.name)
     } else if k == "ModelDecl" {

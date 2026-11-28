@@ -154,28 +154,69 @@ def edit_distance(a: str, b: str) -> int:
     return prev[len(b)]
 
 
-def network_layers(args: list[A.AST]) -> tuple[int, list[tuple[int, int]], A.AST | None, str]:
-    """network(input(n), dense(k), act, ...): (n, [(units, activation code)], None, "") or, when
-    the list is wrong, (0, [], the offending argument or None, the message)."""
-    if not args or not (isinstance(args[0], A.Call) and args[0].name == "input" and len(args[0].args) == 1
-                        and (literal_int(args[0].args[0]) or 0) >= 1):
-        return 0, [], args[0] if args else None, "a network starts with input(n): n >= 1 features (an int literal)"
-    layers: list[tuple[int, int]] = []
+def int_args(e: A.AST, name: str, count: int) -> list[int] | None:
+    """The int literal arguments of a call `name(...)` with `count` of them, all >= 1, else None."""
+    if not (isinstance(e, A.Call) and e.name == name and len(e.args) == count):
+        return None
+    values = [literal_int(x) or 0 for x in e.args]
+    return values if min(values) >= 1 else None
+
+
+def network_layers(args: list[A.AST]) -> tuple[int, list[tuple[int, ...]], A.AST | None, str]:
+    """network(input(...), layer, ...) -> (n, layers, None, "") or, when the list is wrong, (0, [], the
+    offending argument or None, the message). n = the number of input features (h * w * c for an
+    image). Each layer is (kind, units or filters, size, h, w, c, activation code), kind 0 dense,
+    1 conv(filters, size), 2 maxpool(size); h, w, c = the image it gets. flatten adds no layer."""
+    shape = None
+    if args:
+        shape = int_args(args[0], "input", 1) or int_args(args[0], "input", 3)
+    if not shape:
+        return 0, [], args[0] if args else None, \
+            "a network starts with input(n) or input(height, width, channels): int literals >= 1"
+    layers: list[tuple[int, ...]] = []
+    can_act = False                                     # an activation may follow (dense or conv just before)
     for a in args[1:]:
-        if isinstance(a, A.Call) and a.name == "dense" and len(a.args) == 1 and (literal_int(a.args[0]) or 0) >= 1:
-            layers.append((literal_int(a.args[0]), 0))
-        elif isinstance(a, A.Name) and a.name in NET_ACTS[1:]:
-            if not layers or layers[-1][1] != 0:
-                return 0, [], a, f"'{a.name}' must follow a dense(k) layer (one activation per layer)"
-            layers[-1] = (layers[-1][0], NET_ACTS.index(a.name))
+        name = a.name if isinstance(a, (A.Call, A.Name)) else ""
+        image = len(shape) == 3
+        if name in ("conv", "maxpool", "flatten") and not image:
+            return 0, [], a, f"{name} needs an image: start with input(height, width, channels)"
+        if isinstance(a, A.Call) and name == "dense":
+            if int_args(a, "dense", 1) is None:
+                return 0, [], a, "dense(units) needs an int literal >= 1"
+            if image:
+                return 0, [], a, "dense needs flat input: put flatten after the conv and maxpool layers"
+            layers.append((0, literal_int(a.args[0]), 0, 0, 0, 0, 0))
+            shape, can_act = [layers[-1][1]], True
+        elif isinstance(a, A.Call) and name == "conv":
+            f_k = int_args(a, "conv", 2)
+            if f_k is None or f_k[1] > min(shape[0], shape[1]):
+                return 0, [], a, f"conv(filters, size) needs int literals >= 1 with size <= {min(shape[0], shape[1])}"
+            layers.append((1, f_k[0], f_k[1], shape[0], shape[1], shape[2], 0))
+            shape, can_act = [shape[0] - f_k[1] + 1, shape[1] - f_k[1] + 1, f_k[0]], True
+        elif isinstance(a, A.Call) and name == "maxpool":
+            p = int_args(a, "maxpool", 1)
+            if p is None or p[0] > min(shape[0], shape[1]):
+                return 0, [], a, f"maxpool(size) needs an int literal from 1 to {min(shape[0], shape[1])}"
+            layers.append((2, 0, p[0], shape[0], shape[1], shape[2], 0))
+            shape, can_act = [shape[0] // p[0], shape[1] // p[0], shape[2]], False
+        elif isinstance(a, A.Name) and name == "flatten":
+            shape, can_act = [shape[0] * shape[1] * shape[2]], False
+        elif isinstance(a, A.Name) and name in NET_ACTS[1:]:
+            if not can_act:
+                return 0, [], a, f"'{name}' must follow a dense or conv layer (one activation per layer)"
+            layers[-1] = layers[-1][:6] + (NET_ACTS.index(name),)
+            can_act = False
         else:
-            return 0, [], a, "a network layer is dense(k) with k >= 1, or relu, sigmoid, tanh, softmax"
-    if not layers:
-        return 0, [], None, "a network needs at least one dense(k) layer"
-    units, act = layers[-1]
-    if any(code == 4 for _, code in layers[:-1]) or (act == 4 and units < 2) or (act != 4 and units != 1):
+            return 0, [], a, "a network layer is dense(k), conv(f, k), maxpool(p), flatten, relu, sigmoid, tanh or softmax"
+    if not layers or layers[-1][0] != 0 or len(shape) != 1:
         return 0, [], None, NET_LAST
-    return literal_int(args[0].args[0]), layers, None, ""
+    units, act = layers[-1][1], layers[-1][6]
+    if any(layer[6] == 4 for layer in layers[:-1]) or (act == 4 and units < 2) or (act != 4 and units != 1):
+        return 0, [], None, NET_LAST
+    n = 1
+    for v in [literal_int(x) for x in args[0].args]:
+        n = n * v
+    return n, layers, None, ""
 
 
 def literal_int(e: A.AST | None) -> int | None:
@@ -529,7 +570,7 @@ class Analyzer:
                 self.error(ctx, where or s, message)
                 sym.type = sym.type or ERROR
                 return
-            self.set_type(ctx, sym, Type("model", (n, layers[-1][0]), rname="network"), s)
+            self.set_type(ctx, sym, Type("model", (n, layers[-1][1]), rname="network"), s)
             return
         args = [literal_int(a) for a in s.args]
         ok = all(a is not None for a in args)

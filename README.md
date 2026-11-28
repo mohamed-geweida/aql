@@ -131,7 +131,7 @@ c = a @ b
 | Functions | `f(x) = x * 2` or a block. Recursion is allowed, and each call gets a copy specialized to its argument types |
 | Control flow | `if / else if / else`, `while`, `for i in 0..n`, `return` |
 | Linear algebra | `@`, `.T`, element-wise `+ - * /`, slicing `m[:, 1]`, `w[::-1]`, `sum mean std dot normalize minmax` |
-| Machine learning | `model m = linear(n)` / `logistic(n)` / `softmax(n, classes)` / `knn(k)` / `kmeans(k)` / `naive_bayes()` / `tree(depth)`; `network(input(64), dense(32), relu, dense(10), softmax)`; `train m on x, y epochs E alpha A seed S batch B optimizer adam` (options in any order); `predict m on x`; `accuracy`, `mse`, `argmax`, `shuffle` |
+| Machine learning | `model m = linear(n)` / `logistic(n)` / `softmax(n, classes)` / `knn(k)` / `kmeans(k)` / `naive_bayes()` / `tree(depth)`; `network(input(64), dense(32), relu, dense(10), softmax)`, `network(input(8, 8, 1), conv(16, 3), relu, maxpool(2), flatten, dense(10), softmax)`; `train m on x, y epochs E alpha A seed S batch B optimizer adam` (options in any order); `predict m on x`; `accuracy`, `mse`, `argmax`, `shuffle` |
 | Datasets | `read_csv("data/iris.csv")` gives a `matrix[?,?]`: sizes known only at run time are written `?` and checked when the program runs |
 | Math | `exp log tanh abs sqrt` on numbers, or element by element on vectors and matrices |
 | Pipelines | `w \|> double \|> mean` |
