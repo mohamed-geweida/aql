@@ -22,7 +22,10 @@ record An(func_names, funcs, rec_names, recs, field_types, fields_changed, memo_
 
 BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear", "len", "substr", "chr",
             "str", "list", "append", "pop", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
-            "args", "exit", "file_exists"]
+            "args", "exit", "file_exists",
+            "read_csv", "rows", "cols", "exp", "log", "tanh", "abs", "sqrt", "argmax", "shuffle", "accuracy", "mse"]
+DATA_BUILTINS = ["read_csv", "rows", "cols", "exp", "log", "tanh", "abs", "sqrt", "argmax", "shuffle", "accuracy", "mse"]
+MATH_FUNCS = ["exp", "log", "tanh", "abs", "sqrt"]
 LIST_BUILTINS = ["list", "append", "pop", "len"]
 STRING_BUILTINS = ["substr", "chr", "str", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
                    "exit", "args", "file_exists"]
@@ -559,7 +562,7 @@ index_assign(an, ctx, s) = {
         return 0
     }
     target_t = check_expr(an, ctx, target)
-    if not is_poison(target_t) and not can_assign(target_t, value_t) {
+    if not is_poison(target_t) and not can_assign(target_t, value_t) and not compatible(target_t, value_t) {
         if not (target_t.kind == "float" and value_t.kind == "int") {
             e = err(ctx, s.b[0], "cannot assign " + ty_str(value_t) + " to " + name + "[...] of type " + ty_str(target_t))
         }
@@ -629,11 +632,11 @@ check_train(an, ctx, s) = {
         return 0
     }
     n = m.d1
-    if x.kind != "matrix" or x.d2 != n {
+    if x.kind != "matrix" or not (x.d2 == n or x.d2 == ANY) {
         e = err(ctx, s.a[0], "train needs x: matrix[k," + str(n) + "] for " + s.name + " = linear(" + str(n)
                              + "), found " + ty_str(x))
-    } else if not ty_eq(y, vector_ty(x.d1)) {
-        e = err(ctx, s.b[0], "train needs y: vector[" + str(x.d1) + "] (one target per row of x), found " + ty_str(y))
+    } else if not compatible(y, vector_ty(x.d1)) {
+        e = err(ctx, s.b[0], "train needs y: " + ty_str(vector_ty(x.d1)) + " (one target per row of x), found " + ty_str(y))
     }
     return 0
 }
@@ -680,8 +683,8 @@ expr_type(an, ctx, e) = {
         if is_poison(m) or is_poison(x) { return T_ERROR }
         if m.kind != "model" { return err(ctx, e, "'" + e.name + "' is " + ty_str(m) + ", not a model") }
         n = m.d1
-        if ty_eq(x, vector_ty(n)) { return T_FLOAT }
-        if x.kind == "matrix" and x.d2 == n { return vector_ty(x.d1) }
+        if compatible(x, vector_ty(n)) { return T_FLOAT }
+        if x.kind == "matrix" and (x.d2 == n or x.d2 == ANY) { return vector_ty(x.d1) }
         return err(ctx, e.a[0], "predict with " + e.name + " = linear(" + str(n) + ") needs vector[" + str(n)
                                 + "] or matrix[k," + str(n) + "], found " + ty_str(x))
     }
@@ -860,6 +863,7 @@ builtin(an, ctx, e) = {
     if name == "linear" { return err(ctx, e, "'linear' can only be used in a model declaration") }
     if index_of(LIST_BUILTINS, name) >= 0 { return list_builtin(an, ctx, e) }
     if index_of(STRING_BUILTINS, name) >= 0 { return string_builtin(an, ctx, e) }
+    if index_of(DATA_BUILTINS, name) >= 0 { return data_builtin(an, ctx, e) }
     want = 1
     if name == "dot" { want = 2 }
     types = list()
@@ -870,7 +874,7 @@ builtin(an, ctx, e) = {
     for i in 0..len(types) { if is_poison(types[i]) { return types[i] } }
     t = types[0]
     if name == "dot" {
-        if t.kind == "vector" and ty_eq(t, types[1]) { return T_FLOAT }
+        if t.kind == "vector" and compatible(t, types[1]) { return T_FLOAT }
         return err(ctx, e, "dot needs two vectors of the same size, found " + ty_str(t) + " and " + ty_str(types[1]))
     }
     if name == "normalize" or name == "minmax" {
@@ -985,8 +989,8 @@ list_builtin(an, ctx, e) = {
     for i in 0..len(types) { if is_poison(types[i]) { return types[i] } }
     xs = types[0]
     if name == "len" {
-        if xs.kind == "str" or xs.kind == "list" { return T_INT }
-        return err(ctx, e.xs[0], "'len' needs str or list, found " + ty_str(xs))
+        if xs.kind == "str" or xs.kind == "list" or xs.kind == "vector" { return T_INT }
+        return err(ctx, e.xs[0], "'len' needs str, list or vector, found " + ty_str(xs))
     }
     if xs.kind != "list" { return err(ctx, e.xs[0], "'" + name + "' needs a list, found " + ty_str(xs)) }
     if name == "pop" { return element(ctx, e, xs) }
@@ -1105,7 +1109,49 @@ check_binary(an, ctx, e) = {
     if is_number(left) { return right }                  # scalar broadcast
     if is_number(right) { return left }
     if ty_eq(left, right) { return left }
+    if compatible(left, right) { return meet(left, right) }   # a size is `?`: checked at run time
     return err(ctx, e, "cannot " + verb(op) + " " + pair + " (shapes differ)")
+}
+
+# read_csv, rows, cols, exp log tanh abs sqrt, argmax, shuffle, accuracy, mse (Phase 9b)
+data_builtin(an, ctx, e) = {
+    name = e.name
+    want = 1
+    if name == "shuffle" or name == "accuracy" or name == "mse" { want = 2 }
+    types = list()
+    for i in 0..len(e.xs) { append(types, value(an, ctx, e.xs[i])) }
+    if len(types) != want {
+        return err(ctx, e, "'" + name + "' takes " + str(want) + " argument(s), got " + str(len(types)))
+    }
+    for i in 0..len(types) { if is_poison(types[i]) { return types[i] } }
+    t = types[0]
+    if name == "read_csv" {
+        if t.kind == "str" { return matrix_ty(ANY, ANY) }
+        return err(ctx, e.xs[0], "'read_csv' needs a str, found " + ty_str(t))
+    }
+    if name == "rows" or name == "cols" {
+        if t.kind == "matrix" { return T_INT }
+        return err(ctx, e.xs[0], "'" + name + "' needs a matrix, found " + ty_str(t))
+    }
+    if index_of(MATH_FUNCS, name) >= 0 {
+        if is_number(t) { return T_FLOAT }
+        if is_array(t) { return t }                      # element by element
+        return err(ctx, e.xs[0], "'" + name + "' needs a number, vector or matrix, found " + ty_str(t))
+    }
+    if name == "argmax" {
+        if t.kind == "vector" { return T_INT }
+        if t.kind == "matrix" { return vector_ty(t.d1) } # the column of the largest value in each row
+        return err(ctx, e.xs[0], "'argmax' needs a vector or matrix, found " + ty_str(t))
+    }
+    if name == "shuffle" {
+        if not is_array(t) { return err(ctx, e.xs[0], "'shuffle' needs a vector or matrix, found " + ty_str(t)) }
+        if types[1].kind != "int" { return err(ctx, e.xs[1], "'shuffle' needs an int seed, found " + ty_str(types[1])) }
+        return t
+    }
+    if not (t.kind == "vector" and compatible(t, types[1])) {      # accuracy, mse
+        return err(ctx, e, "'" + name + "' needs two vectors of the same size, found " + ty_str(t) + " and " + ty_str(types[1]))
+    }
+    return T_FLOAT
 }
 
 last_dim(t) = {
@@ -1119,7 +1165,7 @@ matmul(ctx, e, a, b) = {
     }
     k1 = last_dim(a)
     k2 = b.d1
-    if k1 != k2 {
+    if k1 != k2 and k1 != ANY and k2 != ANY {            # `?`: checked at run time
         return err(ctx, e, "cannot multiply " + ty_str(a) + " @ " + ty_str(b) + " (" + str(k1) + " != " + str(k2) + ")")
     }
     if a.kind == "matrix" and b.kind == "matrix" { return matrix_ty(a.d1, b.d2) }
@@ -1165,7 +1211,7 @@ check_index(an, ctx, e) = {
         if has_size { size = dim_size(base, i) }
         if item.kind == "Slice" {
             n = slice_len(an, ctx, item, has_size, size)
-            if n < 0 { bad = true }
+            if n == -2 { bad = true }
             append(plain, false)
             append(lengths, n)
         } else {
@@ -1174,7 +1220,7 @@ check_index(an, ctx, e) = {
                 x = err(ctx, item, "index must be int, found " + ty_str(t))
                 bad = true
             }
-            if is_int_literal(item) and has_size {
+            if is_int_literal(item) and has_size and size != ANY {
                 k = int_literal(item)
                 if not (-size <= k and k < size) {
                     x = err(ctx, item, "index " + str(k) + " is out of range for " + ty_str(base) + " (size " + str(size) + ")")
@@ -1202,7 +1248,7 @@ check_index(an, ctx, e) = {
     return matrix_ty(out[0], out[1])
 }
 
-# length of a slice of a dimension of `size`; -1 when an error was reported
+# length of a slice of a dimension of `size` (ANY = `?`); -2 when an error was reported
 slice_len(an, ctx, s, has_size, size) = {
     parts = list()
     append(parts, s.a)
@@ -1217,14 +1263,26 @@ slice_len(an, ctx, s, has_size, size) = {
         } else {
             t = check_expr(an, ctx, parts[i][0])
             x = err(ctx, parts[i][0], "slice bounds and steps must be int literals")
-            return -1
+            return -2
         }
     }
     if len(s.c) > 0 and vals[2] == 0 {
         x = err(ctx, s.c[0], "slice step cannot be 0")
-        return -1
+        return -2
     }
     if not has_size { return 0 }                         # base is not an array; reported by the caller
+    if size == ANY {                                     # size known only at run time (SPEC §7b)
+        start = 0
+        if len(s.a) > 0 { start = vals[0] }
+        step = 1
+        if len(s.c) > 0 { step = vals[2] }
+        if start < 0 or (len(s.b) > 0 and vals[1] < 0) or step < 0 or (len(s.b) == 0 and step != 1) {
+            x = err(ctx, s, "a slice of a `?` size needs bounds >= 0 and a step >= 1 (step 1 without an end)")
+            return -2
+        }
+        if len(s.b) == 0 { return ANY }                  # start.. : the rest, whatever its length
+        return slice_length(vals[1], true, start, true, vals[1], true, step)   # checked at run time
+    }
     return slice_length(size, len(s.a) > 0, vals[0], len(s.b) > 0, vals[1], len(s.c) > 0, vals[2])
 }
 
@@ -1242,6 +1300,9 @@ vector_lit(an, ctx, e) = {
     }
     if all_numbers { return vector_ty(len(types)) }
     if all_vectors {
+        for i in 0..len(types) {
+            if types[i].d1 == ANY { return err(ctx, e, "the rows of a matrix literal need known sizes (not `?`)") }
+        }
         n = types[0].d1
         for i in 0..len(types) {
             if types[i].d1 != n {

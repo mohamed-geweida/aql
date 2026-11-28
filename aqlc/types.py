@@ -1,5 +1,8 @@
 """Aql types: int, float, bool, vector[n], matrix[r,c], model[n] (+ helper kinds).
 
+A size may be known only at run time (Phase 9b): it is stored as ANY (-1) and printed `?`, as in
+`matrix[?,4]` from read_csv. Checks that need such a size happen at run time instead.
+
 Helper kinds used only inside the compiler:
   str     - a string literal (allowed only as a print argument)
   none    - "no value" (print, or a function without return)
@@ -26,10 +29,17 @@ class Type:
         if self.kind == "list":
             return f"list[{'?' if self.elem == UNKNOWN else self.elem}]"
         if self.kind == "vector" or self.kind == "model":
-            return f"{self.kind}[{self.dims[0]}]"
+            return f"{self.kind}[{dim_str(self.dims[0])}]"
         if self.kind == "matrix":
-            return f"matrix[{self.dims[0]},{self.dims[1]}]"
+            return f"matrix[{dim_str(self.dims[0])},{dim_str(self.dims[1])}]"
         return self.kind
+
+
+ANY = -1                            # a size known only at run time
+
+
+def dim_str(n: int) -> str:
+    return "?" if n == ANY else str(n)
 
 
 INT = Type("int")
@@ -92,6 +102,26 @@ def is_array(t: Type) -> bool:
     return t.kind == "vector" or t.kind == "matrix"
 
 
+def has_any_size(t: Type) -> bool:
+    return is_array(t) and ANY in t.dims
+
+
+def compatible(a: Type, b: Type) -> bool:
+    """Same kind of array, and every pair of sizes equal or one of them unknown (`?`)."""
+    return (is_array(a) and a.kind == b.kind
+            and all(x == y or x == ANY or y == ANY for x, y in zip(a.dims, b.dims)))
+
+
+def meet(a: Type, b: Type) -> Type:
+    """The shape of two compatible arrays once a runtime check made them equal: known sizes win."""
+    return Type(a.kind, tuple(y if x == ANY else x for x, y in zip(a.dims, b.dims)))
+
+
+def join(a: Type, b: Type) -> Type:
+    """The shape that holds both of two compatible arrays: sizes that differ become `?`."""
+    return Type(a.kind, tuple(x if x == y else ANY for x, y in zip(a.dims, b.dims)))
+
+
 def merge(old: Type | None, new: Type) -> Type | None:
     """Combine two assignments to one variable (look-ahead rule).
     Returns the variable's type, or None if they conflict (only int -> float may widen)."""
@@ -101,12 +131,14 @@ def merge(old: Type | None, new: Type) -> Type | None:
         return old
     if is_number(old) and is_number(new):
         return FLOAT
+    if compatible(old, new):                            # matrix[150,4] and matrix[?,4]: matrix[?,4]
+        return join(old, new)
     return unify(old, new)
 
 
 def can_assign(var: Type, value: Type) -> bool:
     return (is_poison(var) or is_poison(value) or var == value or (var == FLOAT and value == INT)
-            or unify(var, value) == var)
+            or (compatible(var, value) and join(var, value) == var) or unify(var, value) == var)
 
 
 def slice_length(n: int, start: int | None, stop: int | None, step: int | None) -> int:

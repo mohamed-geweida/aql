@@ -8,10 +8,10 @@
 
 # ---------- memory ----------
 
-__new(rows, cols) = {
-    p = __alloc(rows * cols + 2)
-    __storei(p, rows)
-    __storei(p + 1, cols)
+__new(r, c) = {
+    p = __alloc(r * c + 2)
+    __storei(p, r)
+    __storei(p + 1, c)
     return p
 }
 
@@ -737,6 +737,537 @@ __predictm(m, x) = {
         p = __load(m + 2)
         for j in 0..n { p = p + __load(x + 2 + r * n + j) * __load(w + 2 + j) }
         __store(q + 2 + r, p)
+    }
+    return q
+}
+
+# ---------- sizes known only at run time (Phase 9b, SPEC §7b) ----------
+# The compiler calls these checks only where a size is `?`; the messages match the compile-time ones.
+
+__print_shape(p, vec) = {
+    if vec == 1 {
+        __write("vector[")
+        __print_int(__loadi(p + 1))
+    } else {
+        __write("matrix[")
+        __print_int(__loadi(p))
+        __write(",")
+        __print_int(__loadi(p + 1))
+    }
+    __write("]")
+}
+
+# op: 0 +, 1 -, 2 *, 3 /
+__check_same(a, b, op, vec, line) = {
+    if __loadi(a) != __loadi(b) or __loadi(a + 1) != __loadi(b + 1) {
+        __fail(line)
+        if op == 0 { __write("cannot add ") }
+        if op == 1 { __write("cannot subtract ") }
+        if op == 2 { __write("cannot multiply ") }
+        if op == 3 { __write("cannot divide ") }
+        __print_shape(a, vec)
+        if op == 0 { __write(" + ") }
+        if op == 1 { __write(" - ") }
+        if op == 2 { __write(" * ") }
+        if op == 3 { __write(" / ") }
+        __print_shape(b, vec)
+        __write(" (shapes differ)\n")
+        __exit(1)
+    }
+}
+
+__check_mm(a, avec, b, bvec, line) = {
+    k1 = __loadi(a + 1)
+    k2 = __loadi(b)
+    if bvec == 1 { k2 = __loadi(b + 1) }
+    if k1 != k2 {
+        __fail(line)
+        __write("cannot multiply ")
+        __print_shape(a, avec)
+        __write(" @ ")
+        __print_shape(b, bvec)
+        __write(" (")
+        __print_int(k1)
+        __write(" != ")
+        __print_int(k2)
+        __write(")\n")
+        __exit(1)
+    }
+}
+
+__check_fit(end, n, line) = {
+    if end > n {
+        __fail(line)
+        __write("slice end ")
+        __print_int(end)
+        __write(" is beyond the size ")
+        __print_int(n)
+        __write("\n")
+        __exit(1)
+    }
+}
+
+__check_count(src, n, line) = {
+    if __size(src) != n {
+        __fail(line)
+        __write("cannot store ")
+        __print_int(__size(src))
+        __write(" values into ")
+        __print_int(n)
+        __write(" places\n")
+        __exit(1)
+    }
+}
+
+__check_train(m, x, y, line) = {
+    n = __loadi(m)
+    if __loadi(x + 1) != n {
+        __fail(line)
+        __write("train needs x: matrix[k,")
+        __print_int(n)
+        __write("] for this model, found ")
+        __print_shape(x, 0)
+        __write("\n")
+        __exit(1)
+    }
+    if __size(y) != __loadi(x) {
+        __fail(line)
+        __write("train needs y: vector[")
+        __print_int(__loadi(x))
+        __write("] (one target per row of x), found ")
+        __print_shape(y, 1)
+        __write("\n")
+        __exit(1)
+    }
+}
+
+__check_predict(m, x, vec, line) = {
+    n = __loadi(m)
+    if __loadi(x + 1) != n {
+        __fail(line)
+        __write("predict with this model needs vector[")
+        __print_int(n)
+        __write("] or matrix[k,")
+        __print_int(n)
+        __write("], found ")
+        __print_shape(x, vec)
+        __write("\n")
+        __exit(1)
+    }
+}
+
+# ---------- math (Phase 9b): only + - * / and sqrt, so both back ends give the same bits ----------
+
+__pow2(k) = {                                           # 2^k for |k| <= 1022, exact
+    b = 2.0
+    if k < 0 {
+        b = 0.5
+        k = -k
+    }
+    p = 1.0
+    while k > 0 {
+        if k % 2 == 1 { p = p * b }
+        b = b * b
+        k = k // 2
+    }
+    return p
+}
+
+# e^x: x = k*ln2 + r with |r| <= ln2/2 (ln2 split in two parts, so k*ln2 is exact), e^r by a
+# Taylor series in Horner form, then times 2^k in two steps (no overflow or underflow on the way)
+__exp(x) = {
+    if x != x { return x }
+    if x > 709.782712893384 { return 1.0 / 0.0 }
+    if x < -745.1332191019412 { return 0.0 }
+    t = x * 1.4426950408889634
+    if t >= 0.0 { t = t + 0.5 } else { t = t - 0.5 }
+    k = __trunc(t)
+    r = (x - __float(k) * 0.693147180369123816490) - __float(k) * 0.0000000001908214929270587700020
+    s = 1.0
+    i = 16
+    while i >= 1 {
+        s = 1.0 + s * r / __float(i)
+        i = i - 1
+    }
+    half = k // 2
+    return s * __pow2(half) * __pow2(k - half)
+}
+
+# e^r - 1 for |r| <= 1, without cancellation
+__expm1_small(r) = {
+    s = 1.0
+    i = 22
+    while i >= 2 {
+        s = 1.0 + s * r / __float(i)
+        i = i - 1
+    }
+    return r * s
+}
+
+# ln x: x = m * 2^e with m in [0.707, 1.414]; ln m = 2 atanh(s), s = (m-1)/(m+1), as a series in s^2
+__log(x) = {
+    if x != x or x < 0.0 { return 0.0 / 0.0 }
+    if x == 0.0 { return -1.0 / 0.0 }
+    if x == 1.0 / 0.0 { return x }
+    m = x
+    e = 0
+    while m >= 4294967296.0 {
+        m = m * 0.00000000023283064365386962890625
+        e = e + 32
+    }
+    while m >= 2.0 {
+        m = m * 0.5
+        e = e + 1
+    }
+    while m < 0.00000000023283064365386962890625 {
+        m = m * 4294967296.0
+        e = e - 32
+    }
+    while m < 1.0 {
+        m = m * 2.0
+        e = e - 1
+    }
+    if m > 1.4142135623730951 {
+        m = m * 0.5
+        e = e + 1
+    }
+    f = m - 1.0
+    s = f / (2.0 + f)
+    z = s * s
+    p = 0.0
+    i = 12
+    while i >= 1 {
+        p = (p + 1.0 / __float(2 * i + 1)) * z
+        i = i - 1
+    }
+    fe = __float(e)
+    return fe * 0.693147180369123816490 + ((2.0 * s * p + fe * 0.0000000001908214929270587700020) + 2.0 * s)
+}
+
+__tanh(x) = {
+    if x != x { return x }
+    a = __abs(x)
+    t = 1.0
+    if a < 0.0000000037252902984619140625 { return x }
+    if a <= 22.0 {
+        if a >= 0.5 {
+            t = 1.0 - 2.0 / (__exp(2.0 * a) + 1.0)
+        } else {
+            u = __expm1_small(2.0 * a)
+            t = u / (u + 2.0)
+        }
+    }
+    if x < 0.0 { return 0.0 - t }
+    return t
+}
+
+__abs(x) = {
+    if x <= 0.0 { return 0.0 - x }
+    return x
+}
+
+# element by element: kind 0 exp, 1 log, 2 tanh, 3 abs, 4 sqrt
+__emap(a, kind) = {
+    q = __copy(a)
+    n = __size(a)
+    for i in 0..n {
+        x = __load(q + 2 + i)
+        y = x
+        if kind == 0 { y = __exp(x) }
+        if kind == 1 { y = __log(x) }
+        if kind == 2 { y = __tanh(x) }
+        if kind == 3 { y = __abs(x) }
+        if kind == 4 { y = __sqrt(x) }
+        __store(q + 2 + i, y)
+    }
+    return q
+}
+
+# ---------- data (Phase 9b) ----------
+
+__argmax(v) = {
+    n = __size(v)
+    best = 0
+    for i in 1..n {
+        if __load(v + 2 + i) > __load(v + 2 + best) { best = i }
+    }
+    return best
+}
+
+# the column of the largest value in each row (the first one on ties), as a vector of floats
+__argmax_rows(m) = {
+    r = __loadi(m)
+    c = __loadi(m + 1)
+    q = __new(1, r)
+    for i in 0..r {
+        best = 0
+        for j in 1..c {
+            if __load(m + 2 + i * c + j) > __load(m + 2 + i * c + best) { best = j }
+        }
+        __store(q + 2 + i, __float(best))
+    }
+    return q
+}
+
+# a copy with the rows (a vector: its elements) in a random order: Fisher-Yates driven by the
+# same generator as train (x = x * 48271 mod 2147483647); the same seed gives the same order
+__shuffle(a, start, vec) = {
+    q = __copy(a)
+    n = __loadi(a)
+    w = __loadi(a + 1)
+    if vec == 1 {                                       # a vector: shuffle its elements
+        n = w
+        w = 1
+    }
+    s = start % 2147483647
+    if s <= 0 { s = s + 2147483646 }
+    i = n - 1
+    while i >= 1 {
+        s = s * 48271 % 2147483647
+        j = s % (i + 1)
+        for k in 0..w {
+            x = __load(q + 2 + i * w + k)
+            __store(q + 2 + i * w + k, __load(q + 2 + j * w + k))
+            __store(q + 2 + j * w + k, x)
+        }
+        i = i - 1
+    }
+    return q
+}
+
+# what: 0 accuracy, 1 mse
+__same_length(a, b, what, line) = {
+    if __size(a) != __size(b) {
+        __fail(line)
+        if what == 0 { __write("'accuracy'") } else { __write("'mse'") }
+        __write(" needs two vectors of the same size, found ")
+        __print_shape(a, 1)
+        __write(" and ")
+        __print_shape(b, 1)
+        __write("\n")
+        __exit(1)
+    }
+}
+
+# the fraction of places where the two vectors hold the same value (e.g. predicted vs true labels)
+__accuracy(a, b, line) = {
+    __same_length(a, b, 0, line)
+    n = __size(a)
+    hits = 0
+    for i in 0..n {
+        if __load(a + 2 + i) == __load(b + 2 + i) { hits = hits + 1 }
+    }
+    return __float(hits) / __float(n)
+}
+
+__mse(a, b, line) = {
+    __same_length(a, b, 1, line)
+    n = __size(a)
+    s = 0.0
+    for i in 0..n {
+        d = __load(a + 2 + i) - __load(b + 2 + i)
+        s = s + d * d
+    }
+    return s / __float(n)
+}
+
+# ---------- read_csv (Phase 9b) ----------
+# Numbers separated by commas, one row per line; blank lines are skipped, and a first line with
+# letters in it (a header) too. Every row must have the same number of values.
+
+__is_digit(c) = c >= 48 and c <= 57
+
+__is_space(c) = c == 32 or c == 9 or c == 13
+
+# does the line [a, b) hold a byte that cannot be part of a number row (a header)?
+__has_letter(s, a, b) = {
+    found = false
+    for i in a..b {
+        c = __sb(s, i)
+        if not (__is_digit(c) or __is_space(c) or c == 44 or c == 43 or c == 45 or c == 46 or c == 101 or c == 69) {
+            found = true
+        }
+    }
+    return found
+}
+
+__is_blank_line(s, a, b) = {
+    blank = true
+    for i in a..b {
+        if not __is_space(__sb(s, i)) { blank = false }
+    }
+    return blank
+}
+
+__line_end(s, i) = {
+    n = __loadi(s)
+    while i < n and __sb(s, i) != 10 { i = i + 1 }
+    return i
+}
+
+__count_fields(s, a, b) = {
+    k = 1
+    for i in a..b {
+        if __sb(s, i) == 44 { k = k + 1 }
+    }
+    return k
+}
+
+__csv_where(path, lineno) = {
+    __write(" on line ")
+    __print_int(lineno)
+    __write(" of ")
+    __print_quoted(path)
+}
+
+# the number in s[a, b) (spaces around it allowed), like Python's float(); -1 if it is not one.
+# Exact (correctly rounded) when it has at most 15 significant digits and a power of ten within
+# +-22: then the digits and 10^k are both exact doubles and one multiply/divide rounds once.
+# shortcut: other numbers use repeated multiplication (error of a few units in the last place);
+# port selfhost/floats.aql's fl_decimal if a dataset needs those exactly.
+__csv_number(s, a, b, out) = {
+    while a < b and __is_space(__sb(s, a)) { a = a + 1 }
+    while b > a and __is_space(__sb(s, b - 1)) { b = b - 1 }
+    i = a
+    neg = false
+    if i < b and (__sb(s, i) == 45 or __sb(s, i) == 43) {
+        neg = __sb(s, i) == 45
+        i = i + 1
+    }
+    m = 0
+    sig = 0
+    scale = 0
+    digits = 0
+    seen_point = false
+    ok = true
+    while i < b and (__is_digit(__sb(s, i)) or (__sb(s, i) == 46 and not seen_point)) {
+        c = __sb(s, i)
+        if c == 46 {
+            seen_point = true
+        } else {
+            digits = digits + 1
+            if sig < 18 {
+                if m > 0 or c != 48 {
+                    m = m * 10 + (c - 48)
+                    if m > 0 { sig = sig + 1 }
+                }
+                if seen_point { scale = scale - 1 }
+            } else {
+                if not seen_point { scale = scale + 1 }
+            }
+        }
+        i = i + 1
+    }
+    if digits == 0 { ok = false }
+    if ok and i < b and (__sb(s, i) == 101 or __sb(s, i) == 69) {
+        i = i + 1
+        eneg = false
+        if i < b and (__sb(s, i) == 45 or __sb(s, i) == 43) {
+            eneg = __sb(s, i) == 45
+            i = i + 1
+        }
+        if i == b { ok = false }
+        e = 0
+        while i < b and __is_digit(__sb(s, i)) {
+            if e < 100000 { e = e * 10 + (__sb(s, i) - 48) }
+            i = i + 1
+        }
+        if eneg { e = 0 - e }
+        scale = scale + e
+    }
+    if i != b { ok = false }
+    if not ok { return 0 - 1 }
+    v = __float(m)
+    if m != 0 {
+        if sig <= 15 and scale >= -22 and scale <= 22 {
+            p = 1.0
+            for k in 0..__abs_int(scale) { p = p * 10.0 }
+            if scale >= 0 { v = v * p } else { v = v / p }
+        } else {
+            while scale > 0 {
+                v = v * 10.0
+                scale = scale - 1
+            }
+            while scale < 0 {
+                v = v / 10.0
+                scale = scale + 1
+            }
+        }
+    }
+    if neg { v = -v }
+    __store(out, v)
+    return 0
+}
+
+__abs_int(k) = {
+    if k < 0 { return 0 - k }
+    return k
+}
+
+__read_csv(path, line) = {
+    s = __read_file(path, line)
+    n = __loadi(s)
+    n_rows = 0
+    n_cols = 0
+    first = true
+    i = 0
+    lineno = 0
+    while i < n {                                       # pass 1: count the n_rows, check the columns
+        e = __line_end(s, i)
+        lineno = lineno + 1
+        if not __is_blank_line(s, i, e) {
+            if not (first and __has_letter(s, i, e)) {
+                k = __count_fields(s, i, e)
+                if n_rows == 0 { n_cols = k }
+                if k != n_cols {
+                    __fail(line)
+                    __write("read_csv: ")
+                    __print_int(k)
+                    __write(" values")
+                    __csv_where(path, lineno)
+                    __write(", expected ")
+                    __print_int(n_cols)
+                    __write("\n")
+                    __exit(1)
+                }
+                n_rows = n_rows + 1
+            }
+            first = false
+        }
+        i = e + 1
+    }
+    q = __new(n_rows, n_cols)
+    first = true
+    i = 0
+    lineno = 0
+    p = q + 2
+    while i < n {                                       # pass 2: the numbers
+        e = __line_end(s, i)
+        lineno = lineno + 1
+        if not __is_blank_line(s, i, e) {
+            if not (first and __has_letter(s, i, e)) {
+                a = i
+                for f in 0..n_cols {
+                    b = a
+                    while b < e and __sb(s, b) != 44 { b = b + 1 }
+                    if __csv_number(s, a, b, p) < 0 {
+                        __fail(line)
+                        __write("read_csv: ")
+                        r = __str_new(b - a)
+                        for j in 0..b - a { __storeb(r * 8 + 8 + j, __sb(s, a + j)) }
+                        __print_quoted(r)
+                        __write(" is not a number")
+                        __csv_where(path, lineno)
+                        __write("\n")
+                        __exit(1)
+                    }
+                    p = p + 1
+                    a = b + 1
+                }
+            }
+            first = false
+        }
+        i = e + 1
     }
     return q
 }

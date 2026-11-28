@@ -143,7 +143,8 @@ print(lr.w, lr.b)
 
 ### Built-ins
 `print sum mean std dot normalize minmax linear`; operators `+ - * / // % @`, unary `-`,
-`== != < > <= >=`, `and or not`, `|>`, indexing, slicing, `.T`, `.w`, `.b`.
+`== != < > <= >=`, `and or not`, `|>`, indexing, slicing, `.T`, `.w`, `.b`. Since Phase 8 and 9b
+also the string, list, file, bit and data built-ins of §7a and §7b.
 
 ### Lexical notes
 - `#` comment to end of line.
@@ -358,6 +359,32 @@ commits 16 MB chunks; the interpreter has the same 512-million-cell limit.
   softmax, kNN, k-means, Gaussian naive Bayes, decision tree, dense networks, convolutional networks.
 - **Both compilers** (`aqlc/` and `selfhost/`) get every feature.
 - **Datasets** for tests: Iris and optical digits (8x8), small and freely licensed.
+
+**Clarified 28 Nov while implementing Phase 9b.**
+- **`?` sizes.** A size known only at run time is written `?` (`matrix[?,4]`, `vector[?]`). Two
+  shapes are compatible when every pair of sizes is equal or one is `?`; an operation on compatible
+  shapes is allowed and checked at run time (`runtime error line N: cannot add matrix[3,2] +
+  matrix[2,2] (shapes differ)`), its result keeps the known sizes. Two different known sizes are still
+  a compile error. A variable assigned `matrix[150,4]` and `matrix[?,4]` has type `matrix[?,4]`.
+- **Slices of a `?` size** need literal bounds >= 0 and a step >= 1: `x[a:b:s]` has a known length
+  and a runtime check that `b` fits (`slice end 4 is beyond the size 3`), `x[a:]` (step 1) has length
+  `?`. Plain indexes are checked at run time as before. A matrix literal's rows need known sizes.
+- **Data built-ins.** `read_csv(path)` -> `matrix[?,?]`: numbers separated by commas, one row per
+  line; blank lines and a first line containing letters (a header) are skipped; every row must have
+  the same number of values (else `read_csv: 2 values on line 2 of "f.csv", expected 3`); numbers
+  like Python's `float()` (`1`, `-2.5`, `.5`, `3.`, `1e-3`): exact when they have at most 15
+  significant digits and a power of ten within +-22, otherwise within a few units in the last place.
+  `rows(m)`, `cols(m)` (matrices), `len(v)` (vectors too), `argmax(v)` -> int (first maximum),
+  `argmax(m)` -> vector of the best column in each row, `shuffle(x, seed)` -> a copy with rows (a
+  vector: elements) in a random order (the same seed gives the same order, generator of `train`),
+  `accuracy(a, b)` (fraction of equal elements), `mse(a, b)` (mean squared difference); vectors of
+  equal size.
+- **Math built-ins** `exp log tanh abs sqrt`: on a number -> float, on a vector or matrix element by
+  element. Written in `runtime.aql` with `+ - * /` and `sqrt` only (both back ends give the same
+  bits), within 2 units in the last place of Python's `math`; `log` of a negative number is nan
+  (Python raises an error), `log(0)` is -inf.
+- New names `read_csv rows cols exp log tanh abs sqrt argmax shuffle accuracy mse` are built-ins, so
+  they can no longer name a variable or function.
 
 ## 8. Feature map
 

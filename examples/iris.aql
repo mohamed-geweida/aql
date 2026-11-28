@@ -1,0 +1,20 @@
+# A real dataset: Iris (data/README.md). read_csv gives matrix[?, ?]: the sizes are known
+# only when the program runs, and shape checks on them happen at run time.
+data = read_csv("data/iris.csv")
+print("rows:", rows(data), "columns:", cols(data))
+x = data[:, 0:4]                   # matrix[?,4]: the four measurements
+species = data[:, 4]               # vector[?]: 0, 1 or 2
+print("mean of each feature:", mean(x))
+print("std of each feature: ", std(x))
+
+# predict petal width (column 3) from the other three measurements with a linear model
+x3 = shuffle(x, 7)                 # the same seed shuffles the rows the same way
+train_features = x3[0:120, 0:3]
+train_targets = x3[0:120, 3]
+test_features = x3[120:, 0:3]
+test_targets = x3[120:, 3]
+model lr = linear(3)
+train lr on train_features, train_targets epochs 3000 alpha 0.01 seed 1
+print("weights:", lr.w, "bias:", lr.b)
+print("test mse:", mse(predict lr on test_features, test_targets))
+print("first flower: species", species[0], "log of its sepal length:", log(x[0, 0]))

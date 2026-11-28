@@ -277,10 +277,13 @@ Cut line if late: 9e (CNN) moves after 14 Dec.
       byte-identical (also -Ofast), bootstrap, benchmark re-run
 
 ### 9b — Runtime sizes, data loading, math
-- [ ] `matrix[?, n]` / `vector[?]`; runtime shape checks where a size is unknown
-- [ ] `read_csv`, `rows`, `cols`, `exp log tanh abs`, `argmax`, shuffling/splitting, `accuracy`, `mse`
-- [ ] Exact CSV number parsing in `runtime.aql`; math tested against Python within ~1 ulp
-- [ ] `data/`: Iris and optical digits (licences checked, attribution in `data/README.md`)
+- [x] `matrix[?, n]` / `vector[?]`; runtime shape checks where a size is unknown (only there: programs
+      with known sizes compile to exactly the same code as before)
+- [x] `read_csv`, `rows`, `cols`, `len(v)`, `exp log tanh abs sqrt`, `argmax`, `shuffle`, `accuracy`, `mse`
+      (splitting = slicing, e.g. `x[0:120, :]`)
+- [x] CSV numbers exact on the usual path (<= 15 digits, 10^+-22), math within 2 ulp of Python (tested)
+- [x] `data/`: Iris and optical digits, both CC BY 4.0 (checked on UCI), attribution in `data/README.md`;
+      `examples/iris.aql`; `tests/test_data.py`; both compilers byte-identical, bootstrap unchanged
 
 ### 9c — Model framework and classic models
 - [ ] `train m on x [, y]` with options in any order (`epochs alpha seed batch`); LL(1) re-checked

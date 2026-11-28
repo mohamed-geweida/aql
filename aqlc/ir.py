@@ -22,9 +22,9 @@ from functools import cache
 from . import ast_nodes as A
 from .lexer import lex
 from .ll1_parser import parse
-from .semantic import Analyzer, Spec, literal_int
+from .semantic import DATA_BUILTINS, MATH_FUNCS, Analyzer, Spec, literal_int
 from .symtab import Scope
-from .types import BOOL, FLOAT, INT, NONE, STR, UNKNOWN, Type, is_array
+from .types import ANY, BOOL, FLOAT, INT, NONE, STR, UNKNOWN, Type, has_any_size, is_array
 
 RUNTIME_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "runtime.aql")
 EW_OPS = {"+": 0, "-": 1, "*": 2, "/": 3}
@@ -248,8 +248,10 @@ class FuncGen:
         elif isinstance(s, A.Train):
             seed = self.expr(s.seed) if s.seed is not None else 42
             alpha = self.to_float(self.expr(s.alpha), self.ty(s.alpha))
-            self.rt("__train", (self.var(s.model), INT), (self.expr(s.x), INT), (self.expr(s.y), INT),
-                    (self.expr(s.epochs), INT), (alpha, FLOAT), (seed, INT))
+            m, x, y = self.var(s.model), self.expr(s.x), self.expr(s.y)
+            if has_any_size(self.ty(s.x)) or has_any_size(self.ty(s.y)):
+                self.rt("__check_train", (m, INT), (x, INT), (y, INT), (self.L(s.line), INT))
+            self.rt("__train", (m, INT), (x, INT), (y, INT), (self.expr(s.epochs), INT), (alpha, FLOAT), (seed, INT))
         elif isinstance(s, A.RecordDecl):
             pass
         elif isinstance(s, A.FieldAssign):                 # r.f = v
@@ -284,7 +286,9 @@ class FuncGen:
                 self.rt("__set2", (base, INT), (idx[0], INT), (idx[1], INT), (x, FLOAT), (line, INT))
             return
         src = self.expr(s.value)
-        parts = self.block_parts(target, base_t, line)
+        parts = self.block_parts(target, base, base_t, line)
+        if has_any_size(base_t) or has_any_size(self.ty(s.value)):   # as many values as places
+            self.rt("__check_count", (src, INT), (self.op3("i*", parts[2], parts[5]), INT), (line, INT))
         self.rt("__scatter", (base, INT), *[(p, INT) for p in parts], (src, INT))
 
     # ---- expressions ----
@@ -332,6 +336,9 @@ class FuncGen:
         if isinstance(e, A.Predict):
             x = self.expr(e.x)
             m = self.var(e.model)
+            vec = 1 if self.ty(e.x).kind == "vector" else 0
+            if has_any_size(self.ty(e.x)):
+                self.rt("__check_predict", (m, INT), (x, INT), (vec, INT), (self.L(e.line), INT))
             if self.ty(e.x).kind == "vector":
                 return self.rt("__predict1", (m, INT), (x, INT))
             return self.rt("__predictm", (m, INT), (x, INT))
@@ -381,13 +388,20 @@ class FuncGen:
             order = self.rt("__str_cmp", (a, INT), (b, INT))  # -1, 0 or 1
             return self.op3("i" + op, order, 0)
         if op == "@":
+            if has_any_size(lt) or has_any_size(rt_):           # inner sizes checked at run time
+                self.rt("__check_mm", (a, INT), (1 if lt.kind == "vector" else 0, INT), (b, INT),
+                        (1 if rt_.kind == "vector" else 0, INT), (self.L(e.line), INT))
             if lt.kind == "vector" and rt_.kind == "vector":
                 return self.rt("__dot", (a, INT), (b, INT))
-            r_, k = (1, lt.dims[0]) if lt.kind == "vector" else lt.dims
-            c = 1 if rt_.kind == "vector" else rt_.dims[1]
+            r_ = 1 if lt.kind == "vector" else self.size(a, lt, 0)
+            k = self.size(a, lt, 1)
+            c = 1 if rt_.kind == "vector" else self.size(b, rt_, 1)
             vec = 1 if self.ty(e).kind == "vector" else 0
             return self.rt("__matmul", (a, INT), (b, INT), (r_, INT), (k, INT), (c, INT), (vec, INT))
         if is_array(lt) and is_array(rt_):
+            if has_any_size(lt) or has_any_size(rt_):           # equal shapes checked at run time
+                self.rt("__check_same", (a, INT), (b, INT), (EW_OPS[op], INT),
+                        (1 if lt.kind == "vector" else 0, INT), (self.L(e.line), INT))
             return self.rt("__ew", (a, INT), (b, INT), (EW_OPS[op], INT))
         if is_array(lt):
             return self.rt("__ews", (a, INT), (self.to_float(b, rt_), FLOAT), (EW_OPS[op], INT), (0, INT))
@@ -474,7 +488,11 @@ class FuncGen:
             self.rt("__list_appendf" if floats else "__list_append", (xs, INT), (x, FLOAT if floats else INT))
             return None
         if name == "len":                                  # str and list both keep their length at +0
+            if self.ty(e.args[0]).kind == "vector":        # a vector's length is its columns, at +1
+                return self.op3("loadi", self.op3("i+", self.expr(e.args[0]), 1), None)
             return self.op3("loadi", self.expr(e.args[0]), None)          # a string's length is at s+0
+        if name in DATA_BUILTINS:
+            return self.data_call(e)
         if name == "substr":
             s, a, b = (self.expr(x) for x in e.args)
             return self.rt("__substr", (s, INT), (a, INT), (b, INT), (self.L(e.line), INT))
@@ -504,6 +522,41 @@ class FuncGen:
             args.append(self.copied(a))
         return self.call_spec(spec, args)
 
+    def data_call(self, e: A.Call) -> object:
+        """read_csv, rows, cols, exp log tanh abs sqrt, argmax, shuffle, accuracy, mse (Phase 9b)."""
+        name, line = e.name, self.L(e.line)
+        t = self.ty(e.args[0])
+        x = self.expr(e.args[0])
+        if name == "read_csv":
+            return self.rt("__read_csv", (x, INT), (line, INT))
+        if name == "rows":
+            return self.op3("loadi", x, None)
+        if name == "cols":
+            return self.op3("loadi", self.op3("i+", x, 1), None)
+        if name in MATH_FUNCS:
+            if is_array(t):
+                return self.rt("__emap", (x, INT), (MATH_FUNCS.index(name), INT))
+            x = self.to_float(x, t)
+            if name == "sqrt":
+                return self.op3("sqrt", x, None)
+            return self.rt("__" + name, (x, FLOAT))
+        if name == "argmax":
+            return self.rt("__argmax" if t.kind == "vector" else "__argmax_rows", (x, INT))
+        y = self.expr(e.args[1])
+        if name == "shuffle":
+            return self.rt("__shuffle", (x, INT), (y, INT), (1 if t.kind == "vector" else 0, INT))
+        return self.rt("__" + name, (x, INT), (y, INT), (line, INT))     # accuracy, mse
+
+    def size(self, x: object, t: Type, axis: int) -> object:
+        """Size `axis` (0 rows, 1 columns; a vector's length counts as columns) of array x: the
+        number when it is known, otherwise read from the array's header at run time."""
+        d = t.dims[0] if t.kind == "vector" else t.dims[axis]
+        if d != ANY:
+            return d
+        if t.kind == "vector" or axis == 1:
+            return self.op3("loadi", self.op3("i+", x, 1), None)
+        return self.op3("loadi", x, None)
+
     def store_field(self, r: object, k: int, field_t: Type, value: object, value_t: Type) -> None:
         addr = self.op3("i+", r, k)
         if field_t == FLOAT:                               # look-ahead may have widened the field
@@ -526,17 +579,24 @@ class FuncGen:
             return [0, 1, size]
         if isinstance(item, A.Slice):
             bounds = [None if p is None else literal_int(p) for p in (item.start, item.stop, item.step)]
+            if not isinstance(size, int):                  # a `?` size: bounds >= 0, checked at run time
+                start, step = bounds[0] or 0, bounds[2] or 1
+                if bounds[1] is None:                      # start.. : the rest
+                    self.rt("__check_fit", (start, INT), (size, INT), (line, INT))
+                    return [start, 1, self.op3("i-", size, start)]
+                self.rt("__check_fit", (bounds[1], INT), (size, INT), (line, INT))
+                return [start, step, len(range(start, bounds[1], step))]
             r = range(size)[slice(bounds[0], bounds[1], bounds[2])]
             return [r.start if len(r) else 0, r.step, len(r)]
         k = self.rt("__index", (self.expr(item), INT), (size, INT), (line, INT))
         return [k, 1, 1]
 
-    def block_parts(self, e: A.Index, base_t: Type, line: int) -> list[object]:
+    def block_parts(self, e: A.Index, base: object, base_t: Type, line: int) -> list[object]:
         if base_t.kind == "vector":
-            return [0, 1, 1] + self.part(e.items[0], base_t.dims[0], line)
-        r, c = base_t.dims
+            return [0, 1, 1] + self.part(e.items[0], self.size(base, base_t, 1), line)
         second = e.items[1] if len(e.items) > 1 else None
-        return self.part(e.items[0], r, line) + self.part(second, c, line)
+        return (self.part(e.items[0], self.size(base, base_t, 0), line)
+                + self.part(second, self.size(base, base_t, 1), line))
 
     def index(self, e: A.Index) -> object:
         base_t = self.ty(e.base)
@@ -552,7 +612,7 @@ class FuncGen:
             if base_t.kind == "vector":
                 return self.rt("__get1", (base, INT), (idx[0], INT), (self.L(e.line), INT))
             return self.rt("__get2", (base, INT), (idx[0], INT), (idx[1], INT), (self.L(e.line), INT))
-        parts = self.block_parts(e, base_t, self.L(e.line))
+        parts = self.block_parts(e, base, base_t, self.L(e.line))
         vec = 1 if self.ty(e).kind == "vector" else 0
         return self.rt("__gather", (base, INT), *[(p, INT) for p in parts], (vec, INT))
 

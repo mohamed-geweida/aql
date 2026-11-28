@@ -617,17 +617,19 @@ LL(1) vs SLR(1): LL(1) decides which production to use *before* reading it (top-
 Symbol table for `fact.aql` (`--symbols`):
 
 ```
-scope builtins (parent: -): 25 symbols, 11/13 buckets used, longest chain 4
-  bucket  0: [len : builtin ?] -> [file_exists : builtin ?]
-  bucket  1: [mean : builtin ?] -> [substr : builtin ?] -> [append : builtin ?]
+scope builtins (parent: -): 37 symbols, 13/13 buckets used, longest chain 5
+  bucket  0: [len : builtin ?] -> [file_exists : builtin ?] -> [exp : builtin ?]
+  bucket  1: [mean : builtin ?] -> [substr : builtin ?] -> [append : builtin ?] -> [abs : builtin ?]
   bucket  2: [chr : builtin ?]
-  bucket  3: [read_file : builtin ?] -> [exit : builtin ?]
-  bucket  5: [write_file : builtin ?] -> [args : builtin ?]
+  bucket  3: [read_file : builtin ?] -> [exit : builtin ?] -> [rows : builtin ?] -> [tanh : builtin ?] -> [accuracy : builtin ?]
+  bucket  4: [log : builtin ?]
+  bucket  5: [write_file : builtin ?] -> [args : builtin ?] -> [shuffle : builtin ?]
   bucket  6: [std : builtin ?] -> [normalize : builtin ?] -> [shl : builtin ?]
-  bucket  7: [sum : builtin ?] -> [str : builtin ?] -> [list : builtin ?] -> [bxor : builtin ?]
-  bucket  8: [linear : builtin ?]
+  bucket  7: [sum : builtin ?] -> [str : builtin ?] -> [list : builtin ?] -> [bxor : builtin ?] -> [read_csv : builtin ?]
+  bucket  8: [linear : builtin ?] -> [argmax : builtin ?] -> [mse : builtin ?]
   bucket  9: [pop : builtin ?]
-  bucket 11: [minmax : builtin ?] -> [band : builtin ?]
+  bucket 10: [cols : builtin ?]
+  bucket 11: [minmax : builtin ?] -> [band : builtin ?] -> [sqrt : builtin ?]
   bucket 12: [print : builtin ?] -> [dot : builtin ?] -> [shr : builtin ?] -> [bor : builtin ?]
 
 scope global (parent: builtins): 3 symbols, 3/13 buckets used, longest chain 1
@@ -824,6 +826,7 @@ Every module has unit tests (standard library `unittest`). The most important te
 | `tests/test_ast.py` | 10 |
 | `tests/test_both_modes.py` | 4 |
 | `tests/test_cli.py` | 7 |
+| `tests/test_data.py` | 8 |
 | `tests/test_grammar.py` | 6 |
 | `tests/test_imports.py` | 5 |
 | `tests/test_kernel.py` | 4 |
@@ -837,9 +840,9 @@ Every module has unit tests (standard library `unittest`). The most important te
 | `tests/test_slr.py` | 6 |
 | `tests/test_symtab.py` | 5 |
 | `tests/test_x64_encoder.py` | 8 |
-| **total** | **133** |
+| **total** | **141** |
 
-Result of `python -m unittest discover -s tests`: Ran 133 tests in 253.227s OK
+Result of `python -m unittest discover -s tests`: Ran 141 tests in 363.566s OK
 
 (test methods; many of them loop over dozens of programs as sub-tests)
 
@@ -1102,17 +1105,19 @@ Program  @1:1
 **Symbol table** (`--symbols`)
 
 ```
-scope builtins (parent: -): 25 symbols, 11/13 buckets used, longest chain 4
-  bucket  0: [len : builtin ?] -> [file_exists : builtin ?]
-  bucket  1: [mean : builtin ?] -> [substr : builtin ?] -> [append : builtin ?]
+scope builtins (parent: -): 37 symbols, 13/13 buckets used, longest chain 5
+  bucket  0: [len : builtin ?] -> [file_exists : builtin ?] -> [exp : builtin ?]
+  bucket  1: [mean : builtin ?] -> [substr : builtin ?] -> [append : builtin ?] -> [abs : builtin ?]
   bucket  2: [chr : builtin ?]
-  bucket  3: [read_file : builtin ?] -> [exit : builtin ?]
-  bucket  5: [write_file : builtin ?] -> [args : builtin ?]
+  bucket  3: [read_file : builtin ?] -> [exit : builtin ?] -> [rows : builtin ?] -> [tanh : builtin ?] -> [accuracy : builtin ?]
+  bucket  4: [log : builtin ?]
+  bucket  5: [write_file : builtin ?] -> [args : builtin ?] -> [shuffle : builtin ?]
   bucket  6: [std : builtin ?] -> [normalize : builtin ?] -> [shl : builtin ?]
-  bucket  7: [sum : builtin ?] -> [str : builtin ?] -> [list : builtin ?] -> [bxor : builtin ?]
-  bucket  8: [linear : builtin ?]
+  bucket  7: [sum : builtin ?] -> [str : builtin ?] -> [list : builtin ?] -> [bxor : builtin ?] -> [read_csv : builtin ?]
+  bucket  8: [linear : builtin ?] -> [argmax : builtin ?] -> [mse : builtin ?]
   bucket  9: [pop : builtin ?]
-  bucket 11: [minmax : builtin ?] -> [band : builtin ?]
+  bucket 10: [cols : builtin ?]
+  bucket 11: [minmax : builtin ?] -> [band : builtin ?] -> [sqrt : builtin ?]
   bucket 12: [print : builtin ?] -> [dot : builtin ?] -> [shr : builtin ?] -> [bor : builtin ?]
 
 scope global (parent: builtins): 3 symbols, 3/13 buckets used, longest chain 1

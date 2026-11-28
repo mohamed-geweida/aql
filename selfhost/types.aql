@@ -4,6 +4,13 @@
 
 record Ty(kind, d1, d2, elem, rname)          # elem: list of 0 or 1 Ty (a list's element type)
 
+ANY = -1                                      # a size known only at run time, printed `?` (Phase 9b)
+
+dim_str(n) = {
+    if n == ANY { return "?" }
+    return str(n)
+}
+
 simple_ty(kind) = Ty(kind, 0, 0, list(), "")
 
 T_INT = simple_ty("int")
@@ -42,8 +49,8 @@ ty_str(t) = {
         if elem_of(t).kind == "unknown" { return "list[?]" }
         return "list[" + ty_str(elem_of(t)) + "]"
     }
-    if t.kind == "vector" or t.kind == "model" { return t.kind + "[" + str(t.d1) + "]" }
-    if t.kind == "matrix" { return "matrix[" + str(t.d1) + "," + str(t.d2) + "]" }
+    if t.kind == "vector" or t.kind == "model" { return t.kind + "[" + dim_str(t.d1) + "]" }
+    if t.kind == "matrix" { return "matrix[" + dim_str(t.d1) + "," + dim_str(t.d2) + "]" }
     if t.kind == "" { return "None" }
     return t.kind
 }
@@ -78,16 +85,41 @@ unify(a, b) = {
     return NOTYPE
 }
 
+has_any_size(t) = is_array(t) and (t.d1 == ANY or t.d2 == ANY)
+
+dims_fit(x, y) = x == y or x == ANY or y == ANY
+
+# same kind of array, and every pair of sizes equal or one of them unknown (`?`)
+compatible(a, b) = is_array(a) and a.kind == b.kind and dims_fit(a.d1, b.d1) and dims_fit(a.d2, b.d2)
+
+known_of(x, y) = {
+    if x == ANY { return y }
+    return x
+}
+
+same_or_any(x, y) = {
+    if x == y { return x }
+    return ANY
+}
+
+# the shape of two compatible arrays once a runtime check made them equal: known sizes win
+meet(a, b) = Ty(a.kind, known_of(a.d1, b.d1), known_of(a.d2, b.d2), list(), "")
+
+# the shape that holds both of two compatible arrays: sizes that differ become `?`
+join(a, b) = Ty(a.kind, same_or_any(a.d1, b.d1), same_or_any(a.d2, b.d2), list(), "")
+
 # combine two assignments to one variable (look-ahead rule); NOTYPE = conflict
 merge(old, new) = {
     if is_none_ty(old) or is_poison(old) { return new }
     if is_poison(new) or ty_eq(old, new) { return old }
     if is_number(old) and is_number(new) { return T_FLOAT }
+    if compatible(old, new) { return join(old, new) }   # matrix[150,4] and matrix[?,4]: matrix[?,4]
     return unify(old, new)
 }
 
 can_assign(var, value) = is_poison(var) or is_poison(value) or ty_eq(var, value)
-    or (var.kind == "float" and value.kind == "int") or ty_eq(unify(var, value), var)
+    or (var.kind == "float" and value.kind == "int") or (compatible(var, value) and ty_eq(join(var, value), var))
+    or ty_eq(unify(var, value), var)
 
 # len(range(n)[a:b:c]) with Python's slice rules (has_x = false means the part was left out)
 slice_length(n, has_start, start, has_stop, stop, has_step, step) = {

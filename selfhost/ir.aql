@@ -173,7 +173,13 @@ gen_stmt(g, s) = {
         seed_v = "42"
         if len(s.xs) > 0 { seed_v = gen_expr(g, s.xs[0]) }
         alpha_v = to_float(g, gen_expr(g, s.d[0]), ty(g, s.d[0]))
-        x = rt(g, "__train", [var(g, s.name), gen_expr(g, s.a[0]), gen_expr(g, s.b[0]), gen_expr(g, s.c[0]), alpha_v, seed_v],
+        m = var(g, s.name)
+        xv = gen_expr(g, s.a[0])
+        yv = gen_expr(g, s.b[0])
+        if has_any_size(ty(g, s.a[0])) or has_any_size(ty(g, s.b[0])) {
+            x = rt(g, "__check_train", [m, xv, yv, lit(real_line(s.line))], int_types(4))
+        }
+        x = rt(g, "__train", [m, xv, yv, gen_expr(g, s.c[0]), alpha_v, seed_v],
                [T_INT, T_INT, T_INT, T_INT, T_FLOAT, T_INT])
     } else if k == "FieldAssign" {                       # r.f = v
         r = gen_expr(g, s.a[0])
@@ -214,7 +220,10 @@ gen_index_assign(g, s) = {
         return 0
     }
     src = gen_expr(g, s.b[0])
-    vals = block_parts(g, target, base_t, line)
+    vals = block_parts(g, target, base, base_t, line)
+    if has_any_size(base_t) or has_any_size(ty(g, s.b[0])) {    # as many values as places
+        r = rt(g, "__check_count", [src, op3(g, "i*", vals[2], vals[5]), line], int_types(3))
+    }
     insert_first(vals, base)
     append(vals, src)
     r = rt(g, "__scatter", vals, int_types(8))
@@ -291,6 +300,11 @@ gen_expr(g, e) = {
     if k == "Predict" {
         x = gen_expr(g, e.a[0])
         m = var(g, e.name)
+        vec = "0"
+        if ty(g, e.a[0]).kind == "vector" { vec = "1" }
+        if has_any_size(ty(g, e.a[0])) {
+            r = rt(g, "__check_predict", [m, x, vec, lit(real_line(e.line))], int_types(4))
+        }
         if ty(g, e.a[0]).kind == "vector" { return rt(g, "__predict1", [m, x], [T_INT, T_INT]) }
         return rt(g, "__predictm", [m, x], [T_INT, T_INT])
     }
@@ -350,20 +364,31 @@ gen_binary(g, e) = {
         return op3(g, "i" + op, order, "0")
     }
     if op == "@" {
-        if lt.kind == "vector" and rt_.kind == "vector" { return rt(g, "__dot", [a, b], [T_INT, T_INT]) }
-        rows = 1
-        inner = lt.d1
-        if lt.kind == "matrix" {
-            rows = lt.d1
-            inner = lt.d2
+        if has_any_size(lt) or has_any_size(rt_) {       # inner sizes checked at run time
+            left_vec = "0"
+            if lt.kind == "vector" { left_vec = "1" }
+            right_vec = "0"
+            if rt_.kind == "vector" { right_vec = "1" }
+            r = rt(g, "__check_mm", [a, left_vec, b, right_vec, lit(real_line(e.line))], int_types(5))
         }
-        cols = 1
-        if rt_.kind == "matrix" { cols = rt_.d2 }
+        if lt.kind == "vector" and rt_.kind == "vector" { return rt(g, "__dot", [a, b], [T_INT, T_INT]) }
+        n_rows = "1"
+        if lt.kind == "matrix" { n_rows = size_of(g, a, lt, 0) }
+        inner = size_of(g, a, lt, 1)
+        n_cols = "1"
+        if rt_.kind == "matrix" { n_cols = size_of(g, b, rt_, 1) }
         vec = "0"
         if ty(g, e).kind == "vector" { vec = "1" }
-        return rt(g, "__matmul", [a, b, lit(rows), lit(inner), lit(cols), vec], int_types(6))
+        return rt(g, "__matmul", [a, b, n_rows, inner, n_cols, vec], int_types(6))
     }
-    if is_array(lt) and is_array(rt_) { return rt(g, "__ew", [a, b, ew_code(op)], int_types(3)) }
+    if is_array(lt) and is_array(rt_) {
+        if has_any_size(lt) or has_any_size(rt_) {       # equal shapes checked at run time
+            vec = "0"
+            if lt.kind == "vector" { vec = "1" }
+            r = rt(g, "__check_same", [a, b, ew_code(op), vec, lit(real_line(e.line))], int_types(5))
+        }
+        return rt(g, "__ew", [a, b, ew_code(op)], int_types(3))
+    }
     if is_array(lt) {
         return rt(g, "__ews", [a, to_float(g, b, rt_), ew_code(op), "0"], [T_INT, T_FLOAT, T_INT, T_INT])
     }
@@ -498,7 +523,11 @@ gen_call(g, e) = {
         }
         return ""
     }
-    if name == "len" { return op3(g, "loadi", gen_expr(g, e.xs[0]), "") }   # str and list keep it at +0
+    if name == "len" {                                   # str and list keep it at +0
+        if ty(g, e.xs[0]).kind == "vector" { return op3(g, "loadi", op3(g, "i+", gen_expr(g, e.xs[0]), "1"), "") }
+        return op3(g, "loadi", gen_expr(g, e.xs[0]), "")
+    }
+    if index_of(DATA_BUILTINS, name) >= 0 { return data_call(g, e) }
     if name == "substr" {
         s = gen_expr(g, e.xs[0])
         a = gen_expr(g, e.xs[1])
@@ -581,9 +610,61 @@ slice_start(n, has_start, start, step) = {
 }
 
 # (start, step, count) of one dimension: a whole dimension, a slice, or one checked index
-part(g, items, size, line) = {
-    if len(items) == 0 { return ["0", "1", lit(size)] }
+# read_csv, rows, cols, exp log tanh abs sqrt, argmax, shuffle, accuracy, mse (Phase 9b)
+data_call(g, e) = {
+    name = e.name
+    line = lit(real_line(e.line))
+    t = ty(g, e.xs[0])
+    x = gen_expr(g, e.xs[0])
+    if name == "read_csv" { return rt(g, "__read_csv", [x, line], int_types(2)) }
+    if name == "rows" { return op3(g, "loadi", x, "") }
+    if name == "cols" { return op3(g, "loadi", op3(g, "i+", x, "1"), "") }
+    if index_of(MATH_FUNCS, name) >= 0 {
+        if is_array(t) { return rt(g, "__emap", [x, lit(index_of(MATH_FUNCS, name))], int_types(2)) }
+        x = to_float(g, x, t)
+        if name == "sqrt" { return op3(g, "sqrt", x, "") }
+        return rt(g, "__" + name, [x], [T_FLOAT])
+    }
+    if name == "argmax" {
+        if t.kind == "vector" { return rt(g, "__argmax", [x], [T_INT]) }
+        return rt(g, "__argmax_rows", [x], [T_INT])
+    }
+    y = gen_expr(g, e.xs[1])
+    if name == "shuffle" {
+        vec = "0"
+        if t.kind == "vector" { vec = "1" }
+        return rt(g, "__shuffle", [x, y, vec], int_types(3))
+    }
+    return rt(g, "__" + name, [x, y, line], int_types(3))   # accuracy, mse
+}
+
+# size `axis` (0 rows, 1 columns; a vector's length counts as columns) of array x: the number
+# when it is known, otherwise read from the array's header at run time
+size_of(g, x, t, axis) = {
+    d = t.d1
+    if t.kind == "matrix" and axis == 1 { d = t.d2 }
+    if d != ANY { return lit(d) }
+    if t.kind == "vector" or axis == 1 { return op3(g, "loadi", op3(g, "i+", x, "1"), "") }
+    return op3(g, "loadi", x, "")
+}
+
+# size: the size as an operand; known: is it a number (then size_n is it)
+part(g, items, size_n, size, known, line) = {
+    if len(items) == 0 { return ["0", "1", size] }
     it = items[0]
+    if it.kind == "Slice" and not known {               # a `?` size: bounds >= 0, checked at run time
+        start = 0
+        if len(it.a) > 0 { start = int_literal(it.a[0]) }
+        step = 1
+        if len(it.c) > 0 { step = int_literal(it.c[0]) }
+        if len(it.b) == 0 {                              # start.. : the rest
+            r = rt(g, "__check_fit", [lit(start), size, line], int_types(3))
+            return [lit(start), "1", op3(g, "i-", size, lit(start))]
+        }
+        end_at = int_literal(it.b[0])
+        r = rt(g, "__check_fit", [lit(end_at), size, line], int_types(3))
+        return [lit(start), lit(step), lit(slice_length(end_at, true, start, true, end_at, true, step))]
+    }
     if it.kind == "Slice" {
         # (separate ints: a bracket literal of numbers would be a vector of floats)
         lo = 0
@@ -592,29 +673,29 @@ part(g, items, size, line) = {
         if len(it.a) > 0 { lo = int_literal(it.a[0]) }
         if len(it.b) > 0 { hi = int_literal(it.b[0]) }
         if len(it.c) > 0 { step = int_literal(it.c[0]) }
-        count = slice_length(size, len(it.a) > 0, lo, len(it.b) > 0, hi, len(it.c) > 0, step)
+        count = slice_length(size_n, len(it.a) > 0, lo, len(it.b) > 0, hi, len(it.c) > 0, step)
         start = 0
-        if count > 0 { start = slice_start(size, len(it.a) > 0, lo, step) }
+        if count > 0 { start = slice_start(size_n, len(it.a) > 0, lo, step) }
         return [lit(start), lit(step), lit(count)]
     }
-    k = rt(g, "__index", [gen_expr(g, it), lit(size), line], int_types(3))
+    k = rt(g, "__index", [gen_expr(g, it), size, line], int_types(3))
     return [k, "1", "1"]
 }
 
-block_parts(g, e, base_t, line) = {
+block_parts(g, e, base, base_t, line) = {
     out = empty_strs()
     first = list()
     append(first, e.xs[0])
     if base_t.kind == "vector" {
         out = ["0", "1", "1"]
-        more = part(g, first, base_t.d1, line)
+        more = part(g, first, base_t.d1, size_of(g, base, base_t, 1), base_t.d1 != ANY, line)
         for i in 0..3 { append(out, more[i]) }
         return out
     }
-    out = part(g, first, base_t.d1, line)
+    out = part(g, first, base_t.d1, size_of(g, base, base_t, 0), base_t.d1 != ANY, line)
     second = list()
     if len(e.xs) > 1 { append(second, e.xs[1]) }
-    more = part(g, second, base_t.d2, line)
+    more = part(g, second, base_t.d2, size_of(g, base, base_t, 1), base_t.d2 != ANY, line)
     for i in 0..3 { append(out, more[i]) }
     return out
 }
@@ -635,7 +716,7 @@ gen_index(g, e) = {
         if base_t.kind == "vector" { return rt(g, "__get1", [base, idx[0], line], int_types(3)) }
         return rt(g, "__get2", [base, idx[0], idx[1], line], int_types(4))
     }
-    vals = block_parts(g, e, base_t, line)
+    vals = block_parts(g, e, base, base_t, line)
     insert_first(vals, base)
     vec = "0"
     if ty(g, e).kind == "vector" { vec = "1" }

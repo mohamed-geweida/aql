@@ -127,11 +127,13 @@ c = a @ b
 
 | Area | What Aql has |
 |---|---|
-| Types | `int` (64-bit), `float`, `bool`, `vector[n]`, `matrix[r,c]`, byte strings, growable lists, records, `model`. All inferred: no type annotations |
+| Types | `int` (64-bit), `float`, `bool`, `vector[n]`, `matrix[r,c]` (a size may be `?`), byte strings, growable lists, records, `model`. All inferred: no type annotations |
 | Functions | `f(x) = x * 2` or a block. Recursion is allowed, and each call gets a copy specialized to its argument types |
 | Control flow | `if / else if / else`, `while`, `for i in 0..n`, `return` |
 | Linear algebra | `@`, `.T`, element-wise `+ - * /`, slicing `m[:, 1]`, `w[::-1]`, `sum mean std dot normalize minmax` |
-| Machine learning | `model m = linear(n)`, `train m on x, y epochs E alpha A seed S`, `predict m on v` |
+| Machine learning | `model m = linear(n)`, `train m on x, y epochs E alpha A seed S`, `predict m on v`; `accuracy`, `mse`, `argmax`, `shuffle` |
+| Datasets | `read_csv("data/iris.csv")` gives a `matrix[?,?]`: sizes known only at run time are written `?` and checked when the program runs |
+| Math | `exp log tanh abs sqrt` on numbers, or element by element on vectors and matrices |
 | Pipelines | `w \|> double \|> mean` |
 | Data | `record Point(x, y)`, `list()`, `append`, `pop`, `len`, strings with `substr`, `chr`, `str` |
 | System | `read_file`, `write_file`, `file_exists`, `args()`, `exit`, bit functions `shl shr band bor bxor` |

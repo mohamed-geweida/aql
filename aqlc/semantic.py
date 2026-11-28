@@ -18,12 +18,18 @@ from dataclasses import dataclass, field
 from . import ast_nodes as A
 from .errors import Diagnostic
 from .symtab import Scope, Symbol
-from .types import (BOOL, ERROR, FLOAT, INT, NONE, STR, UNKNOWN, Type, can_assign, is_array, is_number,
-                    has_unknown, is_poison, list_of, matrix, merge, model, record_type, slice_length, unify, vector)
+from .types import (ANY, BOOL, ERROR, FLOAT, INT, NONE, STR, UNKNOWN, Type, can_assign, compatible, is_array,
+                    is_number, has_unknown, is_poison, list_of, matrix, meet, merge, model, record_type,
+                    slice_length, unify, vector)
 
 BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear", "len", "substr", "chr", "str",
             "list", "append", "pop", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
-            "args", "exit", "file_exists"]
+            "args", "exit", "file_exists",
+            "read_csv", "rows", "cols", "exp", "log", "tanh", "abs", "sqrt", "argmax", "shuffle", "accuracy", "mse"]
+# Phase 9b: data and math built-ins (typed by Analyzer.data_builtin)
+DATA_BUILTINS = ("read_csv", "rows", "cols", "exp", "log", "tanh", "abs", "sqrt", "argmax", "shuffle",
+                 "accuracy", "mse")
+MATH_FUNCS = ("exp", "log", "tanh", "abs", "sqrt")
 LIST_BUILTINS = ("list", "append", "pop", "len")
 # string built-ins (SPEC §7a): name -> (allowed types per argument, result type)
 STRING_BUILTINS: dict[str, tuple[tuple[tuple[Type, ...], ...], Type]] = {
@@ -458,7 +464,7 @@ class Analyzer:
             self.error(ctx, s, f"strings cannot be changed; build a new one (e.g. with substr and +)")
             return
         target_t = self.expr(ctx, s.target)
-        if not is_poison(target_t) and not can_assign(target_t, value_t):
+        if not is_poison(target_t) and not can_assign(target_t, value_t) and not compatible(target_t, value_t):
             if not (target_t == FLOAT and value_t == INT):
                 self.error(ctx, s.value, f"cannot assign {value_t} to {s.target.base.name}[...] of type {target_t}")
 
@@ -506,10 +512,10 @@ class Analyzer:
             self.error(ctx, s, f"'{s.model}' is {m}, not a model")
             return
         n = m.dims[0]
-        if x.kind != "matrix" or x.dims[1] != n:
+        if x.kind != "matrix" or x.dims[1] not in (n, ANY):
             self.error(ctx, s.x, f"train needs x: matrix[k,{n}] for {s.model} = linear({n}), found {x}")
-        elif y != vector(x.dims[0]):
-            self.error(ctx, s.y, f"train needs y: vector[{x.dims[0]}] (one target per row of x), found {y}")
+        elif not compatible(y, vector(x.dims[0])):
+            self.error(ctx, s.y, f"train needs y: {vector(x.dims[0])} (one target per row of x), found {y}")
 
     # ---- expressions ----
 
@@ -556,9 +562,9 @@ class Analyzer:
             if m.kind != "model":
                 return self.error(ctx, e, f"'{e.model}' is {m}, not a model")
             n = m.dims[0]
-            if x == vector(n):
+            if compatible(x, vector(n)):
                 return FLOAT
-            if x.kind == "matrix" and x.dims[1] == n:
+            if x.kind == "matrix" and x.dims[1] in (n, ANY):
                 return vector(x.dims[0])
             return self.error(ctx, e.x, f"predict with {e.model} = linear({n}) needs vector[{n}] or matrix[k,{n}], found {x}")
         if isinstance(e, A.Index):
@@ -690,6 +696,8 @@ class Analyzer:
             return self.list_builtin(ctx, e)
         if name in STRING_BUILTINS:
             return self.string_builtin(ctx, e)
+        if name in DATA_BUILTINS:
+            return self.data_builtin(ctx, e)
         want = 2 if name == "dot" else 1
         args = [self.value(ctx, a) for a in e.args]
         if len(args) != want:
@@ -699,7 +707,7 @@ class Analyzer:
                 return t
         t = args[0]
         if name == "dot":
-            if t.kind == "vector" and t == args[1]:
+            if t.kind == "vector" and compatible(t, args[1]):
                 return FLOAT
             return self.error(ctx, e, f"dot needs two vectors of the same size, found {t} and {args[1]}")
         if name == "normalize" or name == "minmax":
@@ -709,6 +717,43 @@ class Analyzer:
         if t.kind == "matrix":
             return vector(t.dims[1])
         return self.error(ctx, e, f"'{name}' needs a vector or matrix, found {t}")
+
+    def data_builtin(self, ctx: Ctx, e: A.Call) -> Type:
+        """read_csv, rows, cols, exp log tanh abs sqrt, argmax, shuffle, accuracy, mse (Phase 9b)."""
+        name = e.name
+        want = 2 if name in ("shuffle", "accuracy", "mse") else 1
+        args = [self.value(ctx, a) for a in e.args]
+        if len(args) != want:
+            return self.error(ctx, e, f"'{name}' takes {want} argument(s), got {len(args)}")
+        for t in args:
+            if is_poison(t):
+                return t
+        t = args[0]
+        if name == "read_csv":
+            return matrix(ANY, ANY) if t == STR else self.error(ctx, e.args[0], f"'read_csv' needs a str, found {t}")
+        if name in ("rows", "cols"):
+            return INT if t.kind == "matrix" else self.error(ctx, e.args[0], f"'{name}' needs a matrix, found {t}")
+        if name in MATH_FUNCS:
+            if is_number(t):
+                return FLOAT
+            if is_array(t):
+                return t                                   # element by element
+            return self.error(ctx, e.args[0], f"'{name}' needs a number, vector or matrix, found {t}")
+        if name == "argmax":
+            if t.kind == "vector":
+                return INT
+            if t.kind == "matrix":
+                return vector(t.dims[0])                   # the column of the largest value in each row
+            return self.error(ctx, e.args[0], f"'argmax' needs a vector or matrix, found {t}")
+        if name == "shuffle":
+            if not is_array(t):
+                return self.error(ctx, e.args[0], f"'shuffle' needs a vector or matrix, found {t}")
+            if args[1] != INT:
+                return self.error(ctx, e.args[1], f"'shuffle' needs an int seed, found {args[1]}")
+            return t
+        if not (t.kind == "vector" and compatible(t, args[1])):       # accuracy, mse
+            return self.error(ctx, e, f"'{name}' needs two vectors of the same size, found {t} and {args[1]}")
+        return FLOAT
 
     def refine(self, ctx: Ctx, node: A.AST, t: Type) -> None:
         """A list[?] has learned its element type (from append, xs[i] = v or a call): tell the
@@ -805,9 +850,9 @@ class Analyzer:
                 return t
         xs = args[0]
         if name == "len":
-            if xs == STR or xs.kind == "list":
+            if xs == STR or xs.kind == "list" or xs.kind == "vector":
                 return INT
-            return self.error(ctx, e.args[0], f"'len' needs str or list, found {xs}")
+            return self.error(ctx, e.args[0], f"'len' needs str, list or vector, found {xs}")
         if xs.kind != "list":
             return self.error(ctx, e.args[0], f"'{name}' needs a list, found {xs}")
         if name == "pop":
@@ -880,6 +925,8 @@ class Analyzer:
             return left
         if left == right:
             return left
+        if compatible(left, right):                      # a size is `?`: checked at run time
+            return meet(left, right)
         return self.error(ctx, e, f"cannot {VERBS[op]} {pair} (shapes differ)")
 
     def matmul(self, ctx: Ctx, e: A.Binary, a: Type, b: Type) -> Type:
@@ -887,7 +934,7 @@ class Analyzer:
             return self.error(ctx, e, f"'@' needs vectors or matrices, found {a} @ {b}")
         k1 = a.dims[-1]
         k2 = b.dims[0]
-        if k1 != k2:
+        if k1 != k2 and ANY not in (k1, k2):              # `?`: checked at run time
             return self.error(ctx, e, f"cannot multiply {a} @ {b} ({k1} != {k2})")
         if a.kind == "matrix" and b.kind == "matrix":
             return matrix(a.dims[0], b.dims[1])
@@ -930,7 +977,7 @@ class Analyzer:
                     self.error(ctx, item, f"index must be int, found {t}")
                     bad = True
                 k = literal_int(item)
-                if k is not None and size is not None and not -size <= k < size:
+                if k is not None and size is not None and size != ANY and not -size <= k < size:
                     self.error(ctx, item, f"index {k} is out of range for {base} (size {size})")
                     bad = True
                 lengths.append(None)
@@ -970,6 +1017,14 @@ class Analyzer:
             return None
         if size is None:
             return 0                                 # base is not an array; reported by the caller
+        if size == ANY:                              # size known only at run time (SPEC §7b)
+            start, stop, step = bounds
+            if (start or 0) < 0 or (stop is not None and stop < 0) or (step or 1) < 0 or (stop is None and (step or 1) != 1):
+                self.error(ctx, s, "a slice of a `?` size needs bounds >= 0 and a step >= 1 (step 1 without an end)")
+                return None
+            if stop is None:
+                return ANY                           # start.. : the rest, whatever its length
+            return len(range(start or 0, stop, step or 1))   # checked at run time: stop <= size
         n = slice_length(size, bounds[0], bounds[1], bounds[2])
         return n
 
@@ -983,6 +1038,8 @@ class Analyzer:
         if all(is_number(t) for t in ts):
             return vector(len(ts))
         if all(t.kind == "vector" for t in ts):
+            if any(t.dims[0] == ANY for t in ts):
+                return self.error(ctx, e, "the rows of a matrix literal need known sizes (not `?`)")
             n = ts[0].dims[0]
             for i, t in enumerate(ts):
                 if t.dims[0] != n:

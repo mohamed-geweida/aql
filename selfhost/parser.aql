@@ -349,11 +349,11 @@ parse(g, toks, errs) = {
                     append(nodes, kids[len(rhs) - 1 - i])
                 }
             } else {
-                exp = expected(g, top)
-                if exp == "" {
+                want = expected(g, top)
+                if want == "" {
                     syntax_error(st, toks, errs, "unexpected " + describe(tok))
                 } else {
-                    syntax_error(st, toks, errs, "expected " + exp + ", found " + describe(tok))
+                    syntax_error(st, toks, errs, "expected " + want + ", found " + describe(tok))
                 }
                 recover(st, toks, syms, nodes)
             }
