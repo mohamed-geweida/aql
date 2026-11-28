@@ -80,8 +80,9 @@ python aql.py run   examples/hello.aql          # interpret
 python aql.py build examples/hello.aql          # -> build/hello.exe
 python aql.py --tokens|--grammar|--first-follow|--ll1-table|--tree|--trace|--slr|--ast|--symbols|--tac|--asm [-O0|-O1] file.aql
 python -m unittest discover -s tests -v         # all tests
-python aql.py build selfhost/aqlc.aql            # stage 0: the Aql compiler -> build/aqlc.exe
-build\aqlc.exe build selfhost/aqlc.aql          # stage 1: it rebuilds itself (identical file)
+powershell -ExecutionPolicy Bypass -File tools\bootstrap.ps1   # official compiler build\aqlc.exe:
+                                                # stage 0 (Python) builds it, it rebuilds itself, files compared
+build\aqlc.exe build|--tokens|--tree|--ast|--symbols|--tac|--asm [-O0|-O1] file.aql   # the official compiler
 powershell -ExecutionPolicy Bypass -File tools\demo.ps1 [-NoPause] [-RunBenchmark]   # the demo
 python tools/benchmark.py; python tools/make_report.py   # report material
 ```

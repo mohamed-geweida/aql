@@ -617,16 +617,18 @@ LL(1) vs SLR(1): LL(1) decides which production to use *before* reading it (top-
 Symbol table for `fact.aql` (`--symbols`):
 
 ```
-scope builtins (parent: -): 15 symbols, 9/13 buckets used, longest chain 3
-  bucket  0: [len : builtin ?]
+scope builtins (parent: -): 25 symbols, 11/13 buckets used, longest chain 4
+  bucket  0: [len : builtin ?] -> [file_exists : builtin ?]
   bucket  1: [mean : builtin ?] -> [substr : builtin ?] -> [append : builtin ?]
   bucket  2: [chr : builtin ?]
-  bucket  6: [std : builtin ?] -> [normalize : builtin ?]
-  bucket  7: [sum : builtin ?] -> [str : builtin ?] -> [list : builtin ?]
+  bucket  3: [read_file : builtin ?] -> [exit : builtin ?]
+  bucket  5: [write_file : builtin ?] -> [args : builtin ?]
+  bucket  6: [std : builtin ?] -> [normalize : builtin ?] -> [shl : builtin ?]
+  bucket  7: [sum : builtin ?] -> [str : builtin ?] -> [list : builtin ?] -> [bxor : builtin ?]
   bucket  8: [linear : builtin ?]
   bucket  9: [pop : builtin ?]
-  bucket 11: [minmax : builtin ?]
-  bucket 12: [print : builtin ?] -> [dot : builtin ?]
+  bucket 11: [minmax : builtin ?] -> [band : builtin ?]
+  bucket 12: [print : builtin ?] -> [dot : builtin ?] -> [shr : builtin ?] -> [bor : builtin ?]
 
 scope global (parent: builtins): 3 symbols, 3/13 buckets used, longest chain 1
   bucket  1: [i : variable int]
@@ -787,30 +789,30 @@ Machine code of the book example's `main` (`--asm`):
 
 ```
 fn:main:
-  140001168  55                                push rbp
-  140001169  48 89 E5                          mov rbp, rsp
-  14000116C  48 81 EC 40 00 00 00              sub rsp, 64
-  140001173  48 89 9D F8 FF FF FF              mov [rbp-8], rbx
-  14000117A  48 89 B5 F0 FF FF FF              mov [rbp-16], rsi
-  140001181  48 89 BD E8 FF FF FF              mov [rbp-24], rdi
-  140001188  49 89 EE                          mov r14, rbp
-  14000118B  48 B8 00 00 00 00 00 00 24 40     mov rax, 4621819117588971520  ; 10.0
-  140001195  48 89 C3                          mov rbx, rax
-  140001198  48 B8 00 00 00 00 00 00 04 40     mov rax, 4612811918334230528  ; 2.5
-  1400011A2  48 89 C6                          mov rsi, rax
-  1400011A5  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504  ; 160.0
-  1400011AF  48 89 C7                          mov rdi, rax
-  1400011B2  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504  ; 160.0
-  1400011BC  66 48 0F 6E C0                    movq xmm0, rax
-  1400011C1  E8 26 00 00 00                    call fn:__print_float
-  1400011C6  48 C7 C1 0A 00 00 00              mov rcx, 10
-  1400011CD  E8 DB FE FF FF                    call rt_putc
-  1400011D2  48 8B 9D F8 FF FF FF              mov rbx, [rbp-8]
-  1400011D9  48 8B B5 F0 FF FF FF              mov rsi, [rbp-16]
-  1400011E0  48 8B BD E8 FF FF FF              mov rdi, [rbp-24]
-  1400011E7  48 89 EC                          mov rsp, rbp
-  1400011EA  5D                                pop rbp
-  1400011EB  C3                                ret
+  140001624  55                                push rbp
+  140001625  48 89 E5                          mov rbp, rsp
+  140001628  48 81 EC 40 00 00 00              sub rsp, 64
+  14000162F  48 89 9D F8 FF FF FF              mov [rbp-8], rbx
+  140001636  48 89 B5 F0 FF FF FF              mov [rbp-16], rsi
+  14000163D  48 89 BD E8 FF FF FF              mov [rbp-24], rdi
+  140001644  49 89 EE                          mov r14, rbp
+  140001647  48 B8 00 00 00 00 00 00 24 40     mov rax, 4621819117588971520  ; 10.0
+  140001651  48 89 C3                          mov rbx, rax
+  140001654  48 B8 00 00 00 00 00 00 04 40     mov rax, 4612811918334230528  ; 2.5
+  14000165E  48 89 C6                          mov rsi, rax
+  140001661  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504  ; 160.0
+  14000166B  48 89 C7                          mov rdi, rax
+  14000166E  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504  ; 160.0
+  140001678  66 48 0F 6E C0                    movq xmm0, rax
+  14000167D  E8 26 00 00 00                    call fn:__print_float
+  140001682  48 C7 C1 0A 00 00 00              mov rcx, 10
+  140001689  E8 DB FE FF FF                    call rt_putc
+  14000168E  48 8B 9D F8 FF FF FF              mov rbx, [rbp-8]
+  140001695  48 8B B5 F0 FF FF FF              mov rsi, [rbp-16]
+  14000169C  48 8B BD E8 FF FF FF              mov rdi, [rbp-24]
+  1400016A3  48 89 EC                          mov rsp, rbp
+  1400016A6  5D                                pop rbp
+  1400016A7  C3                                ret
 ```
 
 ## 9. Testing
@@ -820,21 +822,23 @@ Every module has unit tests (standard library `unittest`). The most important te
 | Test file | Tests |
 |---|---|
 | `tests/test_ast.py` | 10 |
-| `tests/test_both_modes.py` | 3 |
+| `tests/test_both_modes.py` | 4 |
 | `tests/test_cli.py` | 7 |
 | `tests/test_grammar.py` | 6 |
+| `tests/test_imports.py` | 5 |
 | `tests/test_lexer.py` | 12 |
 | `tests/test_ll1_parser.py` | 8 |
 | `tests/test_pe.py` | 1 |
 | `tests/test_regalloc.py` | 4 |
 | `tests/test_run.py` | 25 |
-| `tests/test_semantic.py` | 12 |
+| `tests/test_selfhost.py` | 15 |
+| `tests/test_semantic.py` | 13 |
 | `tests/test_slr.py` | 6 |
 | `tests/test_symtab.py` | 5 |
 | `tests/test_x64_encoder.py` | 8 |
-| **total** | **107** |
+| **total** | **129** |
 
-Result of `python -m unittest discover -s tests`: Ran 107 tests in 24.438s OK
+Result of `python -m unittest discover -s tests`: Ran 129 tests in 208.205s OK
 
 (test methods; many of them loop over dozens of programs as sub-tests)
 
@@ -1095,16 +1099,18 @@ Program  @1:1
 **Symbol table** (`--symbols`)
 
 ```
-scope builtins (parent: -): 15 symbols, 9/13 buckets used, longest chain 3
-  bucket  0: [len : builtin ?]
+scope builtins (parent: -): 25 symbols, 11/13 buckets used, longest chain 4
+  bucket  0: [len : builtin ?] -> [file_exists : builtin ?]
   bucket  1: [mean : builtin ?] -> [substr : builtin ?] -> [append : builtin ?]
   bucket  2: [chr : builtin ?]
-  bucket  6: [std : builtin ?] -> [normalize : builtin ?]
-  bucket  7: [sum : builtin ?] -> [str : builtin ?] -> [list : builtin ?]
+  bucket  3: [read_file : builtin ?] -> [exit : builtin ?]
+  bucket  5: [write_file : builtin ?] -> [args : builtin ?]
+  bucket  6: [std : builtin ?] -> [normalize : builtin ?] -> [shl : builtin ?]
+  bucket  7: [sum : builtin ?] -> [str : builtin ?] -> [list : builtin ?] -> [bxor : builtin ?]
   bucket  8: [linear : builtin ?]
   bucket  9: [pop : builtin ?]
-  bucket 11: [minmax : builtin ?]
-  bucket 12: [print : builtin ?] -> [dot : builtin ?]
+  bucket 11: [minmax : builtin ?] -> [band : builtin ?]
+  bucket 12: [print : builtin ?] -> [dot : builtin ?] -> [shr : builtin ?] -> [bor : builtin ?]
 
 scope global (parent: builtins): 3 symbols, 3/13 buckets used, longest chain 1
   bucket  1: [rate : variable float]
@@ -1157,6 +1163,8 @@ runtime routines used: __div_zero, __emit, __fail, __fmt_big, __fmt_digits, __fm
 160.000000
 ```
 
-## 12. Future work: self-hosting
+## 12. Self-hosting: the compiler compiles itself
 
-The Python compiler is stage 0. After the course, the compiler will be rewritten in Aql and bootstrapped: stage 0 compiles `compiler.aql` into `aqlc1.exe`; `aqlc1.exe` compiles `compiler.aql` again into `aqlc2.exe`; when both produce identical output, Python is no longer needed. Aql first needs strings/characters, growable lists, records, file input/output, command-line arguments and bit operations. The Python code is written with plain loops and explicit tables to make that translation straightforward.
+The Python compiler is stage 0. Phase 8 added what a compiler needs to be written in Aql (byte strings, growable lists, records, file input/output, command-line arguments, bit operations, imports) and then rewrote every phase in Aql: `selfhost/` holds the lexer, the LL(1) parser, the AST, the symbol table and type checker, the three-address code generator, the optimizer (with exact decimal/float conversion on big numbers), the x86-64 encoder with linear-scan register allocation, and the PE writer. Each phase prints exactly what the Python phase prints, which the tests check byte for byte.
+
+`tools\bootstrap.ps1` bootstraps it: stage 0 (Python) builds `build\aqlc.exe` from `selfhost\aqlc.aql`; that `aqlc.exe` builds its own source again, and the two files are identical. From then on `build\aqlc.exe` is the official compiler; Python is only needed to build it the first time and for the interpreter (`run`) and the grammar listings.

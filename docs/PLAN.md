@@ -250,4 +250,6 @@ then retired. See SPEC §7 and §7a.
       `file_exists(path)` (SPEC §7a) so a missing import is a normal error
 - [x] Bootstrap: stage 0 (Python) builds `aqlc.exe` from `selfhost/aqlc.aql`; that `aqlc.exe`
       builds itself into the same file (stage 1 == Python's build, stage 2 == stage 1), tested
-- [ ] `aql.exe` built by itself becomes the official compiler
+- [x] `build\aqlc.exe`, built by itself, is the official compiler (agreed 28 Nov):
+      `tools\bootstrap.ps1` builds it and checks stage 2 == stage 1; the demo and README use it;
+      the Python compiler stays as stage 0 (and for `run` and the grammar listings)

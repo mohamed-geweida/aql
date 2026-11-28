@@ -424,14 +424,20 @@ def main() -> None:
         code(aql("--tac", EXAMPLE)), "",
         "**Interpreter** (`python aql.py run examples/phases.aql`)", "", code(aql("run", EXAMPLE)), "",
         f"**Native** (`python aql.py build examples/phases.aql`, then `{exe_path}`)", "", code(exe_out), "",
-        "## 12. Future work: self-hosting",
+        "## 12. Self-hosting: the compiler compiles itself",
         "",
-        "The Python compiler is stage 0. After the course, the compiler will be rewritten in Aql and "
-        "bootstrapped: stage 0 compiles `compiler.aql` into `aqlc1.exe`; `aqlc1.exe` compiles `compiler.aql` "
-        "again into `aqlc2.exe`; when both produce identical output, Python is no longer needed. Aql first needs "
-        "strings/characters, growable lists, records, file input/output, command-line arguments and bit "
-        "operations. The Python code is written with plain loops and explicit tables to make that translation "
-        "straightforward.",
+        "The Python compiler is stage 0. Phase 8 added what a compiler needs to be written in Aql (byte "
+        "strings, growable lists, records, file input/output, command-line arguments, bit operations, imports) "
+        "and then rewrote every phase in Aql: `selfhost/` holds the lexer, the LL(1) parser, the AST, the "
+        "symbol table and type checker, the three-address code generator, the optimizer (with exact "
+        "decimal/float conversion on big numbers), the x86-64 encoder with linear-scan register allocation, "
+        "and the PE writer. Each phase prints exactly what the Python phase prints, which the tests check "
+        "byte for byte.",
+        "",
+        "`tools\\bootstrap.ps1` bootstraps it: stage 0 (Python) builds `build\\aqlc.exe` from "
+        "`selfhost\\aqlc.aql`; that `aqlc.exe` builds its own source again, and the two files are identical. "
+        "From then on `build\\aqlc.exe` is the official compiler; Python is only needed to build it the first "
+        "time and for the interpreter (`run`) and the grammar listings.",
         "",
     ]
     write("report.md", "\n".join(sections))
