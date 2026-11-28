@@ -14,7 +14,7 @@ from __future__ import annotations
 from .arith import BINARY, UNARY
 from .ir import Instr, TacFunction, TacProgram, basic_blocks
 
-PURE = set(BINARY) | set(UNARY) | {"=", "load", "loadi"}
+PURE = set(BINARY) | set(UNARY) | {"=", "load", "loadi", "loadb"}
 
 
 def is_const(x: object) -> bool:

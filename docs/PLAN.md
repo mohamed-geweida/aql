@@ -13,7 +13,8 @@ Planned to finish by **14 Dec 2026**. Native backend covers everything
 | 5 | 10–11 Dec | Native memory, vectors, matrices, models | done |
 | 6 | 12–13 Dec | Tests in both modes, benchmark vs Python, report | done |
 | 7 | 14 Dec | Buffer, demo rehearsal | done |
-| 8 | started 27 Nov | Self-hosting: Aql compiles itself, Python retired | in progress |
+| 8 | 27–28 Nov | Self-hosting: Aql compiles itself, Python retired | done |
+| 9 | 28 Nov–14 Dec | Fast kernels, runtime sizes, datasets, built-in ML models up to CNNs | in progress |
 
 ---
 
@@ -253,3 +254,44 @@ then retired. See SPEC §7 and §7a.
 - [x] `build\aqlc.exe`, built by itself, is the official compiler (agreed 28 Nov):
       `tools\bootstrap.ps1` builds it and checks stage 2 == stage 1; the demo and README use it;
       the Python compiler stays as stage 0 (and for `run` and the grammar listings)
+
+---
+
+## Phase 9 — Fast numerics, datasets, built-in models (28 Nov–14 Dec)
+
+Decisions: SPEC §7b. Every feature goes into both compilers (`aqlc/` and `selfhost/`); each step
+keeps interpreter == .exe (bit for bit, default mode), Python == Aql compiler, stage 2 == stage 1.
+Cut line if late: 9e (CNN) moves after 14 Dec.
+
+### 9a — Exact fast matrix kernel
+- [x] Measure: start-up 5 ms, literals 2 ms, each 200x200 multiply 22 ms: the kernel is everything
+- [x] VEX (AVX) and packed SSE2 encoding in `x64_encoder.py` and `selfhost/x64.aql`
+- [x] Native kernel `rt_mmk` behind the new intrinsic `__mmk` (same summation order, no FMA), CPUID/XGETBV
+      check, SSE2 fallback; 200x200: 22 ms -> 0.38 ms per multiply (NumPy ~0.4 ms), bit-identical
+- [x] Threads (`CreateThread`, `WaitForSingleObject`) splitting block rows (up to 8, for r*k*c >= 2M);
+      500x500: 3.0 ms (NumPy 1.5 ms)
+- [x] `-Ofast`: FMA kernel (500x500: 2.45 ms), compared with a tolerance
+- [x] Packed strings, 8 bytes per heap cell (agreed 28 Nov): the compiler building itself needed 4.0 GB
+      of the 4 GB heap; now 1.9 GB, and faster
+- [x] Tests (`tests/test_kernel.py`: AVX / SSE2 / threads == interpreter; -Ofast), both compilers
+      byte-identical (also -Ofast), bootstrap, benchmark re-run
+
+### 9b — Runtime sizes, data loading, math
+- [ ] `matrix[?, n]` / `vector[?]`; runtime shape checks where a size is unknown
+- [ ] `read_csv`, `rows`, `cols`, `exp log tanh abs`, `argmax`, shuffling/splitting, `accuracy`, `mse`
+- [ ] Exact CSV number parsing in `runtime.aql`; math tested against Python within ~1 ulp
+- [ ] `data/`: Iris and optical digits (licences checked, attribution in `data/README.md`)
+
+### 9c — Model framework and classic models
+- [ ] `train m on x [, y]` with options in any order (`epochs alpha seed batch`); LL(1) re-checked
+- [ ] `logistic`, `softmax`, `knn`, `kmeans`, `naive_bayes`, `tree` (+ `linear` unchanged); Iris thresholds
+
+### 9d — Dense neural networks
+- [ ] `network(input(n), dense(k), relu, ..., softmax)`; backprop in the runtime; mini-batch SGD
+- [ ] Gradient check, XOR/spirals, Iris >= 0.95, digits >= 0.95
+
+### 9e — Convolutional networks
+- [ ] `input(h, w, c)`, `conv(f, k)`, `maxpool(2)`, `flatten`; im2col on the fast kernel; digits >= 0.97
+
+### 9f — Benchmark, docs, demo
+- [ ] Kernel and model benchmarks vs NumPy (honest), README/SPEC/demo updated

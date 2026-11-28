@@ -22,7 +22,8 @@ import struct
 from .interpreter import HEAP_CELLS, HEAP_START, MAX_DEPTH
 from .ir import Instr, TacFunction, TacProgram
 from .regalloc import allocate
-from .x64_encoder import R8, R9, R10, R11, R12, R13, R14, R15, RAX, RBP, RCX, RDX, RSP, Asm, Mem, rip
+from .x64_encoder import (R8, R9, R10, R11, R12, R13, R14, R15, RAX, RBP, RBX, RCX, RDI, RDX, RSI, RSP, Asm,
+                          Mem, rip)
 
 INT_ARGS = [RCX, RDX, R8, R9]
 BUF_SIZE = 4096                     # output buffer for putc
@@ -30,8 +31,20 @@ PATH_MAX = 512                      # file names (bytes, zero-terminated)
 IOBUF = 65536                       # file read/write chunk
 CHUNK = 2 * 1024 * 1024             # heap cells committed at a time (16 MB)
 DATA = {"stdout": 0, "heap_next": 8, "depth": 16, "buf_len": 24, "exit_code": 32, "written": 40,
-        "committed": 48, "got": 56, "buf": 64, "pathbuf": 64 + BUF_SIZE, "iobuf": 64 + BUF_SIZE + PATH_MAX}
-DATA_SIZE = 64 + BUF_SIZE + PATH_MAX + IOBUF
+        "committed": 48, "got": 56, "cpu": 64, "buf": 72, "pathbuf": 72 + BUF_SIZE, "iobuf": 72 + BUF_SIZE + PATH_MAX}
+DATA_SIZE = 72 + BUF_SIZE + PATH_MAX + IOBUF
+CPU_AVX, CPU_FMA = 1, 2                 # bits of the "cpu" variable, set at start-up (Phase 9a)
+# rt_mmk's local variables, below its 6 saved registers (rbp-relative), and its arrays (rsp-relative,
+# above the 48 bytes of outgoing-call space): one 8-slot parameter block and one handle per thread
+MMK_A, MMK_B, MMK_C, MMK_R, MMK_K, MMK_COLS, MMK_R4, MMK_CW, MMK_T = range(-56, -128, -8)
+MMK_THREADS = 8
+MMK_MIN_WORK = 2_000_000                # r*k*c below this: one thread (starting threads costs more)
+MMK_BLOCKS = 48
+MMK_HANDLES = MMK_BLOCKS + 64 * MMK_THREADS
+MMK_FRAME = 720                         # 48 call space + 512 blocks + 64 handles + locals, 16-aligned
+# rt_mmk_part's local variables (rbp-relative) and xmm6..xmm11 save area (6 x 16 bytes)
+PART_A, PART_B, PART_C, PART_K, PART_COLS, PART_CW, PART_I, PART_I1, PART_J = range(-56, -128, -8)
+PART_XMM = -224
 MESSAGES = {"msg_oom": b"runtime error: out of memory\n", "msg_overflow": b"runtime error: stack overflow\n"}
 ICMP = {"i<": "l", "i<=": "le", "i>": "g", "i>=": "ge", "i==": "e", "i!=": "ne"}
 FARITH = {"f+": "addsd", "f-": "subsd", "f*": "mulsd", "f/": "divsd"}
@@ -227,6 +240,14 @@ class FunctionGen:
             self.load(RAX, ins.a1)
             a.mov(RAX, Mem(R15, 0, RAX, 8))
             self.store(ins.res, RAX)
+        elif op == "loadb":                               # one byte at byte address a1 (packed strings)
+            self.load(RAX, ins.a1)
+            a.movzx8(RAX, Mem(R15, 0, RAX, 1))
+            self.store(ins.res, RAX)
+        elif op == "storeb":
+            self.load(RAX, ins.a1)
+            self.load(RCX, ins.a2)
+            a.store8(Mem(R15, 0, RAX, 1), RCX)
         elif op in ("store", "storei"):
             self.load(RAX, ins.a1)
             self.load(RCX, ins.a2)
@@ -344,6 +365,17 @@ class FunctionGen:
 
     def call(self, ins: Instr) -> None:
         a = self.a
+        if ins.a1 == "__mmk":                             # the matrix-multiply kernel: native rt_mmk
+            args = self.pending[len(self.pending) - 6:]
+            del self.pending[len(self.pending) - 6:]
+            for i, arg in enumerate(args):
+                if i < 4:
+                    self.load(INT_ARGS[i], arg)
+                else:
+                    self.load(RAX, arg)
+                    a.mov(Mem(RSP, 32 + 8 * (i - 4)), RAX)
+            a.call("rt_mmk")
+            return
         callee = self.cg.prog.functions[ins.a1]
         n = ins.a2
         args = self.pending[len(self.pending) - n:]
@@ -366,9 +398,11 @@ class FunctionGen:
 
 
 class CodeGen:
-    def __init__(self, prog: TacProgram, regalloc: bool = True) -> None:
+    def __init__(self, prog: TacProgram, regalloc: bool = True, cpu: int | None = None, fast: bool = False) -> None:
         self.prog = prog
         self.regalloc = regalloc
+        self.cpu = cpu                                    # tests only: force the CPU features
+        self.fast = fast                                  # -Ofast: FMA kernel (not bit-exact)
         self.a = Asm()
         self.n_labels = 0
         self.main_slots: dict[str, int] = {}
@@ -415,6 +449,7 @@ class CodeGen:
         a.mov(R15, RAX)
         a.mov_imm(RAX, HEAP_START)
         a.mov(rip("heap_next"), RAX)
+        self.detect_cpu()
         a.call("fn:main")
         a.mov_imm(RCX, 0)
         a.call("rt_exit")
@@ -473,6 +508,377 @@ class CodeGen:
         a.jcc("ne", "rt_fatal_loop")
         a.mov_imm(RCX, 1)
         a.call("rt_exit")
+        self.matmul_kernel()
+
+    def detect_cpu(self) -> None:
+        """cpu = AVX (1) if the CPU has AVX and the OS saves ymm registers (CPUID.1:ECX bits 27, 28;
+        XGETBV XCR0 bits 1, 2), + FMA (2) if it also has FMA3 (bit 12). Otherwise 0: SSE2 only."""
+        a = self.a
+        if self.cpu is not None:                          # tests: force a path (e.g. 0 = SSE2)
+            a.mov_imm(R10, self.cpu)
+            a.mov(rip("cpu"), R10)
+            return
+        a.mov_imm(RAX, 1)
+        a.mov_imm(RCX, 0)
+        a.cpuid()
+        a.mov(R8, RCX)
+        a.mov(R9, R8)
+        a.alu_imm("and", R9, 0x18000000)
+        a.alu_imm("cmp", R9, 0x18000000)
+        a.jcc("ne", "cpu_done")
+        a.mov_imm(RCX, 0)
+        a.xgetbv()
+        a.alu_imm("and", RAX, 6)
+        a.alu_imm("cmp", RAX, 6)
+        a.jcc("ne", "cpu_done")
+        a.mov_imm(R10, CPU_AVX)
+        a.alu_imm("and", R8, 0x1000)
+        a.jcc("e", "cpu_store")
+        a.mov_imm(R10, CPU_AVX | CPU_FMA)
+        a.label("cpu_store")
+        a.mov(rip("cpu"), R10)
+        a.label("cpu_done")
+
+    def matmul_kernel(self) -> None:
+        """rt_mmk(a, b, q, r, k, c): q[r,c] = a[r,k] @ b[k,c] (heap addresses; elements from +2).
+        Exact: every element is s = 0.0, then s = s + a[i,t] * b[t,j] for t = 0, 1, ... in order, as
+        the interpreter does, so results are bit-identical. Speed: several independent elements at
+        once (blocks of 4 rows: 8 columns with AVX, 4 with SSE2), and for big products the block rows
+        are shared out to up to MMK_THREADS threads; leftover rows and columns one element at a time.
+        With -Ofast (and an FMA CPU) the blocks use fused multiply-add instead (not bit-exact)."""
+        a = self.a
+        loc = lambda off: Mem(RBP, off)                   # noqa: E731
+        blk = lambda t, slot: Mem(RSP, MMK_BLOCKS + 64 * t + 8 * slot)   # noqa: E731
+        a.label("rt_mmk")
+        a.push(RBP)
+        a.mov(RBP, RSP)
+        for r in (RBX, RSI, RDI, R12, R13, R14):
+            a.push(r)
+        a.alu_imm("sub", RSP, MMK_FRAME)
+        for reg, off in ((RCX, MMK_A), (RDX, MMK_B), (R8, MMK_C)):   # cell address -> byte address
+            a.lea(RAX, Mem(R15, 16, reg, 8))
+            a.mov(loc(off), RAX)
+        a.mov(loc(MMK_R), R9)
+        a.mov(RAX, Mem(RBP, 48))
+        a.mov(loc(MMK_K), RAX)
+        a.mov(RAX, Mem(RBP, 56))
+        a.mov(loc(MMK_COLS), RAX)
+        a.mov(RAX, loc(MMK_R))
+        a.alu_imm("and", RAX, -4)
+        a.mov(loc(MMK_R4), RAX)                           # rows done in blocks of 4
+        a.mov(RAX, loc(MMK_COLS))                         # columns done in blocks: 8 (AVX) or 4 (SSE2)
+        a.mov(RCX, rip("cpu"))
+        a.alu_imm("and", RCX, CPU_AVX)
+        a.jcc("e", "rt_mmk_cw4")
+        a.alu_imm("and", RAX, -8)
+        a.jmp("rt_mmk_cw")
+        a.label("rt_mmk_cw4")
+        a.alu_imm("and", RAX, -4)
+        a.label("rt_mmk_cw")
+        a.mov(loc(MMK_CW), RAX)
+        # threads: 1, or up to MMK_THREADS when r*k*c is big and there are at least 2 row blocks
+        a.mov_imm(RBX, 1)
+        a.mov(RAX, loc(MMK_R))
+        a.mov(RCX, loc(MMK_K))
+        a.imul(RAX, RCX)
+        a.mov(RCX, loc(MMK_COLS))
+        a.imul(RAX, RCX)
+        a.alu_imm("cmp", RAX, MMK_MIN_WORK)
+        a.jcc("l", "rt_mmk_split")
+        a.mov(RAX, loc(MMK_R4))                           # rbx = number of row blocks
+        a.mov_imm(RCX, 4)
+        a.cqo()
+        a.idiv(RCX)
+        a.mov(RBX, RAX)
+        a.alu_imm("cmp", RBX, MMK_THREADS)
+        a.jcc("le", "rt_mmk_split")
+        a.mov_imm(RBX, MMK_THREADS)
+        a.label("rt_mmk_split")
+        a.alu_imm("cmp", RBX, 1)
+        a.jcc("ge", "rt_mmk_split_ok")
+        a.mov_imm(RBX, 1)
+        a.label("rt_mmk_split_ok")
+        a.mov(loc(MMK_T), RBX)
+        # rows per thread = ceil(row blocks / threads) * 4
+        a.mov(RAX, loc(MMK_R4))
+        a.mov_imm(RCX, 4)
+        a.cqo()
+        a.idiv(RCX)
+        a.alu("add", RAX, RBX)
+        a.alu_imm("sub", RAX, 1)
+        a.cqo()
+        a.idiv(RBX)
+        a.alu("add", RAX, RAX)
+        a.alu("add", RAX, RAX)
+        a.mov(R14, RAX)                                   # r14 = rows per thread
+        # fill one parameter block per thread: a, b, q, k, c, cw, first row, end row
+        a.mov_imm(RSI, 0)                                 # rsi = thread number
+        a.mov_imm(RDI, 0)                                 # rdi = its first row
+        a.label("rt_mmk_fill")
+        a.alu("cmp", RSI, RBX)
+        a.jcc("ge", "rt_mmk_filled")
+        a.mov(RDX, RSI)
+        for _ in range(6):                                # rdx = rsi * 64: the block's offset
+            a.alu("add", RDX, RDX)
+        a.lea(R8, Mem(RSP, MMK_BLOCKS, RDX, 1))
+        for slot, off in enumerate((MMK_A, MMK_B, MMK_C, MMK_K, MMK_COLS, MMK_CW)):
+            a.mov(RAX, loc(off))
+            a.mov(Mem(R8, 8 * slot), RAX)
+        a.mov(Mem(R8, 48), RDI)
+        a.alu("add", RDI, R14)
+        a.mov(RAX, loc(MMK_R4))
+        a.alu("cmp", RDI, RAX)
+        a.jcc("le", "rt_mmk_end_ok")
+        a.mov(RDI, RAX)
+        a.label("rt_mmk_end_ok")
+        a.mov(Mem(R8, 56), RDI)
+        a.alu_imm("add", RSI, 1)
+        a.jmp("rt_mmk_fill")
+        a.label("rt_mmk_filled")
+        # start threads 1..T-1 (CreateThread(NULL, 0, rt_mmk_part, &block, 0, NULL)); run block 0 here
+        a.mov_imm(RSI, 1)
+        a.label("rt_mmk_start")
+        a.alu("cmp", RSI, RBX)
+        a.jcc("ge", "rt_mmk_started")
+        a.mov(RDX, RSI)
+        for _ in range(6):
+            a.alu("add", RDX, RDX)
+        a.lea(R9, Mem(RSP, MMK_BLOCKS, RDX, 1))
+        a.mov_imm(RCX, 0)
+        a.mov_imm(RDX, 0)
+        a.lea_label(R8, "rt_mmk_part")
+        a.mov_imm(RAX, 0)
+        a.mov(Mem(RSP, 32), RAX)
+        a.mov(Mem(RSP, 40), RAX)
+        a.call_mem(rip("CreateThread"))
+        a.mov(Mem(RSP, MMK_HANDLES, RSI, 8), RAX)
+        a.test(RAX, RAX)
+        a.jcc("ne", "rt_mmk_next_start")
+        a.mov(RDX, RSI)                                   # no thread: do that part here
+        for _ in range(6):
+            a.alu("add", RDX, RDX)
+        a.lea(RCX, Mem(RSP, MMK_BLOCKS, RDX, 1))
+        a.call("rt_mmk_part")
+        a.label("rt_mmk_next_start")
+        a.alu_imm("add", RSI, 1)
+        a.jmp("rt_mmk_start")
+        a.label("rt_mmk_started")
+        a.lea(RCX, blk(0, 0))
+        a.call("rt_mmk_part")
+        a.mov_imm(RSI, 1)                                 # wait for the others, close their handles
+        a.label("rt_mmk_wait")
+        a.alu("cmp", RSI, RBX)
+        a.jcc("ge", "rt_mmk_rest")
+        a.mov(RCX, Mem(RSP, MMK_HANDLES, RSI, 8))
+        a.test(RCX, RCX)
+        a.jcc("e", "rt_mmk_next_wait")
+        a.mov_imm(RDX, -1)                                # INFINITE
+        a.call_mem(rip("WaitForSingleObject"))
+        a.mov(RCX, Mem(RSP, MMK_HANDLES, RSI, 8))
+        a.call_mem(rip("CloseHandle"))
+        a.label("rt_mmk_next_wait")
+        a.alu_imm("add", RSI, 1)
+        a.jmp("rt_mmk_wait")
+        a.label("rt_mmk_rest")                            # columns cw..c of the block rows, then rows r4..r
+        a.mov(R12, loc(MMK_K))                            # r12 = k*8, r11 = c*8 (for rt_mmk_rect)
+        for _ in range(3):
+            a.alu("add", R12, R12)
+        a.mov(R11, loc(MMK_COLS))
+        for _ in range(3):
+            a.alu("add", R11, R11)
+        a.mov_imm(R8, 0)
+        a.mov(R9, loc(MMK_R4))
+        a.mov(R10, loc(MMK_CW))
+        a.call("rt_mmk_rect")
+        a.mov(R8, loc(MMK_R4))
+        a.mov(R9, loc(MMK_R))
+        a.mov_imm(R10, 0)
+        a.call("rt_mmk_rect")
+        a.alu_imm("add", RSP, MMK_FRAME)
+        for r in (R14, R13, R12, RDI, RSI, RBX):
+            a.pop(r)
+        a.pop(RBP)
+        a.ret()
+
+        # rt_mmk_rect: rows r8..r9, columns r10..c, one element at a time (uses rt_mmk's frame)
+        a.label("rt_mmk_rect")
+        a.label("rt_mmk_rect_i")
+        a.alu("cmp", R8, R9)
+        a.jcc("ge", "rt_mmk_rect_done")
+        a.mov(R14, R10)
+        a.label("rt_mmk_rect_j")
+        a.mov(RAX, loc(MMK_COLS))
+        a.alu("cmp", R14, RAX)
+        a.jcc("ge", "rt_mmk_rect_next")
+        a.mov(RSI, R8)
+        a.imul(RSI, R12)
+        a.mov(RAX, loc(MMK_A))
+        a.alu("add", RSI, RAX)                            # rsi = &a[i, 0]
+        a.mov(RAX, loc(MMK_B))
+        a.lea(RDI, Mem(RAX, 0, R14, 8))                   # rdi = &b[0, j]
+        a.pd("xorpd", 0, 0)                               # s = 0.0
+        a.mov(RCX, loc(MMK_K))
+        a.test(RCX, RCX)
+        a.jcc("e", "rt_mmk_rect_store")
+        a.label("rt_mmk_rect_t")
+        a.movsd_load(1, Mem(RSI))
+        a.movsd_load(2, Mem(RDI))
+        a.sse("mulsd", 1, 2)
+        a.sse("addsd", 0, 1)
+        a.alu_imm("add", RSI, 8)
+        a.alu("add", RDI, R11)
+        a.alu_imm("sub", RCX, 1)
+        a.jcc("ne", "rt_mmk_rect_t")
+        a.label("rt_mmk_rect_store")
+        a.mov(RDX, R8)
+        a.imul(RDX, R11)
+        a.mov(RAX, loc(MMK_C))
+        a.alu("add", RDX, RAX)
+        a.lea(RDX, Mem(RDX, 0, R14, 8))
+        a.movsd_store(Mem(RDX), 0)
+        a.alu_imm("add", R14, 1)
+        a.jmp("rt_mmk_rect_j")
+        a.label("rt_mmk_rect_next")
+        a.alu_imm("add", R8, 1)
+        a.jmp("rt_mmk_rect_i")
+        a.label("rt_mmk_rect_done")
+        a.ret()
+
+        # rt_mmk_part(block): the 4-row blocks of rows block[6]..block[7] (also a thread's start)
+        a.label("rt_mmk_part")
+        a.push(RBP)
+        a.mov(RBP, RSP)
+        for r in (RBX, RSI, RDI, R12, R13, R14):
+            a.push(r)
+        a.alu_imm("sub", RSP, -PART_XMM - 48)
+        for i in range(6):                                # xmm6..xmm11 are callee-saved (Windows x64)
+            a.movupd_store(Mem(RBP, PART_XMM + 16 * i), 6 + i)
+        for slot, off in enumerate((PART_A, PART_B, PART_C, PART_K, PART_COLS, PART_CW, PART_I, PART_I1)):
+            a.mov(RAX, Mem(RCX, 8 * slot))
+            a.mov(loc(off), RAX)
+        a.mov(R12, loc(PART_K))                           # r12 = k*8: one row of a, in bytes
+        for _ in range(3):
+            a.alu("add", R12, R12)
+        a.lea(R13, Mem(R12, 0, R12, 2))                   # r13 = 3 rows of a
+        a.mov(R11, loc(PART_COLS))                        # r11 = c*8: one row of b and q
+        for _ in range(3):
+            a.alu("add", R11, R11)
+        a.mov(RAX, rip("cpu"))
+        a.alu_imm("and", RAX, CPU_AVX)
+        a.jcc("e", "rt_mmk_sse")
+        if self.fast:                                     # -Ofast: fused multiply-add when the CPU has it
+            a.mov(RAX, rip("cpu"))
+            a.alu_imm("and", RAX, CPU_FMA)
+            a.jcc("e", "rt_mmk_avx")
+            self.mmk_blocks("fma", 8)
+            a.vzeroupper()
+            a.jmp("rt_mmk_part_done")
+            a.label("rt_mmk_avx")
+        self.mmk_blocks("avx", 8)
+        a.vzeroupper()
+        a.jmp("rt_mmk_part_done")
+        a.label("rt_mmk_sse")
+        self.mmk_blocks("sse", 4)
+        a.label("rt_mmk_part_done")
+        for i in range(6):
+            a.movupd_load(6 + i, Mem(RBP, PART_XMM + 16 * i))
+        a.mov_imm(RAX, 0)
+        a.alu_imm("add", RSP, -PART_XMM - 48)
+        for r in (R14, R13, R12, RDI, RSI, RBX):
+            a.pop(r)
+        a.pop(RBP)
+        a.ret()
+
+    def mmk_blocks(self, kind: str, width: int) -> None:
+        """Rows PART_I..PART_I1 in blocks of 4 rows x `width` columns: 8 accumulator registers
+        (2 per row), one pass over t. Uses rt_mmk_part's frame."""
+        a = self.a
+        loc = lambda off: Mem(RBP, off)                   # noqa: E731
+        p = f"rt_mmk_{kind}_"
+        vector = kind != "sse"
+        lane = 32 if vector else 16                       # bytes per register
+        a.label(p + "i")
+        a.mov(RAX, loc(PART_I))
+        a.mov(RDX, loc(PART_I1))
+        a.alu("cmp", RAX, RDX)
+        a.jcc("ge", p + "done")
+        a.mov_imm(RAX, 0)
+        a.mov(loc(PART_J), RAX)
+        a.label(p + "j")
+        a.mov(RAX, loc(PART_J))
+        a.mov(RDX, loc(PART_CW))
+        a.alu("cmp", RAX, RDX)
+        a.jcc("ge", p + "next_i")
+        a.mov(RSI, loc(PART_I))
+        a.imul(RSI, R12)
+        a.mov(RAX, loc(PART_A))
+        a.alu("add", RSI, RAX)                            # rsi = &a[i, 0]
+        a.mov(RDX, loc(PART_J))
+        a.mov(RAX, loc(PART_B))
+        a.lea(RDI, Mem(RAX, 0, RDX, 8))                   # rdi = &b[0, j]
+        for acc in range(8):                              # every sum starts at 0.0
+            if vector:
+                a.vop("vxorpd", acc, acc, acc)
+            else:
+                a.pd("xorpd", acc, acc)
+        a.mov(RCX, loc(PART_K))
+        a.test(RCX, RCX)
+        a.jcc("e", p + "store")
+        a.label(p + "t")
+        rows = [Mem(RSI), Mem(RSI, 0, R12, 1), Mem(RSI, 0, R12, 2), Mem(RSI, 0, R13, 1)]
+        if vector:
+            a.vload(8, Mem(RDI))
+            a.vload(9, Mem(RDI, lane))
+        else:
+            a.movupd_load(8, Mem(RDI))
+            a.movupd_load(9, Mem(RDI, lane))
+        for row, m in enumerate(rows):                    # acc = acc + a[i,t] * b[t, j..]
+            for half in range(2):
+                acc = 2 * row + half
+                if kind == "fma":
+                    if half == 0:
+                        a.vbroadcast(10, m)
+                    a.vop("vfmadd231pd", acc, 10, 8 + half)
+                elif vector:
+                    if half == 0:
+                        a.vbroadcast(10, m)
+                    a.vop("vmulpd", 11, 10, 8 + half)
+                    a.vop("vaddpd", acc, acc, 11)
+                else:
+                    if half == 0:
+                        a.movsd_load(10, m)
+                        a.pd("unpcklpd", 10, 10)
+                    a.pd("movapd", 11, 10)
+                    a.pd("mulpd", 11, 8 + half)
+                    a.pd("addpd", acc, 11)
+        a.alu_imm("add", RSI, 8)
+        a.alu("add", RDI, R11)
+        a.alu_imm("sub", RCX, 1)
+        a.jcc("ne", p + "t")
+        a.label(p + "store")
+        a.mov(RDX, loc(PART_I))
+        a.imul(RDX, R11)
+        a.mov(RAX, loc(PART_C))
+        a.alu("add", RDX, RAX)
+        a.mov(RAX, loc(PART_J))
+        a.lea(RDX, Mem(RDX, 0, RAX, 8))                   # rdx = &q[i, j]
+        for row in range(4):
+            for half in range(2):
+                if vector:
+                    a.vstore(Mem(RDX, lane * half), 2 * row + half)
+                else:
+                    a.movupd_store(Mem(RDX, lane * half), 2 * row + half)
+            a.alu("add", RDX, R11)
+        a.mov(RAX, loc(PART_J))
+        a.alu_imm("add", RAX, width)
+        a.mov(loc(PART_J), RAX)
+        a.jmp(p + "j")
+        a.label(p + "next_i")
+        a.mov(RAX, loc(PART_I))
+        a.alu_imm("add", RAX, 4)
+        a.mov(loc(PART_I), RAX)
+        a.jmp(p + "i")
+        a.label(p + "done")
 
     def heap_routines(self) -> None:
         """rt_alloc: rcx = cells wanted -> rax = address (cell number). The 4 GB heap is only
@@ -533,12 +939,12 @@ class CodeGen:
         a.alu_imm("cmp", RDX, PATH_MAX - 1)
         a.jcc("g", "rt_path_long")
         a.lea(R8, rip("pathbuf"))
+        a.lea(R10, Mem(R15, 8, RCX, 8))                   # the string's bytes (8 per cell, from cell s + 1)
         a.mov_imm(R9, 0)
         a.label("rt_path_loop")
         a.alu("cmp", R9, RDX)
         a.jcc("ge", "rt_path_end")
-        a.lea(R10, Mem(RCX, 0, R9, 1))
-        a.mov(RAX, Mem(R15, 8, R10, 8))                   # cell s + 1 + i
+        a.movzx8(RAX, Mem(R10, 0, R9, 1))
         a.store8(Mem(R8, 0, R9, 1), RAX)
         a.alu_imm("add", R9, 1)
         a.jmp("rt_path_loop")
@@ -583,16 +989,30 @@ class CodeGen:
         a.mov(RCX, rip("got"))
         a.test(RCX, RCX)
         a.jcc("e", "rt_readf_done")
+        a.mov(RAX, Mem(RSP, 72))                          # cells for the new bytes:
+        a.mov(R8, RAX)                                    # (count + got + 7) / 8 - (count + 7) / 8
+        a.alu_imm("add", R8, 7)
+        a.mov(R9, rip("got"))
+        a.alu("add", R9, RAX)
+        a.alu_imm("add", R9, 7)
+        a.mov_imm(RCX, 3)
+        a.shift_cl("sar", R8)
+        a.shift_cl("sar", R9)
+        a.alu("sub", R9, R8)
+        a.mov(RCX, R9)
         a.call("rt_alloc")                                # contiguous: nothing else allocates meanwhile
+        a.mov(R10, Mem(RSP, 64))
+        a.lea(R10, Mem(R15, 8, R10, 8))                   # the string's bytes ...
+        a.mov(RAX, Mem(RSP, 72))
+        a.alu("add", R10, RAX)                            # ... after the `count` read so far
         a.mov(RCX, rip("got"))
         a.lea(RDX, rip("iobuf"))
         a.mov_imm(R8, 0)
         a.label("rt_readf_copy")
         a.alu("cmp", R8, RCX)
         a.jcc("ge", "rt_readf_copied")
-        a.movzx8(R9, Mem(RDX, 0, R8, 1))
-        a.lea(R10, Mem(RAX, 0, R8, 1))
-        a.mov(Mem(R15, 0, R10, 8), R9)
+        a.movzx8(RAX, Mem(RDX, 0, R8, 1))
+        a.store8(Mem(R10, 0, R8, 1), RAX)
         a.alu_imm("add", R8, 1)
         a.jmp("rt_readf_copy")
         a.label("rt_readf_copied")
@@ -644,14 +1064,14 @@ class CodeGen:
         a.label("rt_writef_k")
         a.mov(Mem(RSP, 80), RCX)
         a.mov(R11, Mem(RSP, 64))
-        a.alu("add", R11, RDX)                            # cell s + done (+1 below)
+        a.lea(R11, Mem(R15, 8, R11, 8))                   # the string's bytes ...
+        a.alu("add", R11, RDX)                            # ... from byte `done`
         a.lea(R8, rip("iobuf"))
         a.mov_imm(R9, 0)
         a.label("rt_writef_copy")
         a.alu("cmp", R9, RCX)
         a.jcc("ge", "rt_writef_copied")
-        a.lea(R10, Mem(R11, 0, R9, 1))
-        a.mov(RAX, Mem(R15, 8, R10, 8))
+        a.movzx8(RAX, Mem(R11, 0, R9, 1))
         a.store8(Mem(R8, 0, R9, 1), RAX)
         a.alu_imm("add", R9, 1)
         a.jmp("rt_writef_copy")
@@ -692,30 +1112,38 @@ class CodeGen:
         a.jmp("rt_cmdline_len")
         a.label("rt_cmdline_got_len")
         a.mov(Mem(RSP, 40), RCX)
-        a.alu_imm("add", RCX, 1)
+        a.mov(RAX, RCX)                                   # 1 + (len + 7) / 8 cells
+        a.alu_imm("add", RAX, 7)
+        a.mov_imm(RCX, 3)
+        a.shift_cl("sar", RAX)
+        a.alu_imm("add", RAX, 1)
+        a.mov(RCX, RAX)
         a.call("rt_alloc")
+        a.mov(Mem(RSP, 48), RAX)
         a.mov(RCX, Mem(RSP, 40))
         a.mov(Mem(R15, 0, RAX, 8), RCX)
+        a.lea(R10, Mem(R15, 8, RAX, 8))                   # the new string's bytes
         a.mov(RDX, Mem(RSP, 32))
+        a.mov(R11, Mem(RSP, 40))
         a.mov_imm(R8, 0)
         a.label("rt_cmdline_copy")
-        a.alu("cmp", R8, RCX)
+        a.alu("cmp", R8, R11)
         a.jcc("ge", "rt_cmdline_done")
-        a.movzx8(R9, Mem(RDX, 0, R8, 1))
-        a.lea(R10, Mem(RAX, 0, R8, 1))
-        a.mov(Mem(R15, 8, R10, 8), R9)
+        a.movzx8(RAX, Mem(RDX, 0, R8, 1))
+        a.store8(Mem(R10, 0, R8, 1), RAX)
         a.alu_imm("add", R8, 1)
         a.jmp("rt_cmdline_copy")
         a.label("rt_cmdline_done")
+        a.mov(RAX, Mem(RSP, 48))
         a.alu_imm("add", RSP, 56)
         a.ret()
 
 
-def build_exe(prog: TacProgram, path: str, regalloc: bool = True) -> str:
+def build_exe(prog: TacProgram, path: str, regalloc: bool = True, cpu: int | None = None, fast: bool = False) -> str:
     """Generate code and link `path`. Returns the --asm listing.
     regalloc=False keeps every value in its stack slot (the Phase 4 code generator)."""
     from .pe_writer import IMAGE_BASE, SECTION_ALIGN, STACK_RESERVE, write_pe
-    cg = CodeGen(prog, regalloc)
+    cg = CodeGen(prog, regalloc, cpu, fast)
     text, relocs, entry, rdata, rdata_symbols = cg.generate()
     # enough stack for MAX_DEPTH nested calls of the largest frame (+ return address and rbp),
     # so the depth limit always triggers before Windows runs out of stack

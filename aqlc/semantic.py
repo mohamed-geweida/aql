@@ -44,6 +44,8 @@ INTRINSICS: dict[str, tuple[tuple[Type, ...], Type]] = {
     "__exit": ((INT,), NONE), "__float": ((INT,), FLOAT), "__trunc": ((FLOAT,), INT),
     "__sqrt": ((FLOAT,), FLOAT), "__write": ((STR,), NONE),
     "__readf": ((INT,), INT), "__writef": ((INT, INT), INT), "__cmdline": ((), INT),
+    "__mmk": ((INT, INT, INT, INT, INT, INT), NONE),    # matrix-multiply kernel (Phase 9a)
+    "__loadb": ((INT,), INT), "__storeb": ((INT, INT), NONE),   # one byte at a byte address (packed strings)
 }
 MAX_SPECS = 50
 MAX_PASSES = 50

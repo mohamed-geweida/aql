@@ -76,12 +76,14 @@ MODES = ["--tokens", "--tree", "--ast", "--symbols", "--tac", "--tac-all", "--as
 
 a = args()
 optimized = true
-if len(a) == 3 and (a[0] == "--tac" or a[0] == "--tac-all" or a[0] == "--asm" or a[0] == "build") and (a[1] == "-O0" or a[1] == "-O1") {
-    optimized = a[1] == "-O1"
+fast = false
+if len(a) == 3 and (a[0] == "--tac" or a[0] == "--tac-all" or a[0] == "--asm" or a[0] == "build") and (a[1] == "-O0" or a[1] == "-O1" or a[1] == "-Ofast") {
+    optimized = a[1] != "-O0"
+    fast = a[1] == "-Ofast"                             # fused multiply-add matrix kernel: not bit-exact
     a = [a[0], a[2]]
 }
 if len(a) != 2 or index_of(MODES, a[0]) < 0 {
-    print("usage: aqlc --tokens|--tree|--ast|--symbols file.aql   or   aqlc --tac|--asm|build [-O0|-O1] file.aql")
+    print("usage: aqlc --tokens|--tree|--ast|--symbols file.aql   or   aqlc --tac|--asm|build [-O0|-O1|-Ofast] file.aql")
     exit(2)
 }
 mode = a[0]
@@ -112,7 +114,7 @@ if mode == "--tokens" {
                 tg = generate(an, program)
                 if optimized { optimize(tg) }
                 if mode == "--asm" or mode == "build" {
-                    cg = x64_generate(tg)
+                    cg = x64_generate(tg, fast)
                     write_exe(exe_path(path), cg)
                     if mode == "--asm" { print_asm(cg) }
                 } else {

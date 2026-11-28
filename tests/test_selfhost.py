@@ -13,6 +13,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_run import ROOT  # noqa: E402
+from test_kernel import SHAPES as KERNEL_SHAPES  # noqa: E402
+from test_kernel import program as kernel_program  # noqa: E402
 
 from aqlc.codegen_x64 import build_exe  # noqa: E402
 from aqlc.interpreter import run  # noqa: E402
@@ -294,7 +296,7 @@ class TestSelfHosted(unittest.TestCase):
         an = Analyzer(program, load_runtime(), smap.where)
         an.run()
         tac = generate(program, an, smap.real_line)
-        if opt == "-O1":
+        if opt != "-O0":
             optimize(tac)
         return tac
 
@@ -342,16 +344,20 @@ class TestSelfHosted(unittest.TestCase):
 
     def python_exe(self, path: str, opt: str) -> bytes:
         exe = os.path.join(BUILD, "python_build.exe")
-        build_exe(self.python_tac(path, opt), exe)
+        build_exe(self.python_tac(path, opt), exe, fast=opt == "-Ofast")
         with open(exe, "rb") as fh:
             return fh.read()
 
     def test_build(self):
-        """`aqlc build` writes the very same .exe file as the Python compiler, byte for byte."""
+        """`aqlc build` writes the very same .exe file as the Python compiler, byte for byte, also with
+        -Ofast and on a program full of matrix products (the native kernel)."""
         files = sorted(glob.glob(os.path.join(ROOT, "examples", "*.aql")))
         files += sorted(glob.glob(os.path.join(ROOT, "tests", "programs", "*.aql"))) + [self.extra["folds.aql"]]
+        files.append(os.path.join(BUILD, "kernel.aql"))
+        with open(files[-1], "w", encoding="utf-8") as fh:
+            fh.write(kernel_program(KERNEL_SHAPES, 7))
         for path in files:
-            for opt in ("-O0", "-O1"):
+            for opt in ("-O0", "-O1", "-Ofast"):
                 with self.subTest(path=path, opt=opt):
                     self.assertEqual(self.aqlc_build(path, opt), self.python_exe(path, opt))
 

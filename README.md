@@ -197,7 +197,8 @@ What still needs Python: the interpreter (`run`), the grammar listings (`--gramm
 **Official compiler** (`build\aqlc.exe`):
 
 ```text
-aqlc build [-O0|-O1] prog.aql      compile to build\prog.exe (the build folder must exist)
+aqlc build [-O0|-O1|-Ofast] prog.aql   compile to build\prog.exe (the build folder must exist);
+                                       -Ofast: fused multiply-add in @ (faster, not bit-exact)
 aqlc --tokens  prog.aql            token list
 aqlc --tree    prog.aql            LL(1) parse tree and all syntax errors
 aqlc --ast     prog.aql            abstract syntax tree
@@ -223,13 +224,18 @@ Native `.exe` against CPython 3.11 on the same program (best of 3, whole process
 
 | Workload | Aql `.exe` | Python | Speed-up |
 |---|---|---|---|
-| Loops, 20 million iterations | 0.056 s | 1.495 s | **26.8×** |
-| Recursion, `fib(30)` | 0.015 s | 0.150 s | **9.8×** |
-| Matrix multiply 200×200, 10 times | 0.230 s | 5.675 s | **24.6×** |
+| Loops, 20 million iterations | 0.056 s | 1.454 s | **26×** |
+| Recursion, `fib(30)` | 0.014 s | 0.151 s | **11×** |
+| Matrix multiply 200×200, 10 times | 0.012 s | 6.534 s | **556×** |
 
-NumPy is faster on big matrices. Its 10 multiplications take 0.004 s, because it calls an
-optimized BLAS library, while Aql's `@` is a simple triple loop. Full results and method:
-[`report/benchmark.md`](report/benchmark.md). Re-run them with `python tools/benchmark.py`.
+**Against NumPy.** Aql's `@` runs a native kernel: AVX on 4×8 blocks, several threads for big
+products, and every element summed in the same order as the interpreter, so results stay
+bit-identical. The 200×200 program above takes 0.012 s in total; NumPy needs 0.30 s, mostly to
+start Python and import NumPy, and its 10 multiplications alone take about the same time as
+Aql's (0.004–0.005 s). On large matrices NumPy's BLAS (fused multiply-add, cache blocking) is still
+up to about 2× faster; `-Ofast` (fused multiply-add, not bit-exact) closes part of that gap.
+Full results and method: [`report/benchmark.md`](report/benchmark.md); re-run them with
+`python tools/benchmark.py`.
 
 ## Testing
 

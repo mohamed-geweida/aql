@@ -55,13 +55,14 @@ __div_zero(line) = {
 
 # ---------- formatting: one routine for print and for str(x) ----------
 # A "sink" is where characters go: 0 = standard output (via __putc, nothing allocated),
-# otherwise a growable byte buffer: b+0 length, b+1 capacity, b+2 address of its cells.
+# otherwise a growable byte buffer: b+0 length, b+1 capacity (bytes), b+2 address of its cells
+# (8 bytes per cell, like a string's).
 
 __buf_new() = {
     b = __alloc(3)
     __storei(b, 0)
     __storei(b + 1, 16)
-    __storei(b + 2, __alloc(16))
+    __storei(b + 2, __alloc(2))
     return b
 }
 
@@ -73,23 +74,23 @@ __emit(sink, c) = {
         cap = __loadi(sink + 1)
         data = __loadi(sink + 2)
         if n == cap {
-            bigger = __alloc(cap * 2)
-            for i in 0..n { __storei(bigger + i, __loadi(data + i)) }
+            bigger = __alloc(cap // 4)
+            for w in 0..cap // 8 { __storei(bigger + w, __loadi(data + w)) }
             __storei(sink + 1, cap * 2)
             __storei(sink + 2, bigger)
             data = bigger
         }
-        __storei(data + n, c)
+        __storeb(data * 8 + n, c)
         __storei(sink, n + 1)
     }
 }
 
-# the buffer's bytes as a new string
+# the buffer's bytes as a new string (whole cells: the bytes past the end are 0 in both)
 __buf_str(b) = {
     n = __loadi(b)
     data = __loadi(b + 2)
     s = __str_new(n)
-    for i in 0..n { __storei(s + 1 + i, __loadi(data + i)) }
+    for w in 0..(n + 7) // 8 { __storei(s + 1 + w, __loadi(data + w)) }
     return s
 }
 
@@ -251,28 +252,36 @@ __print_matrix(p) = {
     __putc(93)
 }
 
-# ---------- strings (SPEC §7a): s+0 length, s+1... one byte per cell ----------
-# shortcut: one byte per 8-byte cell (simple, 8x memory); pack 8 bytes per cell if memory gets tight.
+# ---------- strings (SPEC §7a): s+0 length, then the bytes, 8 per cell (Phase 9a) ----------
+# Byte i of string s is at byte address s*8 + 8 + i (__loadb/__storeb); the bytes past the end of
+# the last cell are always 0, so whole cells can be copied and compared.
 
 __str_new(n) = {
-    s = __alloc(n + 1)
+    s = __alloc(1 + (n + 7) // 8)
     __storei(s, n)
     return s
 }
 
+__sb(s, i) = __loadb(s * 8 + 8 + i)
+
 __print_str(s) = {
     n = __loadi(s)
-    for i in 0..n { __putc(__loadi(s + 1 + i)) }
+    for i in 0..n { __putc(__sb(s, i)) }
 }
 
-__str_get(s, i, line) = __loadi(s + 1 + __index(i, __loadi(s), line))
+__str_get(s, i, line) = __sb(s, __index(i, __loadi(s), line))
 
 __str_cat(a, b) = {
     na = __loadi(a)
     nb = __loadi(b)
     s = __str_new(na + nb)
-    for i in 0..na { __storei(s + 1 + i, __loadi(a + 1 + i)) }
-    for i in 0..nb { __storei(s + 1 + na + i, __loadi(b + 1 + i)) }
+    for w in 0..(na + 7) // 8 { __storei(s + 1 + w, __loadi(a + 1 + w)) }
+    if na % 8 == 0 {
+        for w in 0..(nb + 7) // 8 { __storei(s + 1 + na // 8 + w, __loadi(b + 1 + w)) }
+    } else {
+        p = s * 8 + 8 + na
+        for i in 0..nb { __storeb(p + i, __sb(b, i)) }
+    }
     return s
 }
 
@@ -283,10 +292,11 @@ __str_cmp(a, b) = {
     n = na
     if nb < n { n = nb }
     i = 0
+    while i + 8 <= n and __loadi(a + 1 + i // 8) == __loadi(b + 1 + i // 8) { i = i + 8 }   # equal cells
     result = 0
     while i < n and result == 0 {
-        x = __loadi(a + 1 + i)
-        y = __loadi(b + 1 + i)
+        x = __sb(a, i)
+        y = __sb(b, i)
         if x < y { result = -1 }
         if x > y { result = 1 }
         i = i + 1
@@ -310,7 +320,9 @@ __substr(s, a, b, line) = {
         __exit(1)
     }
     r = __str_new(b - a)
-    for i in 0..b - a { __storei(r + 1 + i, __loadi(s + 1 + a + i)) }
+    p = r * 8 + 8
+    q = s * 8 + 8 + a
+    for i in 0..b - a { __storeb(p + i, __loadb(q + i)) }
     return r
 }
 
@@ -323,7 +335,7 @@ __chr(c, line) = {
         __exit(1)
     }
     s = __str_new(1)
-    __storei(s + 1, c)
+    __storei(s + 1, c)                                  # byte 0 of the cell; the others stay 0
     return s
 }
 
@@ -350,7 +362,7 @@ __print_quoted(s) = {
     n = __loadi(s)
     __putc(34)
     for i in 0..n {
-        c = __loadi(s + 1 + i)
+        c = __sb(s, i)
         if c == 34 {
             __write("\\\"")
         } else if c == 92 {
@@ -393,7 +405,7 @@ __write_file(path, s, line) = {
     }
 }
 
-__cl_byte(c, i) = __loadi(c + 1 + i)
+__cl_byte(c, i) = __sb(c, i)
 
 __is_blank(b) = b == 32 or b == 9
 
@@ -548,16 +560,12 @@ __ews(a, s, op, left) = {
 
 # ---------- products and shapes ----------
 
-# (r x k) @ (k x c); vec == 1 stores the result as a vector
+# (r x k) @ (k x c); vec == 1 stores the result as a vector. __mmk computes every element as
+# s = 0.0, then s = s + a[i,t] * b[t,j] for t in order (the interpreter does exactly that; the
+# .exe uses native SIMD code that keeps the same order, so the bits are identical).
 __matmul(a, b, r, k, c, vec) = {
     if vec == 1 { q = __new(1, r * c) } else { q = __new(r, c) }
-    for i in 0..r {
-        for j in 0..c {
-            s = 0.0
-            for t in 0..k { s = s + __load(a + 2 + i * k + t) * __load(b + 2 + t * c + j) }
-            __store(q + 2 + i * c + j, s)
-        }
-    }
+    __mmk(a, b, q, r, k, c)
     return q
 }
 

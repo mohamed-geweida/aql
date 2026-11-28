@@ -260,9 +260,21 @@ gen_expr(g, e) = {
         if e.flag { return "1" }
         return "0"
     }
-    if k == "Str" {                                      # a new string: length, then one byte per cell
+    if k == "Str" {                                      # a new string: length, then 8 bytes per cell
         s = rt(g, "__str_new", [lit(len(e.text))], [T_INT])
-        for i in 0..len(e.text) { emit(g, "storei", op3(g, "i+", s, lit(1 + i)), lit(e.text[i]), "") }
+        w = 0
+        while w < len(e.text) {                         # each cell as one 64-bit number (little-endian)
+            cell = 0
+            last = w + 8
+            if last > len(e.text) { last = len(e.text) }
+            k8 = last - 1
+            while k8 >= w {
+                cell = shl(cell, 8) + e.text[k8]
+                k8 = k8 - 1
+            }
+            emit(g, "storei", op3(g, "i+", s, lit(1 + w // 8)), lit(cell), "")
+            w = w + 8
+        }
         return s
     }
     if k == "Name" { return var(g, e.name) }
@@ -446,12 +458,19 @@ gen_call(g, e) = {
         write_text(g, e.xs[0].text)
         return ""
     }
+    if name == "__mmk" {                                # the matrix-multiply kernel: `call __mmk, 6`
+        vals = empty_strs()                             # (native rt_mmk in the .exe)
+        for i in 0..len(e.xs) { append(vals, gen_expr(g, e.xs[i])) }
+        for i in 0..len(vals) { emit(g, "param", vals[i], "", "") }
+        emit(g, "call", "__mmk", "6", "")
+        return ""
+    }
     if index_of(INTRINSIC_NAMES, name) >= 0 {
         op = intrinsic_op(name)
         vals = empty_strs()
         for i in 0..len(e.xs) { append(vals, gen_expr(g, e.xs[i])) }
         if op == "store" { vals[1] = to_float(g, vals[1], ty(g, e.xs[1])) }
-        if op == "store" or op == "storei" {
+        if op == "store" or op == "storei" or op == "storeb" {
             emit(g, op, vals[0], vals[1], "")
             return ""
         }
@@ -811,10 +830,10 @@ instr_text(ins) = {
     }
     if op == "cmdline" { return r + " = cmdline()" }
     if op == "writef" { return r + " = writef(" + a1 + ", " + a2 + ")" }
-    if op == "ftoi" or op == "sqrt" or op == "alloc" or op == "load" or op == "loadi" or op == "readf" {
+    if op == "ftoi" or op == "sqrt" or op == "alloc" or op == "load" or op == "loadi" or op == "loadb" or op == "readf" {
         return r + " = " + op + "(" + a1 + ")"
     }
-    if op == "store" or op == "storei" { return op + "(" + a1 + ", " + a2 + ")" }
+    if op == "store" or op == "storei" or op == "storeb" { return op + "(" + a1 + ", " + a2 + ")" }
     if op == "putc" or op == "exit" { return op + "(" + a1 + ")" }
     if op == "label" { return r + ":" }
     if op == "goto" { return "goto " + r }

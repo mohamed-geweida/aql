@@ -191,11 +191,13 @@ def main() -> None:
               "Phase 4 code generator (every value in memory); \"linear scan\" keeps the busiest values in",
               "the five callee-saved registers. \"Aql speed-up\" compares the linear-scan .exe with Python."]
     if mm[3] is not None:
-        lines += [f"NumPy is a different story. Its whole process takes {mm[3]:.3f} s, but most of that is starting",
-                  f"Python, importing NumPy and converting the input lists; the {REPS} multiplications themselves take",
-                  f"only {mm[4]:.3f} s, about {mm[1] / mm[4]:.0f}x less than Aql's whole run. NumPy calls an optimized BLAS",
-                  "library (SIMD instructions, cache blocking, several threads); Aql's `@` is a simple triple loop",
-                  "written in Aql, with every value kept in memory. For large matrices NumPy wins clearly."]
+        lines += [f"NumPy: its whole process takes {mm[3]:.3f} s, mostly starting Python, importing NumPy and",
+                  f"converting the input lists; the {REPS} multiplications themselves take {mm[4]:.3f} s. Aql's `@`",
+                  "runs a native kernel (Phase 9a): AVX on 4 x 8 blocks, threads for big products, and every",
+                  "element summed in the same order as the interpreter, so results stay bit-identical (no FMA).",
+                  "At this size the two kernels are about equally fast and Aql's whole run is much shorter. On",
+                  "large matrices NumPy's BLAS (FMA, cache blocking) is still up to about 2x faster; `-Ofast`",
+                  "(fused multiply-add, not bit-exact) closes part of that gap."]
     text = "\n".join(lines) + "\n"
     write(os.path.join(ROOT, "report", "benchmark.md"), text)
     print(text)

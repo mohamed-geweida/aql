@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import subprocess
 
-from .arith import BINARY, UNARY
+from .arith import BINARY, UNARY, wrap
 from .ir import TacProgram
 
 HEAP_CELLS = 4 * 1024 * 1024 * 1024 // 8    # SPEC §7a: 4 GB heap of 8-byte cells (the .exe commits it in chunks)
@@ -48,8 +48,27 @@ def check_operands(op: str, a1: object, a2: object, fn_name: str) -> None:
 
 
 def heap_bytes(heap: list, s: int) -> bytes:
-    """An Aql string (s+0 length, then one byte per cell) as Python bytes."""
-    return bytes(heap[s + 1:s + 1 + heap[s]])
+    """An Aql string (s+0 length, then 8 bytes per cell, little-endian) as Python bytes."""
+    n = heap[s]
+    cells = heap[s + 1:s + 1 + (n + 7) // 8]
+    return b"".join(int(c).to_bytes(8, "little", signed=True) for c in cells)[:n]
+
+
+def string_cells(data: bytes) -> list[int]:
+    """The heap cells of a new string: its length, then 8 bytes per cell."""
+    return [len(data)] + [int.from_bytes(data[w:w + 8].ljust(8, b"\0"), "little", signed=True)
+                          for w in range(0, len(data), 8)]
+
+
+def matmul_kernel(heap: list, a: int, b: int, q: int, r: int, k: int, c: int) -> None:
+    """`call __mmk`: q[r,c] = a[r,k] @ b[k,c], each element summed in t order from 0.0, exactly like
+    the triple loop it replaces (the .exe's rt_mmk computes the same bits)."""
+    for i in range(r):
+        for j in range(c):
+            s = 0.0
+            for t in range(k):
+                s = s + float(heap[a + 2 + i * k + t]) * float(heap[b + 2 + t * c + j])
+            heap[q + 2 + i * c + j] = s
 
 
 def run(prog: TacProgram, check_types: bool = False, argv: list[str] | None = None,
@@ -101,6 +120,12 @@ def run(prog: TacProgram, check_types: bool = False, argv: list[str] | None = No
             f.vars[ins.res] = float(heap[a1])
         elif op == "loadi":
             f.vars[ins.res] = int(heap[a1])
+        elif op == "loadb":                               # one byte; byte address = cell * 8 + offset
+            f.vars[ins.res] = (int(heap[a1 >> 3]) >> (8 * (a1 & 7))) & 255
+        elif op == "storeb":
+            shift = 8 * (a1 & 7)
+            cell = int(heap[a1 >> 3]) & ~(255 << shift) | (a2 & 255) << shift
+            heap[a1 >> 3] = wrap(cell)
         elif op == "store":
             heap[a1] = float(a2)
         elif op == "storei":
@@ -109,6 +134,10 @@ def run(prog: TacProgram, check_types: bool = False, argv: list[str] | None = No
             f.vars[ins.res] = UNARY[op](a1)
         elif op == "param":
             params.append(a1)
+        elif op == "call" and ins.a1 == "__mmk":
+            args = params[len(params) - 6:]
+            del params[len(params) - 6:]
+            matmul_kernel(heap, *args)
         elif op == "call":
             if len(frames) > MAX_DEPTH:              # main + MAX_DEPTH calls already active
                 out += b"runtime error: stack overflow\n"
@@ -145,13 +174,12 @@ def run(prog: TacProgram, check_types: bool = False, argv: list[str] | None = No
                     data = None
             if data is None:
                 f.vars[ins.res] = -1
-            elif len(heap) + len(data) + 1 > HEAP_CELLS:
+            elif len(heap) + 1 + (len(data) + 7) // 8 > HEAP_CELLS:
                 out += b"runtime error: out of memory\n"
                 return bytes(out), 1
             else:
                 f.vars[ins.res] = len(heap)
-                heap.append(len(data))
-                heap.extend(data)
+                heap.extend(string_cells(data))
         elif op == "writef":
             try:
                 with open(heap_bytes(heap, a1).decode("utf-8", "replace"), "wb") as fh:

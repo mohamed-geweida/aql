@@ -10,7 +10,7 @@ record XLine(off, n, text)                              # one line of the --asm 
 record XAsm(code, labels, fix_pos, fix_names, rel_pos, rel_names, listing)
 record XMem(base, disp, index, scale, symbol)           # [base + index*scale + disp] or [rip + symbol]
 record XFn(cg, fn, prefix, regs, saved, slots, n_slots, frame, pending)
-record XCg(tg, a, n_labels, main_slots, fn_ids, max_frame)
+record XCg(tg, a, n_labels, main_slots, fn_ids, max_frame, fast)
 
 RAX = 0
 RCX = 1
@@ -45,18 +45,19 @@ BUF_SIZE = 4096
 PATH_MAX = 512
 IOBUF = 65536
 CHUNK = 2097152
-DATA_NAMES = ["stdout", "heap_next", "depth", "buf_len", "exit_code", "written", "committed", "got", "buf", "pathbuf", "iobuf"]
-DATA_SIZE = 70208                                       # 64 + BUF_SIZE + PATH_MAX + IOBUF
+DATA_NAMES = ["stdout", "heap_next", "depth", "buf_len", "exit_code", "written", "committed", "got", "cpu", "buf", "pathbuf", "iobuf"]
+DATA_SIZE = 70216                                       # 72 + BUF_SIZE + PATH_MAX + IOBUF
 MSG_NAMES = ["msg_oom", "msg_overflow"]
-IMPORTS = ["GetStdHandle", "WriteFile", "ExitProcess", "VirtualAlloc", "CreateFileA", "ReadFile", "CloseHandle", "GetCommandLineA"]
+IMPORTS = ["GetStdHandle", "WriteFile", "ExitProcess", "VirtualAlloc", "CreateFileA", "ReadFile", "CloseHandle", "GetCommandLineA",
+           "CreateThread", "WaitForSingleObject"]
 IMAGE_BASE = 5368709120                                 # 0x140000000
 SECTION_ALIGN = 4096
 
 data_offset(k) = {                                      # offsets of the .data variables, like DATA
-    if k < 8 { return 8 * k }
-    if k == 8 { return 64 }
-    if k == 9 { return 64 + BUF_SIZE }
-    return 64 + BUF_SIZE + PATH_MAX
+    if k < 9 { return 8 * k }
+    if k == 9 { return 72 }
+    if k == 10 { return 72 + BUF_SIZE }
+    return 72 + BUF_SIZE + PATH_MAX
 }
 
 message(k) = {
@@ -194,33 +195,11 @@ x_rm_mem(a, prefix, opcode, reg, m, w, text) = {
         append(rn, m.symbol)
         return 0
     }
-    if m.index < 0 {
-        rex(xs, w, reg, 0, m.base)
-        put_opcode(xs, opcode)
-        if band(m.base, 7) == 4 {                       # rsp/r12 need a SIB byte
-            append(xs, 128 + 8 * band(reg, 7) + 4)
-            append(xs, 36)
-        } else {
-            append(xs, 128 + 8 * band(reg, 7) + band(m.base, 7))
-        }
-        le_bytes(xs, m.disp, 4)
-    } else {
-        bits = 0
-        if m.scale == 2 { bits = 1 }
-        if m.scale == 4 { bits = 2 }
-        if m.scale == 8 { bits = 3 }
-        sib = 64 * bits + 8 * band(m.index, 7) + band(m.base, 7)
-        rex(xs, w, reg, m.index, m.base)
-        put_opcode(xs, opcode)
-        if m.disp == 0 and band(m.base, 7) != 5 {
-            append(xs, 8 * band(reg, 7) + 4)
-            append(xs, sib)
-        } else {
-            append(xs, 128 + 8 * band(reg, 7) + 4)
-            append(xs, sib)
-            le_bytes(xs, m.disp, 4)
-        }
-    }
+    ix = m.index
+    if ix < 0 { ix = 0 }
+    rex(xs, w, reg, ix, m.base)
+    put_opcode(xs, opcode)
+    z = x_modrm_mem(xs, reg, m)
     x_emit(a, xs, text)
     return 0
 }
@@ -342,6 +321,123 @@ x_sse(a, op, x, y) = {
 x_cvtsi2sd(a, x, r) = x_rm_reg(a, hx("F2"), hx("0F2A"), x, r, true, "cvtsi2sd xmm" + str(x) + ", " + reg_name(r), 0, 0)
 x_cvttsd2si(a, r, x) = x_rm_reg(a, hx("F2"), hx("0F2C"), r, x, true, "cvttsd2si " + reg_name(r) + ", xmm" + str(x), 0, 0)
 x_ucomisd(a, x, y) = x_rm_reg(a, hx("66"), hx("0F2E"), x, y, false, "ucomisd xmm" + str(x) + ", xmm" + str(y), 0, 0)
+# ---- loads/stores of one double, packed doubles (SSE2: xmm, 2 lanes; AVX: ymm, 4 lanes) ----
+
+PD_NAMES = ["addpd", "mulpd", "xorpd", "unpcklpd", "movapd"]
+PD_OPCODES = ["0F58", "0F59", "0F57", "0F14", "0F28"]
+
+x_movsd_load(a, x, m) = x_rm_mem(a, hx("F2"), hx("0F10"), x, m, false, "movsd xmm" + str(x) + ", " + mem_text(m))
+x_movsd_store(a, m, x) = x_rm_mem(a, hx("F2"), hx("0F11"), x, m, false, "movsd " + mem_text(m) + ", xmm" + str(x))
+
+x_pd(a, op, x, y) = {
+    k = index_of(PD_NAMES, op)
+    return x_rm_reg(a, hx("66"), hx(PD_OPCODES[k]), x, y, false, op + " xmm" + str(x) + ", xmm" + str(y), 0, 0)
+}
+
+x_movupd_load(a, x, m) = x_rm_mem(a, hx("66"), hx("0F10"), x, m, false, "movupd xmm" + str(x) + ", " + mem_text(m))
+x_movupd_store(a, m, x) = x_rm_mem(a, hx("66"), hx("0F11"), x, m, false, "movupd " + mem_text(m) + ", xmm" + str(x))
+
+x_bytes(a, text, asm_text) = {                          # fixed bytes, written as hex: "0F A2"
+    xs = no_limbs()
+    for i in 0..(len(text) + 1) // 3 { append(xs, hx(substr(text, 3 * i, 3 * i + 2))) }
+    x_emit(a, xs, asm_text)
+    return 0
+}
+
+x_cpuid(a) = x_bytes(a, "0F A2", "cpuid")
+x_xgetbv(a) = x_bytes(a, "0F 01 D0", "xgetbv")
+x_vzeroupper(a) = x_bytes(a, "C5 F8 77", "vzeroupper")
+
+# ModRM (+ SIB + disp32) of a [base + index*scale + disp] operand
+x_modrm_mem(xs, reg, m) = {
+    if m.index < 0 {
+        if band(m.base, 7) == 4 {                       # rsp/r12 need a SIB byte
+            append(xs, 128 + 8 * band(reg, 7) + 4)
+            append(xs, 36)
+        } else {
+            append(xs, 128 + 8 * band(reg, 7) + band(m.base, 7))
+        }
+        le_bytes(xs, m.disp, 4)
+        return 0
+    }
+    bits = 0
+    if m.scale == 2 { bits = 1 }
+    if m.scale == 4 { bits = 2 }
+    if m.scale == 8 { bits = 3 }
+    sib = 64 * bits + 8 * band(m.index, 7) + band(m.base, 7)
+    if m.disp == 0 and band(m.base, 7) != 5 {
+        append(xs, 8 * band(reg, 7) + 4)
+        append(xs, sib)
+    } else {
+        append(xs, 128 + 8 * band(reg, 7) + 4)
+        append(xs, sib)
+        le_bytes(xs, m.disp, 4)
+    }
+    return 0
+}
+
+# a 256-bit VEX instruction with the 66 prefix (pp = 01, L = 1); the operand is register r when
+# r >= 0, else memory m. The 2-byte form (C5) when it can be: map 0F, W = 0, no high index/base.
+x_vex(a, mmmmm, w, opcode, reg, vvvv, r, m, text) = {
+    high_index = 0
+    high_base = 0
+    if r >= 0 {
+        high_base = shr(r, 3)
+    } else {
+        if m.index >= 0 { high_index = shr(m.index, 3) }
+        high_base = shr(m.base, 3)
+    }
+    high_reg = shr(reg, 3)
+    xs = no_limbs()
+    if mmmmm == 1 and w == 0 and high_index == 0 and high_base == 0 {
+        append(xs, hx("C5"))
+        append(xs, 128 * (1 - high_reg) + 8 * (15 - vvvv) + 5)
+    } else {
+        append(xs, hx("C4"))
+        append(xs, 128 * (1 - high_reg) + 64 * (1 - high_index) + 32 * (1 - high_base) + mmmmm)
+        append(xs, 128 * w + 8 * (15 - vvvv) + 5)
+    }
+    append(xs, opcode)
+    if r >= 0 {
+        append(xs, 192 + 8 * band(reg, 7) + band(r, 7))
+    } else {
+        z = x_modrm_mem(xs, reg, m)
+    }
+    x_emit(a, xs, text)
+    return 0
+}
+
+NO_MEM = XMem(-1, 0, -1, 1, "")
+
+# d = s1 (op) s2 on ymm registers (vfmadd231pd: d = d + s1 * s2)
+x_vop(a, op, d, s1, s2) = {
+    text = op + " ymm" + str(d) + ", ymm" + str(s1) + ", ymm" + str(s2)
+    if op == "vfmadd231pd" { return x_vex(a, 2, 1, hx("B8"), d, s1, s2, NO_MEM, text) }
+    opcode = hx("58")
+    if op == "vmulpd" { opcode = hx("59") }
+    if op == "vxorpd" { opcode = hx("57") }
+    return x_vex(a, 1, 0, opcode, d, s1, s2, NO_MEM, text)
+}
+
+x_vload(a, y, m) = x_vex(a, 1, 0, hx("10"), y, 0, -1, m, "vmovupd ymm" + str(y) + ", " + mem_text(m))
+x_vstore(a, m, y) = x_vex(a, 1, 0, hx("11"), y, 0, -1, m, "vmovupd " + mem_text(m) + ", ymm" + str(y))
+x_vbroadcast(a, y, m) = x_vex(a, 2, 0, hx("19"), y, 0, -1, m, "vbroadcastsd ymm" + str(y) + ", " + mem_text(m))
+
+# d = the address of a label in this code ([rip + rel32], patched by x_finish)
+x_lea_label(a, d, target) = {
+    xs = no_limbs()
+    rex(xs, true, d, 0, 0)
+    append(xs, hx("8D"))
+    append(xs, 8 * band(d, 7) + 5)
+    le_bytes(xs, 0, 4)
+    x_emit(a, xs, "lea " + reg_name(d) + ", [rip+" + target + "]")
+    fp = a.fix_pos
+    fnames = a.fix_names
+    append(fp, len(a.code) - 4)
+    append(fnames, target)
+    return 0
+}
+
 
 # ready-made pieces for the listing (the heap never frees, so each line is built in few steps)
 listing_tables(spaced) = {
@@ -900,6 +996,14 @@ xf_instr(g, ins) = {
         xf_load(g, RAX, ins.a1)
         x_mov_rm(a, RAX, mem_x(R15, 0, RAX, 8))
         xf_store(g, ins.res, RAX)
+    } else if op == "loadb" {                           # one byte at byte address a1 (packed strings)
+        xf_load(g, RAX, ins.a1)
+        x_movzx8_m(a, RAX, mem_x(R15, 0, RAX, 1))
+        xf_store(g, ins.res, RAX)
+    } else if op == "storeb" {
+        xf_load(g, RAX, ins.a1)
+        xf_load(g, RCX, ins.a2)
+        x_store8(a, mem_x(R15, 0, RAX, 1), RCX)
     } else if op == "store" or op == "storei" {
         xf_load(g, RAX, ins.a1)
         xf_load(g, RCX, ins.a2)
@@ -1020,9 +1124,24 @@ xf_floor_divide(g, ins) = {
 
 xf_call(g, ins) = {
     a = g.cg.a
+    pending = g.pending
+    if ins.a1 == "__mmk" {                              # the matrix-multiply kernel: native rt_mmk
+        args6 = empty_strs()
+        for i in len(pending) - 6..len(pending) { append(args6, pending[i]) }
+        for i in 0..6 { z = pop(pending) }
+        for i in 0..6 {
+            if i < 4 {
+                xf_load(g, arg_reg(i), args6[i])
+            } else {
+                xf_load(g, RAX, args6[i])
+                x_mov_mr(a, mem(RSP, 32 + 8 * (i - 4)), RAX)
+            }
+        }
+        x_call(a, "rt_mmk")
+        return 0
+    }
     callee = g.cg.tg.fns[map_at(g.cg.fn_ids, ins.a1)]
     n = int_of(ins.a2)
-    pending = g.pending
     first = len(pending) - n
     vals = empty_strs()
     for i in first..len(pending) { append(vals, pending[i]) }
@@ -1047,14 +1166,15 @@ xf_call(g, ins) = {
         if callee.ret_kind == "f" { x_movq_from_xmm(a, RAX, 0) }
         xf_store(g, ins.res, RAX)
     }
+    return 0
 }
 
 # the whole program: start-up code, support routines, every function; then labels are patched
-x64_generate(tg) = {
+x64_generate(tg, fast) = {
     a = new_asm()
     fn_ids = new_counter(len(tg.fns))
     for i in 0..len(tg.fns) { z = map_put(fn_ids, tg.fns[i].name, i) }
-    cg = XCg(tg, a, 0, new_counter(16), fn_ids, 0)
+    cg = XCg(tg, a, 0, new_counter(16), fn_ids, 0, fast)
     startup(cg)
     support_routines(cg)
     # globals that functions read (as @name) must stay in main's stack slots
@@ -1104,6 +1224,7 @@ startup(cg) = {
     x_mov_rr(a, R15, RAX)
     x_mov_imm(a, RAX, HEAP_START)
     x_mov_mr(a, rip("heap_next"), RAX)
+    detect_cpu(cg)
     x_call(a, "fn:main")
     x_mov_imm(a, RCX, 0)
     x_call(a, "rt_exit")
@@ -1164,6 +1285,450 @@ support_routines(cg) = {
     x_jcc(a, "ne", "rt_fatal_loop")
     x_mov_imm(a, RCX, 1)
     x_call(a, "rt_exit")
+    matmul_kernel(cg)
+}
+
+# ---------- the matrix-multiply kernel (Phase 9a; like CodeGen.matmul_kernel) ----------
+# rt_mmk(a, b, q, r, k, c): q[r,c] = a[r,k] @ b[k,c]. Exact: every element is s = 0.0, then
+# s = s + a[i,t] * b[t,j] in t order, like the interpreter. Speed: blocks of 4 rows x 8 columns
+# (AVX) or 4 x 4 (SSE2) at once, block rows shared out to up to MMK_THREADS threads for big
+# products, leftover rows and columns one element at a time. -Ofast: fused multiply-add blocks.
+
+CPU_AVX = 1
+CPU_FMA = 2
+MMK_A = -56                                             # rt_mmk's locals (rbp-relative)
+MMK_B = -64
+MMK_C = -72
+MMK_R = -80
+MMK_K = -88
+MMK_COLS = -96
+MMK_R4 = -104
+MMK_CW = -112
+MMK_T = -120
+MMK_THREADS = 8
+MMK_MIN_WORK = 2000000
+MMK_BLOCKS = 48                                         # rsp-relative: one 8-slot block per thread
+MMK_HANDLES = 560
+MMK_FRAME = 720
+PART_A = -56                                            # rt_mmk_part's locals (rbp-relative)
+PART_B = -64
+PART_C = -72
+PART_K = -80
+PART_COLS = -88
+PART_CW = -96
+PART_I = -104
+PART_I1 = -112
+PART_J = -120
+PART_XMM = -224
+
+# the local behind slot k of a parameter block: a, b, q, k, c, cw (rt_mmk) [, first row, end row]
+mmk_slot(k) = {
+    if k == 0 { return MMK_A }
+    if k == 1 { return MMK_B }
+    if k == 2 { return MMK_C }
+    if k == 3 { return MMK_K }
+    if k == 4 { return MMK_COLS }
+    return MMK_CW
+}
+
+part_slot(k) = {
+    if k == 0 { return PART_A }
+    if k == 1 { return PART_B }
+    if k == 2 { return PART_C }
+    if k == 3 { return PART_K }
+    if k == 4 { return PART_COLS }
+    if k == 5 { return PART_CW }
+    if k == 6 { return PART_I }
+    return PART_I1
+}
+
+times8(a, r) = {                                        # r = r * 8
+    for i in 0..3 { x_alu(a, "add", r, r) }
+}
+
+times64(a, r) = {
+    for i in 0..6 { x_alu(a, "add", r, r) }
+}
+
+push_saved(a) = {                                       # rbx rsi rdi r12 r13 r14
+    x_push(a, RBX)
+    x_push(a, RSI)
+    x_push(a, RDI)
+    x_push(a, R12)
+    x_push(a, R13)
+    x_push(a, R14)
+}
+
+pop_saved(a) = {
+    x_pop(a, R14)
+    x_pop(a, R13)
+    x_pop(a, R12)
+    x_pop(a, RDI)
+    x_pop(a, RSI)
+    x_pop(a, RBX)
+}
+
+# cpu = AVX (1) if the CPU has AVX and the OS saves ymm registers, + FMA (2) if it has FMA3
+detect_cpu(cg) = {
+    a = cg.a
+    x_mov_imm(a, RAX, 1)
+    x_mov_imm(a, RCX, 0)
+    x_cpuid(a)
+    x_mov_rr(a, R8, RCX)
+    x_mov_rr(a, R9, R8)
+    x_alu_imm(a, "and", R9, hx("18000000"))
+    x_alu_imm(a, "cmp", R9, hx("18000000"))
+    x_jcc(a, "ne", "cpu_done")
+    x_mov_imm(a, RCX, 0)
+    x_xgetbv(a)
+    x_alu_imm(a, "and", RAX, 6)
+    x_alu_imm(a, "cmp", RAX, 6)
+    x_jcc(a, "ne", "cpu_done")
+    x_mov_imm(a, R10, CPU_AVX)
+    x_alu_imm(a, "and", R8, hx("1000"))
+    x_jcc(a, "e", "cpu_store")
+    x_mov_imm(a, R10, CPU_AVX + CPU_FMA)
+    x_label(a, "cpu_store")
+    x_mov_mr(a, rip("cpu"), R10)
+    x_label(a, "cpu_done")
+}
+
+matmul_kernel(cg) = {
+    a = cg.a
+    x_label(a, "rt_mmk")
+    x_push(a, RBP)
+    x_mov_rr(a, RBP, RSP)
+    push_saved(a)
+    x_alu_imm(a, "sub", RSP, MMK_FRAME)
+    x_lea(a, RAX, mem_x(R15, 16, RCX, 8))               # cell address -> byte address
+    x_mov_mr(a, mem(RBP, MMK_A), RAX)
+    x_lea(a, RAX, mem_x(R15, 16, RDX, 8))
+    x_mov_mr(a, mem(RBP, MMK_B), RAX)
+    x_lea(a, RAX, mem_x(R15, 16, R8, 8))
+    x_mov_mr(a, mem(RBP, MMK_C), RAX)
+    x_mov_mr(a, mem(RBP, MMK_R), R9)
+    x_mov_rm(a, RAX, mem(RBP, 48))
+    x_mov_mr(a, mem(RBP, MMK_K), RAX)
+    x_mov_rm(a, RAX, mem(RBP, 56))
+    x_mov_mr(a, mem(RBP, MMK_COLS), RAX)
+    x_mov_rm(a, RAX, mem(RBP, MMK_R))
+    x_alu_imm(a, "and", RAX, -4)
+    x_mov_mr(a, mem(RBP, MMK_R4), RAX)                  # rows done in blocks of 4
+    x_mov_rm(a, RAX, mem(RBP, MMK_COLS))                # columns done in blocks: 8 (AVX) or 4 (SSE2)
+    x_mov_rm(a, RCX, rip("cpu"))
+    x_alu_imm(a, "and", RCX, CPU_AVX)
+    x_jcc(a, "e", "rt_mmk_cw4")
+    x_alu_imm(a, "and", RAX, -8)
+    x_jmp(a, "rt_mmk_cw")
+    x_label(a, "rt_mmk_cw4")
+    x_alu_imm(a, "and", RAX, -4)
+    x_label(a, "rt_mmk_cw")
+    x_mov_mr(a, mem(RBP, MMK_CW), RAX)
+    # threads: 1, or up to MMK_THREADS when r*k*c is big and there are at least 2 row blocks
+    x_mov_imm(a, RBX, 1)
+    x_mov_rm(a, RAX, mem(RBP, MMK_R))
+    x_mov_rm(a, RCX, mem(RBP, MMK_K))
+    x_imul(a, RAX, RCX)
+    x_mov_rm(a, RCX, mem(RBP, MMK_COLS))
+    x_imul(a, RAX, RCX)
+    x_alu_imm(a, "cmp", RAX, MMK_MIN_WORK)
+    x_jcc(a, "l", "rt_mmk_split")
+    x_mov_rm(a, RAX, mem(RBP, MMK_R4))                  # rbx = number of row blocks
+    x_mov_imm(a, RCX, 4)
+    x_cqo(a)
+    x_idiv(a, RCX)
+    x_mov_rr(a, RBX, RAX)
+    x_alu_imm(a, "cmp", RBX, MMK_THREADS)
+    x_jcc(a, "le", "rt_mmk_split")
+    x_mov_imm(a, RBX, MMK_THREADS)
+    x_label(a, "rt_mmk_split")
+    x_alu_imm(a, "cmp", RBX, 1)
+    x_jcc(a, "ge", "rt_mmk_split_ok")
+    x_mov_imm(a, RBX, 1)
+    x_label(a, "rt_mmk_split_ok")
+    x_mov_mr(a, mem(RBP, MMK_T), RBX)
+    # rows per thread = ceil(row blocks / threads) * 4
+    x_mov_rm(a, RAX, mem(RBP, MMK_R4))
+    x_mov_imm(a, RCX, 4)
+    x_cqo(a)
+    x_idiv(a, RCX)
+    x_alu(a, "add", RAX, RBX)
+    x_alu_imm(a, "sub", RAX, 1)
+    x_cqo(a)
+    x_idiv(a, RBX)
+    x_alu(a, "add", RAX, RAX)
+    x_alu(a, "add", RAX, RAX)
+    x_mov_rr(a, R14, RAX)                               # r14 = rows per thread
+    # fill one parameter block per thread: a, b, q, k, c, cw, first row, end row
+    x_mov_imm(a, RSI, 0)
+    x_mov_imm(a, RDI, 0)
+    x_label(a, "rt_mmk_fill")
+    x_alu(a, "cmp", RSI, RBX)
+    x_jcc(a, "ge", "rt_mmk_filled")
+    x_mov_rr(a, RDX, RSI)
+    times64(a, RDX)
+    x_lea(a, R8, mem_x(RSP, MMK_BLOCKS, RDX, 1))
+    for slot in 0..6 {
+        x_mov_rm(a, RAX, mem(RBP, mmk_slot(slot)))
+        x_mov_mr(a, mem(R8, 8 * slot), RAX)
+    }
+    x_mov_mr(a, mem(R8, 48), RDI)
+    x_alu(a, "add", RDI, R14)
+    x_mov_rm(a, RAX, mem(RBP, MMK_R4))
+    x_alu(a, "cmp", RDI, RAX)
+    x_jcc(a, "le", "rt_mmk_end_ok")
+    x_mov_rr(a, RDI, RAX)
+    x_label(a, "rt_mmk_end_ok")
+    x_mov_mr(a, mem(R8, 56), RDI)
+    x_alu_imm(a, "add", RSI, 1)
+    x_jmp(a, "rt_mmk_fill")
+    x_label(a, "rt_mmk_filled")
+    # start threads 1..T-1 (CreateThread(NULL, 0, rt_mmk_part, &block, 0, NULL)); run block 0 here
+    x_mov_imm(a, RSI, 1)
+    x_label(a, "rt_mmk_start")
+    x_alu(a, "cmp", RSI, RBX)
+    x_jcc(a, "ge", "rt_mmk_started")
+    x_mov_rr(a, RDX, RSI)
+    times64(a, RDX)
+    x_lea(a, R9, mem_x(RSP, MMK_BLOCKS, RDX, 1))
+    x_mov_imm(a, RCX, 0)
+    x_mov_imm(a, RDX, 0)
+    z = x_lea_label(a, R8, "rt_mmk_part")
+    x_mov_imm(a, RAX, 0)
+    x_mov_mr(a, mem(RSP, 32), RAX)
+    x_mov_mr(a, mem(RSP, 40), RAX)
+    x_call_mem(a, rip("CreateThread"))
+    x_mov_mr(a, mem_x(RSP, MMK_HANDLES, RSI, 8), RAX)
+    x_test(a, RAX, RAX)
+    x_jcc(a, "ne", "rt_mmk_next_start")
+    x_mov_rr(a, RDX, RSI)                               # no thread: do that part here
+    times64(a, RDX)
+    x_lea(a, RCX, mem_x(RSP, MMK_BLOCKS, RDX, 1))
+    x_call(a, "rt_mmk_part")
+    x_label(a, "rt_mmk_next_start")
+    x_alu_imm(a, "add", RSI, 1)
+    x_jmp(a, "rt_mmk_start")
+    x_label(a, "rt_mmk_started")
+    x_lea(a, RCX, mem(RSP, MMK_BLOCKS))
+    x_call(a, "rt_mmk_part")
+    x_mov_imm(a, RSI, 1)                                # wait for the others, close their handles
+    x_label(a, "rt_mmk_wait")
+    x_alu(a, "cmp", RSI, RBX)
+    x_jcc(a, "ge", "rt_mmk_rest")
+    x_mov_rm(a, RCX, mem_x(RSP, MMK_HANDLES, RSI, 8))
+    x_test(a, RCX, RCX)
+    x_jcc(a, "e", "rt_mmk_next_wait")
+    x_mov_imm(a, RDX, -1)                               # INFINITE
+    x_call_mem(a, rip("WaitForSingleObject"))
+    x_mov_rm(a, RCX, mem_x(RSP, MMK_HANDLES, RSI, 8))
+    x_call_mem(a, rip("CloseHandle"))
+    x_label(a, "rt_mmk_next_wait")
+    x_alu_imm(a, "add", RSI, 1)
+    x_jmp(a, "rt_mmk_wait")
+    x_label(a, "rt_mmk_rest")                           # columns cw..c of the block rows, then rows r4..r
+    x_mov_rm(a, R12, mem(RBP, MMK_K))                   # r12 = k*8, r11 = c*8 (for rt_mmk_rect)
+    times8(a, R12)
+    x_mov_rm(a, R11, mem(RBP, MMK_COLS))
+    times8(a, R11)
+    x_mov_imm(a, R8, 0)
+    x_mov_rm(a, R9, mem(RBP, MMK_R4))
+    x_mov_rm(a, R10, mem(RBP, MMK_CW))
+    x_call(a, "rt_mmk_rect")
+    x_mov_rm(a, R8, mem(RBP, MMK_R4))
+    x_mov_rm(a, R9, mem(RBP, MMK_R))
+    x_mov_imm(a, R10, 0)
+    x_call(a, "rt_mmk_rect")
+    x_alu_imm(a, "add", RSP, MMK_FRAME)
+    pop_saved(a)
+    x_pop(a, RBP)
+    x_ret(a)
+
+    # rt_mmk_rect: rows r8..r9, columns r10..c, one element at a time (uses rt_mmk's frame)
+    x_label(a, "rt_mmk_rect")
+    x_label(a, "rt_mmk_rect_i")
+    x_alu(a, "cmp", R8, R9)
+    x_jcc(a, "ge", "rt_mmk_rect_done")
+    x_mov_rr(a, R14, R10)
+    x_label(a, "rt_mmk_rect_j")
+    x_mov_rm(a, RAX, mem(RBP, MMK_COLS))
+    x_alu(a, "cmp", R14, RAX)
+    x_jcc(a, "ge", "rt_mmk_rect_next")
+    x_mov_rr(a, RSI, R8)
+    x_imul(a, RSI, R12)
+    x_mov_rm(a, RAX, mem(RBP, MMK_A))
+    x_alu(a, "add", RSI, RAX)                           # rsi = &a[i, 0]
+    x_mov_rm(a, RAX, mem(RBP, MMK_B))
+    x_lea(a, RDI, mem_x(RAX, 0, R14, 8))                # rdi = &b[0, j]
+    z = x_pd(a, "xorpd", 0, 0)                          # s = 0.0
+    x_mov_rm(a, RCX, mem(RBP, MMK_K))
+    x_test(a, RCX, RCX)
+    x_jcc(a, "e", "rt_mmk_rect_store")
+    x_label(a, "rt_mmk_rect_t")
+    x_movsd_load(a, 1, mem(RSI, 0))
+    x_movsd_load(a, 2, mem(RDI, 0))
+    x_sse(a, "mulsd", 1, 2)
+    x_sse(a, "addsd", 0, 1)
+    x_alu_imm(a, "add", RSI, 8)
+    x_alu(a, "add", RDI, R11)
+    x_alu_imm(a, "sub", RCX, 1)
+    x_jcc(a, "ne", "rt_mmk_rect_t")
+    x_label(a, "rt_mmk_rect_store")
+    x_mov_rr(a, RDX, R8)
+    x_imul(a, RDX, R11)
+    x_mov_rm(a, RAX, mem(RBP, MMK_C))
+    x_alu(a, "add", RDX, RAX)
+    x_lea(a, RDX, mem_x(RDX, 0, R14, 8))
+    x_movsd_store(a, mem(RDX, 0), 0)
+    x_alu_imm(a, "add", R14, 1)
+    x_jmp(a, "rt_mmk_rect_j")
+    x_label(a, "rt_mmk_rect_next")
+    x_alu_imm(a, "add", R8, 1)
+    x_jmp(a, "rt_mmk_rect_i")
+    x_label(a, "rt_mmk_rect_done")
+    x_ret(a)
+
+    # rt_mmk_part(block): the 4-row blocks of rows block[6]..block[7] (also a thread's start)
+    x_label(a, "rt_mmk_part")
+    x_push(a, RBP)
+    x_mov_rr(a, RBP, RSP)
+    push_saved(a)
+    x_alu_imm(a, "sub", RSP, -PART_XMM - 48)
+    for i in 0..6 { x_movupd_store(a, mem(RBP, PART_XMM + 16 * i), 6 + i) }   # xmm6..xmm11 are callee-saved
+    for slot in 0..8 {
+        x_mov_rm(a, RAX, mem(RCX, 8 * slot))
+        x_mov_mr(a, mem(RBP, part_slot(slot)), RAX)
+    }
+    x_mov_rm(a, R12, mem(RBP, PART_K))                  # r12 = k*8: one row of a, in bytes
+    times8(a, R12)
+    x_lea(a, R13, mem_x(R12, 0, R12, 2))                # r13 = 3 rows of a
+    x_mov_rm(a, R11, mem(RBP, PART_COLS))               # r11 = c*8: one row of b and q
+    times8(a, R11)
+    x_mov_rm(a, RAX, rip("cpu"))
+    x_alu_imm(a, "and", RAX, CPU_AVX)
+    x_jcc(a, "e", "rt_mmk_sse")
+    if cg.fast {                                        # -Ofast: fused multiply-add when the CPU has it
+        x_mov_rm(a, RAX, rip("cpu"))
+        x_alu_imm(a, "and", RAX, CPU_FMA)
+        x_jcc(a, "e", "rt_mmk_avx")
+        mmk_blocks(a, "fma", 8)
+        z = x_vzeroupper(a)
+        x_jmp(a, "rt_mmk_part_done")
+        x_label(a, "rt_mmk_avx")
+    }
+    mmk_blocks(a, "avx", 8)
+    z = x_vzeroupper(a)
+    x_jmp(a, "rt_mmk_part_done")
+    x_label(a, "rt_mmk_sse")
+    mmk_blocks(a, "sse", 4)
+    x_label(a, "rt_mmk_part_done")
+    for i in 0..6 { x_movupd_load(a, 6 + i, mem(RBP, PART_XMM + 16 * i)) }
+    x_mov_imm(a, RAX, 0)
+    x_alu_imm(a, "add", RSP, -PART_XMM - 48)
+    pop_saved(a)
+    x_pop(a, RBP)
+    x_ret(a)
+}
+
+# the address of row `row` of a 4-row block: rsi, rsi + r12, rsi + r12*2, rsi + r13
+block_row(row) = {
+    if row == 0 { return mem(RSI, 0) }
+    if row == 1 { return mem_x(RSI, 0, R12, 1) }
+    if row == 2 { return mem_x(RSI, 0, R12, 2) }
+    return mem_x(RSI, 0, R13, 1)
+}
+
+# rows PART_I..PART_I1 in blocks of 4 rows x `width` columns: 8 accumulators (2 per row)
+mmk_blocks(a, kind, width) = {
+    p = "rt_mmk_" + kind + "_"
+    vector = kind != "sse"
+    lane = 16
+    if vector { lane = 32 }                             # bytes per register
+    x_label(a, p + "i")
+    x_mov_rm(a, RAX, mem(RBP, PART_I))
+    x_mov_rm(a, RDX, mem(RBP, PART_I1))
+    x_alu(a, "cmp", RAX, RDX)
+    x_jcc(a, "ge", p + "done")
+    x_mov_imm(a, RAX, 0)
+    x_mov_mr(a, mem(RBP, PART_J), RAX)
+    x_label(a, p + "j")
+    x_mov_rm(a, RAX, mem(RBP, PART_J))
+    x_mov_rm(a, RDX, mem(RBP, PART_CW))
+    x_alu(a, "cmp", RAX, RDX)
+    x_jcc(a, "ge", p + "next_i")
+    x_mov_rm(a, RSI, mem(RBP, PART_I))
+    x_imul(a, RSI, R12)
+    x_mov_rm(a, RAX, mem(RBP, PART_A))
+    x_alu(a, "add", RSI, RAX)                           # rsi = &a[i, 0]
+    x_mov_rm(a, RDX, mem(RBP, PART_J))
+    x_mov_rm(a, RAX, mem(RBP, PART_B))
+    x_lea(a, RDI, mem_x(RAX, 0, RDX, 8))                # rdi = &b[0, j]
+    for acc in 0..8 {                                   # every sum starts at 0.0
+        if vector { z = x_vop(a, "vxorpd", acc, acc, acc) } else { z = x_pd(a, "xorpd", acc, acc) }
+    }
+    x_mov_rm(a, RCX, mem(RBP, PART_K))
+    x_test(a, RCX, RCX)
+    x_jcc(a, "e", p + "store")
+    x_label(a, p + "t")
+    if vector {
+        z = x_vload(a, 8, mem(RDI, 0))
+        z = x_vload(a, 9, mem(RDI, lane))
+    } else {
+        x_movupd_load(a, 8, mem(RDI, 0))
+        x_movupd_load(a, 9, mem(RDI, lane))
+    }
+    for row in 0..4 {                                   # acc = acc + a[i,t] * b[t, j..]
+        m = block_row(row)
+        for half in 0..2 {
+            acc = 2 * row + half
+            if kind == "fma" {
+                if half == 0 { z = x_vbroadcast(a, 10, m) }
+                z = x_vop(a, "vfmadd231pd", acc, 10, 8 + half)
+            } else if vector {
+                if half == 0 { z = x_vbroadcast(a, 10, m) }
+                z = x_vop(a, "vmulpd", 11, 10, 8 + half)
+                z = x_vop(a, "vaddpd", acc, acc, 11)
+            } else {
+                if half == 0 {
+                    x_movsd_load(a, 10, m)
+                    z = x_pd(a, "unpcklpd", 10, 10)
+                }
+                z = x_pd(a, "movapd", 11, 10)
+                z = x_pd(a, "mulpd", 11, 8 + half)
+                z = x_pd(a, "addpd", acc, 11)
+            }
+        }
+    }
+    x_alu_imm(a, "add", RSI, 8)
+    x_alu(a, "add", RDI, R11)
+    x_alu_imm(a, "sub", RCX, 1)
+    x_jcc(a, "ne", p + "t")
+    x_label(a, p + "store")
+    x_mov_rm(a, RDX, mem(RBP, PART_I))
+    x_imul(a, RDX, R11)
+    x_mov_rm(a, RAX, mem(RBP, PART_C))
+    x_alu(a, "add", RDX, RAX)
+    x_mov_rm(a, RAX, mem(RBP, PART_J))
+    x_lea(a, RDX, mem_x(RDX, 0, RAX, 8))                # rdx = &q[i, j]
+    for row in 0..4 {
+        for half in 0..2 {
+            if vector {
+                z = x_vstore(a, mem(RDX, lane * half), 2 * row + half)
+            } else {
+                x_movupd_store(a, mem(RDX, lane * half), 2 * row + half)
+            }
+        }
+        x_alu(a, "add", RDX, R11)
+    }
+    x_mov_rm(a, RAX, mem(RBP, PART_J))
+    x_alu_imm(a, "add", RAX, width)
+    x_mov_mr(a, mem(RBP, PART_J), RAX)
+    x_jmp(a, p + "j")
+    x_label(a, p + "next_i")
+    x_mov_rm(a, RAX, mem(RBP, PART_I))
+    x_alu_imm(a, "add", RAX, 4)
+    x_mov_mr(a, mem(RBP, PART_I), RAX)
+    x_jmp(a, p + "i")
+    x_label(a, p + "done")
 }
 
 # rt_alloc: rcx = cells wanted -> rax = address (cell number); commits the heap in CHUNK steps
@@ -1219,12 +1784,12 @@ file_routines(cg) = {
     x_alu_imm(a, "cmp", RDX, PATH_MAX - 1)
     x_jcc(a, "g", "rt_path_long")
     x_lea(a, R8, rip("pathbuf"))
+    x_lea(a, R10, mem_x(R15, 8, RCX, 8))                # the string's bytes (8 per cell, from cell s + 1)
     x_mov_imm(a, R9, 0)
     x_label(a, "rt_path_loop")
     x_alu(a, "cmp", R9, RDX)
     x_jcc(a, "ge", "rt_path_end")
-    x_lea(a, R10, mem_x(RCX, 0, R9, 1))
-    x_mov_rm(a, RAX, mem_x(R15, 8, R10, 8))
+    x_movzx8_m(a, RAX, mem_x(R10, 0, R9, 1))
     x_store8(a, mem_x(R8, 0, R9, 1), RAX)
     x_alu_imm(a, "add", R9, 1)
     x_jmp(a, "rt_path_loop")
@@ -1269,16 +1834,30 @@ file_routines(cg) = {
     x_mov_rm(a, RCX, rip("got"))
     x_test(a, RCX, RCX)
     x_jcc(a, "e", "rt_readf_done")
+    x_mov_rm(a, RAX, mem(RSP, 72))                      # cells for the new bytes:
+    x_mov_rr(a, R8, RAX)                                # (count + got + 7) / 8 - (count + 7) / 8
+    x_alu_imm(a, "add", R8, 7)
+    x_mov_rm(a, R9, rip("got"))
+    x_alu(a, "add", R9, RAX)
+    x_alu_imm(a, "add", R9, 7)
+    x_mov_imm(a, RCX, 3)
+    x_shift_cl(a, "sar", R8)
+    x_shift_cl(a, "sar", R9)
+    x_alu(a, "sub", R9, R8)
+    x_mov_rr(a, RCX, R9)
     x_call(a, "rt_alloc")
+    x_mov_rm(a, R10, mem(RSP, 64))
+    x_lea(a, R10, mem_x(R15, 8, R10, 8))                # the string's bytes ...
+    x_mov_rm(a, RAX, mem(RSP, 72))
+    x_alu(a, "add", R10, RAX)                           # ... after the `count` read so far
     x_mov_rm(a, RCX, rip("got"))
     x_lea(a, RDX, rip("iobuf"))
     x_mov_imm(a, R8, 0)
     x_label(a, "rt_readf_copy")
     x_alu(a, "cmp", R8, RCX)
     x_jcc(a, "ge", "rt_readf_copied")
-    x_movzx8_m(a, R9, mem_x(RDX, 0, R8, 1))
-    x_lea(a, R10, mem_x(RAX, 0, R8, 1))
-    x_mov_mr(a, mem_x(R15, 0, R10, 8), R9)
+    x_movzx8_m(a, RAX, mem_x(RDX, 0, R8, 1))
+    x_store8(a, mem_x(R10, 0, R8, 1), RAX)
     x_alu_imm(a, "add", R8, 1)
     x_jmp(a, "rt_readf_copy")
     x_label(a, "rt_readf_copied")
@@ -1330,14 +1909,14 @@ file_routines(cg) = {
     x_label(a, "rt_writef_k")
     x_mov_mr(a, mem(RSP, 80), RCX)
     x_mov_rm(a, R11, mem(RSP, 64))
-    x_alu(a, "add", R11, RDX)
+    x_lea(a, R11, mem_x(R15, 8, R11, 8))                # the string's bytes ...
+    x_alu(a, "add", R11, RDX)                           # ... from byte `done`
     x_lea(a, R8, rip("iobuf"))
     x_mov_imm(a, R9, 0)
     x_label(a, "rt_writef_copy")
     x_alu(a, "cmp", R9, RCX)
     x_jcc(a, "ge", "rt_writef_copied")
-    x_lea(a, R10, mem_x(R11, 0, R9, 1))
-    x_mov_rm(a, RAX, mem_x(R15, 8, R10, 8))
+    x_movzx8_m(a, RAX, mem_x(R11, 0, R9, 1))
     x_store8(a, mem_x(R8, 0, R9, 1), RAX)
     x_alu_imm(a, "add", R9, 1)
     x_jmp(a, "rt_writef_copy")
@@ -1378,21 +1957,29 @@ file_routines(cg) = {
     x_jmp(a, "rt_cmdline_len")
     x_label(a, "rt_cmdline_got_len")
     x_mov_mr(a, mem(RSP, 40), RCX)
-    x_alu_imm(a, "add", RCX, 1)
+    x_mov_rr(a, RAX, RCX)                               # 1 + (len + 7) / 8 cells
+    x_alu_imm(a, "add", RAX, 7)
+    x_mov_imm(a, RCX, 3)
+    x_shift_cl(a, "sar", RAX)
+    x_alu_imm(a, "add", RAX, 1)
+    x_mov_rr(a, RCX, RAX)
     x_call(a, "rt_alloc")
+    x_mov_mr(a, mem(RSP, 48), RAX)
     x_mov_rm(a, RCX, mem(RSP, 40))
     x_mov_mr(a, mem_x(R15, 0, RAX, 8), RCX)
+    x_lea(a, R10, mem_x(R15, 8, RAX, 8))                # the new string's bytes
     x_mov_rm(a, RDX, mem(RSP, 32))
+    x_mov_rm(a, R11, mem(RSP, 40))
     x_mov_imm(a, R8, 0)
     x_label(a, "rt_cmdline_copy")
-    x_alu(a, "cmp", R8, RCX)
+    x_alu(a, "cmp", R8, R11)
     x_jcc(a, "ge", "rt_cmdline_done")
-    x_movzx8_m(a, R9, mem_x(RDX, 0, R8, 1))
-    x_lea(a, R10, mem_x(RAX, 0, R8, 1))
-    x_mov_mr(a, mem_x(R15, 8, R10, 8), R9)
+    x_movzx8_m(a, RAX, mem_x(RDX, 0, R8, 1))
+    x_store8(a, mem_x(R10, 0, R8, 1), RAX)
     x_alu_imm(a, "add", R8, 1)
     x_jmp(a, "rt_cmdline_copy")
     x_label(a, "rt_cmdline_done")
+    x_mov_rm(a, RAX, mem(RSP, 48))
     x_alu_imm(a, "add", RSP, 56)
     x_ret(a)
 }

@@ -14,7 +14,8 @@ Phase 2 flags:
 Semantic checks run whenever the file parses without errors.
 Phase 3:
   python aql.py run file.aql     interpret the program (three-address code + runtime.aql)
-  --tac          three-address code split into basic blocks; -O0 unoptimized, -O1 optimized (default)
+  --tac          three-address code split into basic blocks; -O0 unoptimized, -O1 optimized (default);
+                 -Ofast = -O1 plus fused multiply-add in the native matrix kernel (results not bit-exact)
 Phase 4:
   python aql.py build file.aql   compile to a native Windows x64 program: build/file.exe
   --asm          machine-code listing (address, bytes, instruction) of the .exe
@@ -56,7 +57,8 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="aql", description="The Aql compiler.")
     for f in FLAGS:
         ap.add_argument(f"--{f}", action="store_true")
-    ap.add_argument("-O", dest="opt", choices=["0", "1"], default="1", help="-O0 or -O1 (default)")
+    ap.add_argument("-O", dest="opt", choices=["0", "1", "fast"], default="1",
+                    help="-O0, -O1 (default), or -Ofast (-O1 + fused multiply-add kernels: not bit-exact)")
     ap.add_argument("words", nargs="*", metavar="[run] file.aql")
     args = ap.parse_intermixed_args(argv)            # allows `run -O0 file.aql`
     words = args.words
@@ -120,7 +122,7 @@ def main(argv: list[str]) -> int:
                 print("\n\n".join(scope.format() for scope in result.scopes))
             if not result.errors and ("tac" in chosen or "asm" in chosen or command):
                 tac = generate(program, analyzer, smap.real_line)
-                if args.opt == "1":
+                if args.opt != "0":
                     optimize(tac)
                 if "tac" in chosen:
                     print(format_tac(tac))
@@ -140,7 +142,7 @@ def main(argv: list[str]) -> int:
     if (command == "build" or "asm" in chosen) and tac is not None:
         exe = os.path.join("build", os.path.splitext(os.path.basename(args.file))[0] + ".exe")
         os.makedirs("build", exist_ok=True)
-        listing = build_exe(tac, exe)
+        listing = build_exe(tac, exe, fast=args.opt == "fast")
         if "asm" in chosen:
             print(listing)
         if command == "build":

@@ -23,6 +23,9 @@ CC = {"o": 0, "no": 1, "b": 2, "ae": 3, "e": 4, "ne": 5, "be": 6, "a": 7,
       "s": 8, "ns": 9, "p": 10, "np": 11, "l": 12, "ge": 13, "le": 14, "g": 15}
 ALU = {"add": (0x01, 0), "or": (0x09, 1), "and": (0x21, 4), "sub": (0x29, 5), "xor": (0x31, 6), "cmp": (0x39, 7)}
 SSE = {"addsd": 0x58, "mulsd": 0x59, "subsd": 0x5C, "divsd": 0x5E, "sqrtsd": 0x51}
+PACKED = {"addpd": 0x58, "mulpd": 0x59, "xorpd": 0x57, "unpcklpd": 0x14, "movapd": 0x28}
+# AVX (VEX-encoded, 256-bit ymm registers, 4 doubles): name -> (opcode map 1 = 0F / 2 = 0F38, opcode, W)
+VEX_OPS = {"vaddpd": (1, 0x58, 0), "vmulpd": (1, 0x59, 0), "vxorpd": (1, 0x57, 0), "vfmadd231pd": (2, 0xB8, 1)}
 
 
 @dataclass(frozen=True)
@@ -81,7 +84,7 @@ class Asm:
            imm: bytes = b"") -> None:
         """Encode an instruction with a ModRM byte. `reg` is a register number or an opcode digit."""
         if isinstance(operand, int):                                   # register-direct: mod = 11
-            body = self.rex(w, reg, 0, operand) + opcode + [0xC0 | (reg & 7) << 3 | (operand & 7)]
+            body = self.rex(w, reg, 0, operand) + opcode + self.modrm(reg, operand)
             self.emit(prefix + body + list(imm), text)
             return
         m = operand
@@ -92,22 +95,23 @@ class Asm:
             self.emit(prefix + body + [0, 0, 0, 0], text)
             self.relocs.append((start, m.symbol))
             return
-        if m.index is None:
-            base = m.base
-            if base & 7 == 4:                                          # rsp/r12 need a SIB byte
-                modrm = [0x80 | (reg & 7) << 3 | 4, 0x24]
-            else:
-                modrm = [0x80 | (reg & 7) << 3 | (base & 7)]
-            body = self.rex(w, reg, 0, base) + opcode + modrm + list(struct.pack("<i", m.disp))
-        else:
-            scale_bits = {1: 0, 2: 1, 4: 2, 8: 3}[m.scale]
-            sib = scale_bits << 6 | (m.index & 7) << 3 | (m.base & 7)
-            if m.disp == 0 and m.base & 7 != 5:
-                body = self.rex(w, reg, m.index, m.base) + opcode + [(reg & 7) << 3 | 4, sib]
-            else:
-                body = (self.rex(w, reg, m.index, m.base) + opcode + [0x80 | (reg & 7) << 3 | 4, sib]
-                        + list(struct.pack("<i", m.disp)))
+        body = self.rex(w, reg, m.index or 0, m.base) + opcode + self.modrm(reg, m)
         self.emit(prefix + body + list(imm), text)
+
+    @staticmethod
+    def modrm(reg: int, operand: int | Mem) -> list[int]:
+        """The ModRM byte (+ SIB + disp32) for a register or a [base + index*scale + disp] operand."""
+        if isinstance(operand, int):
+            return [0xC0 | (reg & 7) << 3 | (operand & 7)]
+        m = operand
+        if m.index is None:
+            if m.base & 7 == 4:                                        # rsp/r12 need a SIB byte
+                return [0x80 | (reg & 7) << 3 | 4, 0x24] + list(struct.pack("<i", m.disp))
+            return [0x80 | (reg & 7) << 3 | (m.base & 7)] + list(struct.pack("<i", m.disp))
+        sib = {1: 0, 2: 1, 4: 2, 8: 3}[m.scale] << 6 | (m.index & 7) << 3 | (m.base & 7)
+        if m.disp == 0 and m.base & 7 != 5:
+            return [(reg & 7) << 3 | 4, sib]
+        return [0x80 | (reg & 7) << 3 | 4, sib] + list(struct.pack("<i", m.disp))
 
     def rel32(self, opcode: list[int], target: str, text: str) -> None:
         self.emit(opcode + [0, 0, 0, 0], text)
@@ -162,6 +166,12 @@ class Asm:
 
     def lea(self, dst: int, src: Mem) -> None:
         self.rm([], [0x8D], dst, src, True, f"lea {REG_NAMES[dst]}, {src}")
+
+    def lea_label(self, dst: int, target: str) -> None:
+        """dst = the address of a label in this code ([rip + rel32], patched by finish())."""
+        self.emit(self.rex(True, dst, 0, 0) + [0x8D, (dst & 7) << 3 | 5, 0, 0, 0, 0],
+                  f"lea {REG_NAMES[dst]}, [rip+{target}]")
+        self.fixups.append((len(self.code) - 4, target))
 
     def setcc(self, cc: str, dst: int) -> None:
         assert dst < 4, "only al/cl/dl/bl (no REX needed)"
@@ -221,6 +231,61 @@ class Asm:
 
     def ucomisd(self, x: int, y: int) -> None:
         self.rm([0x66], [0x0F, 0x2E], x, y, False, f"ucomisd xmm{x}, xmm{y}")
+
+    def movsd_load(self, x: int, m: Mem) -> None:
+        self.rm([0xF2], [0x0F, 0x10], x, m, False, f"movsd xmm{x}, {m}")
+
+    def movsd_store(self, m: Mem, x: int) -> None:
+        self.rm([0xF2], [0x0F, 0x11], x, m, False, f"movsd {m}, xmm{x}")
+
+    # ---- packed doubles: SSE2 (xmm, 2 lanes) and AVX (ymm, 4 lanes), for the matrix kernel ----
+
+    def pd(self, op: str, x: int, y: int) -> None:
+        self.rm([0x66], [0x0F, PACKED[op]], x, y, False, f"{op} xmm{x}, xmm{y}")
+
+    def movupd_load(self, x: int, m: Mem) -> None:
+        self.rm([0x66], [0x0F, 0x10], x, m, False, f"movupd xmm{x}, {m}")
+
+    def movupd_store(self, m: Mem, x: int) -> None:
+        self.rm([0x66], [0x0F, 0x11], x, m, False, f"movupd {m}, xmm{x}")
+
+    def cpuid(self) -> None:
+        self.emit([0x0F, 0xA2], "cpuid")
+
+    def xgetbv(self) -> None:
+        self.emit([0x0F, 0x01, 0xD0], "xgetbv")
+
+    def vzeroupper(self) -> None:
+        self.emit([0xC5, 0xF8, 0x77], "vzeroupper")
+
+    def vex(self, mmmmm: int, w: int, opcode: int, reg: int, vvvv: int, operand: int | Mem, text: str) -> None:
+        """A 256-bit VEX instruction with the 66 prefix (pp = 01, L = 1). The 2-byte form (C5) is used
+        when it can be: map 0F, W = 0, no high index/base register; otherwise the 3-byte form (C4)."""
+        if isinstance(operand, int):
+            x_bit, b_bit = 0, operand >> 3
+        else:
+            x_bit, b_bit = (operand.index or 0) >> 3, operand.base >> 3
+        r_bit = reg >> 3
+        if mmmmm == 1 and w == 0 and x_bit == 0 and b_bit == 0:
+            head = [0xC5, (1 - r_bit) << 7 | (15 - vvvv) << 3 | 4 | 1]
+        else:
+            head = [0xC4, (1 - r_bit) << 7 | (1 - x_bit) << 6 | (1 - b_bit) << 5 | mmmmm,
+                    w << 7 | (15 - vvvv) << 3 | 4 | 1]
+        self.emit(head + [opcode] + self.modrm(reg, operand), text)
+
+    def vop(self, op: str, d: int, s1: int, s2: int) -> None:
+        """d = s1 (op) s2 on ymm registers (vfmadd231pd: d = d + s1 * s2)."""
+        mmmmm, opcode, w = VEX_OPS[op]
+        self.vex(mmmmm, w, opcode, d, s1, s2, f"{op} ymm{d}, ymm{s1}, ymm{s2}")
+
+    def vload(self, y: int, m: Mem) -> None:
+        self.vex(1, 0, 0x10, y, 0, m, f"vmovupd ymm{y}, {m}")
+
+    def vstore(self, m: Mem, y: int) -> None:
+        self.vex(1, 0, 0x11, y, 0, m, f"vmovupd {m}, ymm{y}")
+
+    def vbroadcast(self, y: int, m: Mem) -> None:
+        self.vex(2, 0, 0x19, y, 0, m, f"vbroadcastsd ymm{y}, {m}")
 
     def format_listing(self, base: int = 0, code: bytes | None = None) -> str:
         """Address, bytes, instruction. Pass the linked `code` to show patched rip offsets."""

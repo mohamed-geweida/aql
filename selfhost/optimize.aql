@@ -18,7 +18,7 @@ UNARY_OPS = ["ineg", "fneg", "not", "itof", "ftoi", "sqrt"]
 
 is_const(x) = len(x) > 0 and (x[0] == 35 or x[0] == 45 or (x[0] >= 48 and x[0] <= 57))
 
-is_pure(op) = index_of(BINARY_OPS, op) >= 0 or index_of(UNARY_OPS, op) >= 0 or op == "=" or op == "load" or op == "loadi"
+is_pure(op) = index_of(BINARY_OPS, op) >= 0 or index_of(UNARY_OPS, op) >= 0 or op == "=" or op == "load" or op == "loadi" or op == "loadb"
 
 fl_value(s) = {
     if s[0] == 35 { return fl_parse(substr(s, 1, len(s))) }

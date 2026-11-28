@@ -35,7 +35,7 @@ STR_OF = {"int": "__str_int", "float": "__str_float", "bool": "__str_bool"}
 INTRINSIC_OPS = {"__alloc": "alloc", "__load": "load", "__loadi": "loadi", "__store": "store",
                  "__storei": "storei", "__putc": "putc", "__exit": "exit", "__float": "itof",
                  "__trunc": "ftoi", "__sqrt": "sqrt", "__readf": "readf", "__writef": "writef",
-                 "__cmdline": "cmdline"}
+                 "__cmdline": "cmdline", "__loadb": "loadb", "__storeb": "storeb"}
 BIT_OPS = {"shl": "ishl", "shr": "ishr", "band": "iand", "bor": "ior", "bxor": "ixor"}
 
 
@@ -64,9 +64,9 @@ class Instr:
             return f"{r} = cmdline()"
         if op == "writef":
             return f"{r} = writef({a1}, {a2})"
-        if op in ("ftoi", "sqrt", "alloc", "load", "loadi", "readf"):
+        if op in ("ftoi", "sqrt", "alloc", "load", "loadi", "loadb", "readf"):
             return f"{r} = {op}({a1})"
-        if op in ("store", "storei"):
+        if op in ("store", "storei", "storeb"):
             return f"{op}({a1}, {a2})"
         if op in ("putc", "exit"):
             return f"{op}({a1})"
@@ -308,11 +308,12 @@ class FuncGen:
             return e.value
         if isinstance(e, A.Bool):
             return 1 if e.value else 0
-        if isinstance(e, A.Str):                           # a new string: length, then one byte per cell
+        if isinstance(e, A.Str):                           # a new string: length, then 8 bytes per cell
             data = e.value.encode("utf-8")
             s = self.rt("__str_new", (len(data), INT))
-            for i, byte in enumerate(data):
-                self.emit("storei", self.op3("i+", s, 1 + i), byte)
+            for w in range(0, len(data), 8):              # each cell as one 64-bit number (little-endian)
+                cell = int.from_bytes(data[w:w + 8].ljust(8, b"\0"), "little", signed=True)
+                self.emit("storei", self.op3("i+", s, 1 + w // 8), cell)
             return s
         if isinstance(e, A.Name):
             return self.var(e.name)
@@ -441,12 +442,17 @@ class FuncGen:
         if name == "__write":
             self.write(e.args[0].value)
             return None
+        if name == "__mmk":                               # the matrix-multiply kernel: `call __mmk, 6`
+            for x in [self.expr(a) for a in e.args]:      # (native rt_mmk in the .exe)
+                self.emit("param", x)
+            self.emit("call", "__mmk", 6, None)
+            return None
         if name in INTRINSIC_OPS:
             op = INTRINSIC_OPS[name]
             args = [self.expr(a) for a in e.args]
             if op == "store":
                 args[1] = self.to_float(args[1], self.ty(e.args[1]))
-            if op in ("store", "storei"):
+            if op in ("store", "storei", "storeb"):
                 self.emit(op, args[0], args[1])
                 return None
             if op in ("putc", "exit"):

@@ -266,7 +266,10 @@ sees it. Functions still cannot reassign globals. Vectors and matrices keep copy
 values. Clarified 27 Nov while implementing: slice syntax on a string is a compile error (use
 `substr`; string lengths are not known at compile time); `substr(s, a, b)` needs
 `0 <= a <= b <= len(s)`, otherwise a runtime error; strings cannot be changed (`s[0] = 65` is a
-compile error); storage is one byte per 8-byte heap cell (`s+0` length, `s+1...` bytes).
+compile error); storage: `s+0` length, then the bytes packed 8 per heap cell, little-endian (byte i
+at byte address `s*8 + 8 + i`; bytes past the end are 0). Changed 28 Nov (Phase 9a, agreed): one byte
+per cell made the self-hosted compiler need 4 GB to build itself; packed, it needs about 2 GB.
+Runtime-only intrinsics `__loadb(addr)` / `__storeb(addr, b)` read and write one byte.
 
 **Lists.** `list[T]`, homogeneous, any element type (int, float, bool, str, vector, matrix,
 record, list). `list()` creates an empty list whose element type is inferred from later uses
@@ -339,6 +342,22 @@ folder and at most 511 bytes. Missing/unwritable files give `runtime error line 
 `__writef(path, s)` (0 or -1), `__cmdline()`; the error messages and the argument splitting are in
 `runtime.aql`, shared by both back ends. Heap: the .exe reserves 4 GB and its `rt_alloc` routine
 commits 16 MB chunks; the interpreter has the same 512-million-cell limit.
+
+### 7b. Fast numerics and built-in models (agreed 28 Nov, Phase 9)
+
+- **Exact by default.** The default build prints bit-identical results to the interpreter. Fast
+  kernels vectorize across independent outputs (each sum keeps its order), use separate multiply
+  and add (no FMA), and threads split rows. `-Ofast` (opt-in) allows FMA and reordering; its
+  results are compared with a tolerance.
+- **CPU and OS.** AVX is used when CPUID/XGETBV report it; otherwise SSE2, with identical results.
+  kernel32 imports add `CreateThread` and `WaitForSingleObject` (still no other DLL, no C runtime).
+- **Runtime sizes.** A dimension may be unknown until run time: `matrix[?, 4]`, `vector[?]`. Where
+  a needed size is unknown, the compile-time shape check becomes a runtime check.
+- **Built-in models.** Models are built into the language and runtime (training loops allocate
+  their buffers once, so memory stays bounded without a garbage collector): linear, logistic,
+  softmax, kNN, k-means, Gaussian naive Bayes, decision tree, dense networks, convolutional networks.
+- **Both compilers** (`aqlc/` and `selfhost/`) get every feature.
+- **Datasets** for tests: Iris and optical digits (8x8), small and freely licensed.
 
 ## 8. Feature map
 
