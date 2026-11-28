@@ -18,5 +18,6 @@ c = read_file("build/io_bytes.bin")
 ok = len(c) == 256
 for i in 0..256 { if c[i] != i { ok = false } }
 print(ok)
+print(file_exists("build/io_test.txt"), file_exists("build/no_such_file.txt"))
 e = read_file("build/no_such_file.txt")
 print("never")

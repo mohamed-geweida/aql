@@ -367,6 +367,10 @@ __print_quoted(s) = {
 # ---------- files, arguments (SPEC §7a, Phase 8d) ----------
 # The intrinsics __readf / __writef return -1 on failure; the messages are made here.
 
+# file_exists(path): can the file be read? (shortcut: reads the whole file once; a native check
+# would need a new kernel32 import)
+__file_exists(path) = __readf(path) >= 0
+
 __read_file(path, line) = {
     s = __readf(path)
     if s < 0 {

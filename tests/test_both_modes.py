@@ -90,7 +90,8 @@ class TestNative(unittest.TestCase):
         r = subprocess.run([exe] + argv, capture_output=True, timeout=120, cwd=ROOT)
         self.assertEqual((r.stdout, r.returncode), expected)
         self.assertTrue(r.stdout.startswith(b'4 ["x y", "c\\"d", "e\\\\", "plain"]\n'), r.stdout[:60])
-        self.assertTrue(r.stdout.endswith(b'runtime error line 21: cannot read file "build/no_such_file.txt"\n'))
+        self.assertTrue(r.stdout.endswith(b'true\ntrue false\n'
+                                          b'runtime error line 22: cannot read file "build/no_such_file.txt"\n'))
 
     def test_programs(self):
         for name, src in PROGRAMS.items():

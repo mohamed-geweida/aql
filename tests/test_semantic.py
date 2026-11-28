@@ -116,6 +116,7 @@ RULES = [
      "cannot print a model"),
     ("bit functions", "x = shl(1, 4) + bxor(band(7, 3), bor(1, 2))", "x = shr(1.0, 2)", "'shr' needs int, found float"),
     ("files", 's = read_file("a.txt")\nwrite_file("b.txt", s + "!")', "s = read_file(3)", "'read_file' needs str, found int"),
+    ("file_exists", 'if file_exists("a.txt") { print(1) }', "x = file_exists(1)", "'file_exists' needs str, found int"),
     ("args and exit", "a = args()\nn = len(a)\nexit(n)", 'exit("x")', "'exit' needs int, found str"),
     ("record construction", "record P(x, y)\np = P(1, 2)", "record P(x, y)\np = P(1)",
      "record P has 2 field(s) (x, y), got 1 value(s)"),

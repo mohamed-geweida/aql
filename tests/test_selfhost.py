@@ -5,6 +5,7 @@ import glob
 import math
 import os
 import random
+import shutil
 import struct
 import subprocess
 import sys
@@ -105,7 +106,29 @@ for i in 0..len(text) {
 }
 """
 
-SELFHOST_FILES = ("lexer", "parser", "floats", "ast", "types", "symtab", "semantic", "ir", "optimize", "x64", "pe", "aqlc")
+SELFHOST_FILES = ("lexer", "parser", "floats", "ast", "sources", "types", "symtab", "semantic", "ir", "optimize", "x64", "pe", "aqlc")
+
+
+# Programs with imports (main.aql plus files under lib/): nested and repeated imports (one file
+# under three spellings), errors inside imported files, runtime error lines, bad imports, warnings.
+IMPORT_LIB = """# a small library
+LIMIT = 3
+record Pair(a, b)
+twice(x) = x * 2
+first(p) = p.a
+"""
+IMPORT_CASES = {
+    "ok": {"lib/util.aql": IMPORT_LIB,
+           "lib/more.aql": 'import "util.aql"\nimport "../lib/./UTIL.aql"\nthrice(x) = twice(x) + x\n',
+           "main.aql": 'import "lib/util.aql"\nimport "lib\\\\more.aql"\nimport "lib/util.aql"\n'
+                       'p = Pair(twice(LIMIT), "x")\nprint(first(p), p.b, thrice(2))\n'},
+    "semantic": {"lib/util.aql": IMPORT_LIB + 'bad(x) = x + "s"\n', "main.aql": 'import "lib/util.aql"\ny = bad(1)\nz = twice("a")\n'},
+    "syntax": {"lib/util.aql": "oops = )\n" + IMPORT_LIB, "main.aql": 'import "lib/util.aql"\nx = 1 +\n'},
+    "lexical": {"lib/util.aql": "a = 1 $ 2\n", "main.aql": 'import "lib/util.aql"\nb = 3 ~\n'},
+    "runtime": {"lib/util.aql": "get(xs, i) = xs[i]\n", "main.aql": 'import "lib/util.aql"\nprint(get(["a"], 5))\nprint(7 // len(""))\n'},
+    "bad": {"lib/util.aql": IMPORT_LIB, "main.aql": 'import "nope.aql"\nx = 1\nimport "lib/util.aql"\nimport x\n'},
+    "warn": {"lib/util.aql": "count = 1\nf(x) = {\n  cuont = 2\n  return x\n}\n", "main.aql": 'import "lib/util.aql"\nprint(f(count))\n'},
+}
 
 
 def float_inputs() -> list[str]:
@@ -332,6 +355,32 @@ class TestSelfHosted(unittest.TestCase):
                 with self.subTest(path=path, opt=opt):
                     self.assertEqual(self.aqlc_build(path, opt), self.python_exe(path, opt))
 
+    def test_imports(self):
+        """Programs with imports: the same output, errors (file, real line, source line) and .exe
+        as `python aql.py` (whose errors go to stderr; the "N error(s)" count is left out)."""
+        folder = os.path.join(BUILD, "imports")
+        main = os.path.relpath(os.path.join(folder, "main.aql"), ROOT).replace("\\", "/")
+        for case, files in IMPORT_CASES.items():
+            shutil.rmtree(folder, ignore_errors=True)
+            for rel, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(folder, rel)), exist_ok=True)
+                with open(os.path.join(folder, rel), "w", encoding="utf-8", newline="") as fh:
+                    fh.write(text)
+            for mode in (["--symbols"], ["--tac"], ["--asm", "-O0"], ["build"]) + ((["--tokens"],) if case == "ok" else ()):
+                with self.subTest(case=case, mode=mode):
+                    py = subprocess.run([sys.executable, "aql.py", *mode, main], capture_output=True, cwd=ROOT)
+                    errors = [ln for ln in py.stderr.replace(b"\r\n", b"\n").splitlines(True) if not ln.endswith(b"error(s)\n")]
+                    python_exe = None
+                    if mode == ["build"] and py.returncode == 0:
+                        with open(os.path.join(ROOT, "build", "main.exe"), "rb") as fh:
+                            python_exe = fh.read()
+                    r = subprocess.run([self.exe, *mode, main], capture_output=True, cwd=ROOT, timeout=120)
+                    self.assertEqual(r.stdout, py.stdout.replace(b"\r\n", b"\n") + b"".join(errors))
+                    self.assertEqual(r.returncode, py.returncode)
+                    if python_exe is not None:
+                        with open(os.path.join(ROOT, "build", "main.exe"), "rb") as fh:
+                            self.assertEqual(fh.read(), python_exe)
+
     def test_float_conversions(self):
         """floats.aql against Python's float(), repr(), math.sqrt and int(), on hard and random values."""
         driver = os.path.join(BUILD, "floats_driver.aql")
@@ -358,9 +407,9 @@ class TestSelfHosted(unittest.TestCase):
     def test_compiles_itself(self):
         """The self-hosted compiler's own source (its files joined, imports removed): same symbols,
         the same complete TAC (about 60,000 lines) and the same machine code (about 190,000 listing
-        lines), unoptimized and optimized, as the Python compiler. Then the bootstrap test: the .exe
-        it builds from its own source is the Python compiler's, and that .exe, run on its own source
-        again, writes itself (stage 2 == stage 1)."""
+        lines), unoptimized and optimized, as the Python compiler. Then the bootstrap (PLAN 8e): the
+        .exe it builds from selfhost/aqlc.aql (with its imports) is the Python compiler's, and that
+        .exe, run on its own source again, writes itself (stage 2 == stage 1)."""
         flat = os.path.join(BUILD, "aqlc_flat.aql")
         with open(flat, "w", encoding="utf-8", newline="") as out:
             for name in SELFHOST_FILES:
@@ -376,12 +425,13 @@ class TestSelfHosted(unittest.TestCase):
             self.assertEqual(mine, self.tac_all(flat, opt), opt)
             r = subprocess.run([self.exe, "--asm", opt, rel], capture_output=True, cwd=ROOT, timeout=300)
             self.assertEqual(r.stdout.decode("utf-8"), self.python_asm(flat, opt), opt)
-        stage1 = self.aqlc_build(flat, "-O1")
-        self.assertEqual(stage1, self.python_exe(flat, "-O1"))
+        source = os.path.join(ROOT, "selfhost", "aqlc.aql")
+        stage1 = self.aqlc_build(source, "-O1")
+        self.assertEqual(stage1, self.python_exe(source, "-O1"))
         stage1_exe = os.path.join(BUILD, "stage1.exe")
         with open(stage1_exe, "wb") as fh:
             fh.write(stage1)
-        self.assertEqual(self.aqlc_build(flat, "-O1", stage1_exe), stage1)
+        self.assertEqual(self.aqlc_build(source, "-O1", stage1_exe), stage1)
 
     def test_error_files_really_have_errors(self):
         self.assertGreaterEqual(len(lex(TRICKY.decode("utf-8"))[1]), 8)

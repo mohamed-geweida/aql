@@ -191,7 +191,7 @@ gen_index_assign(g, s) = {
     target = s.a[0]
     base_t = ty(g, target.a[0])
     base = var(g, target.a[0].name)
-    line = lit(s.line)
+    line = lit(real_line(s.line))
     if base_t.kind == "list" {                           # xs[i] = v
         iv = gen_expr(g, target.xs[0])
         x = copied(g, s.b[0])
@@ -363,7 +363,7 @@ gen_binary(g, e) = {
             z = op3(g, "i==", b, "0")
             ok = new_label(g)
             emit(g, "iffalse", z, "", ok)
-            x = rt(g, "__div_zero", [lit(e.line)], [T_INT])
+            x = rt(g, "__div_zero", [lit(real_line(e.line))], [T_INT])
             emit(g, "label", "", "", ok)
         }
         return op3(g, "i" + op, a, b)
@@ -429,11 +429,12 @@ gen_call(g, e) = {
         b = gen_expr(g, e.xs[1])
         return op3(g, bit_op(name), a, b)
     }
-    if name == "read_file" { return rt(g, "__read_file", [gen_expr(g, e.xs[0]), lit(e.line)], [T_INT, T_INT]) }
+    if name == "read_file" { return rt(g, "__read_file", [gen_expr(g, e.xs[0]), lit(real_line(e.line))], [T_INT, T_INT]) }
+    if name == "file_exists" { return rt(g, "__file_exists", [gen_expr(g, e.xs[0])], [T_INT]) }
     if name == "write_file" {
         p = gen_expr(g, e.xs[0])
         s = gen_expr(g, e.xs[1])
-        r = rt(g, "__write_file", [p, s, lit(e.line)], int_types(3))
+        r = rt(g, "__write_file", [p, s, lit(real_line(e.line))], int_types(3))
         return ""
     }
     if name == "args" { return rt(g, "__args", empty_strs(), empty_types()) }
@@ -467,8 +468,8 @@ gen_call(g, e) = {
         xs = gen_expr(g, e.xs[0])
         floats = elem_of(ty(g, e.xs[0])).kind == "float"
         if name == "pop" {
-            if floats { return rt(g, "__list_popf", [xs, lit(e.line)], [T_INT, T_INT]) }
-            return rt(g, "__list_pop", [xs, lit(e.line)], [T_INT, T_INT])
+            if floats { return rt(g, "__list_popf", [xs, lit(real_line(e.line))], [T_INT, T_INT]) }
+            return rt(g, "__list_pop", [xs, lit(real_line(e.line))], [T_INT, T_INT])
         }
         x = copied(g, e.xs[1])
         if floats {
@@ -483,9 +484,9 @@ gen_call(g, e) = {
         s = gen_expr(g, e.xs[0])
         a = gen_expr(g, e.xs[1])
         b = gen_expr(g, e.xs[2])
-        return rt(g, "__substr", [s, a, b, lit(e.line)], int_types(4))
+        return rt(g, "__substr", [s, a, b, lit(real_line(e.line))], int_types(4))
     }
-    if name == "chr" { return rt(g, "__chr", [gen_expr(g, e.xs[0]), lit(e.line)], [T_INT, T_INT]) }
+    if name == "chr" { return rt(g, "__chr", [gen_expr(g, e.xs[0]), lit(real_line(e.line))], [T_INT, T_INT]) }
     if name == "str" {
         t = ty(g, e.xs[0])
         x = gen_expr(g, e.xs[0])
@@ -602,7 +603,7 @@ block_parts(g, e, base_t, line) = {
 gen_index(g, e) = {
     base_t = ty(g, e.a[0])
     base = gen_expr(g, e.a[0])
-    line = lit(e.line)
+    line = lit(real_line(e.line))
     if base_t.kind == "list" {
         iv = gen_expr(g, e.xs[0])
         if elem_of(base_t).kind == "float" { return rt(g, "__list_getf", [base, iv, line], int_types(3)) }

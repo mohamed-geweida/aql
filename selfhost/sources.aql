@@ -1,0 +1,164 @@
+# Loading a program and the files it imports, written in Aql (Phase 8e): a port of aqlc/sources.py.
+#
+#     import "lexer.aql"        # at the top of a file, before any other statement
+#
+# Like C's #include, imports are handled before parsing: the imported file's tokens are put where
+# the import was. Each file is included at most once; a path is relative to the importing file.
+# Every file gets its own range of "virtual" line numbers (the main file keeps 1, 2, 3, ...), so
+# later phases keep using plain line numbers. SOURCE_FILES (filled by load_program) turns a
+# virtual line back into a file and a real line: for messages (line_where, print_diags), for
+# runtime error lines in the code (real_line) and for --tokens.
+# Needs lexer.aql imported first (and ast.aql for unescape).
+
+record SrcFile(path, text, base)                        # virtual line = base + real line
+
+SOURCE_FILES = list()
+if false { append(SOURCE_FILES, SrcFile("", "", 0)) }
+
+# the file of a virtual line (the last file that starts before it)
+locate_file(vline) = {
+    best = SOURCE_FILES[0]
+    for i in 0..len(SOURCE_FILES) {
+        f = SOURCE_FILES[i]
+        if f.base < vline and f.base >= best.base { best = f }
+    }
+    return best
+}
+
+real_line(vline) = {
+    if len(SOURCE_FILES) == 0 { return vline }
+    return vline - locate_file(vline).base
+}
+
+# "line 6" in the main file, "lib/util.aql line 6" in an imported one
+line_where(vline) = {
+    if len(SOURCE_FILES) == 0 { return "line " + str(vline) }
+    f = locate_file(vline)
+    if f.base == SOURCE_FILES[0].base { return "line " + str(vline - f.base) }
+    return f.path + " line " + str(vline - f.base)
+}
+
+count_lines(text) = {
+    n = 1
+    for i in 0..len(text) { if text[i] == 10 { n = n + 1 } }
+    return n
+}
+
+is_sep(c) = c == 47 or c == 92                          # / or \
+
+# like os.path.dirname on Windows: everything before the last separator (without it)
+dir_name(p) = {
+    i = len(p)
+    while i > 0 and not is_sep(p[i - 1]) { i = i - 1 }
+    head = substr(p, 0, i)
+    j = len(head)
+    while j > 0 and is_sep(head[j - 1]) { j = j - 1 }
+    if j == 0 { return head }
+    return substr(head, 0, j)
+}
+
+# like os.path.join on Windows (enough for import paths)
+join_path(a, b) = {
+    if len(a) == 0 { return b }
+    if len(b) > 0 and (is_sep(b[0]) or (len(b) > 1 and b[1] == 58)) { return b }
+    if is_sep(a[len(a) - 1]) { return a + b }
+    return a + chr(92) + b
+}
+
+# a key that is the same for every spelling of one file: / for \, lower case, "." and "x/.." gone
+# (like os.path.normcase(os.path.abspath(p)) when every path is relative to the same folder)
+path_key(p) = {
+    parts = empty_strs()
+    piece = ""
+    for i in 0..len(p) + 1 {
+        c = 47
+        if i < len(p) { c = p[i] }
+        if is_sep(c) {
+            if piece == ".." and len(parts) > 0 and parts[len(parts) - 1] != ".." {
+                z = pop(parts)
+            } else if piece != "." and piece != "" {
+                append(parts, piece)
+            } else if piece == "" and i == 0 {
+                append(parts, "")                       # an absolute path keeps its leading /
+            }
+            piece = ""
+        } else {
+            if c >= 65 and c <= 90 { c = c + 32 }
+            piece = piece + chr(c)
+        }
+    }
+    return join_strs(parts, "/")
+}
+
+replace_backslashes(p) = {
+    out = ""
+    for i in 0..len(p) {
+        if p[i] == 92 { out = out + "/" } else { out = out + chr(p[i]) }
+    }
+    return out
+}
+
+record Loader(seen, next_base, errs)
+
+# the tokens of one file and (recursively) of the files it imports, in place of the imports
+load_file(ld, file_path, shown, is_main, out) = {
+    key = path_key(file_path)
+    if index_of(ld.seen, key) >= 0 { return 0 }         # each file at most once
+    text = read_file(file_path)
+    seen = ld.seen
+    append(seen, key)
+    base = ld.next_base
+    ld.next_base = ld.next_base + count_lines(text) + 1
+    append(SOURCE_FILES, SrcFile(shown, text, base))
+    toks = list()
+    file_errs = list()
+    lex(text, toks, file_errs)
+    for i in 0..len(toks) {
+        t = toks[i]
+        t.line = t.line + base
+    }
+    errs = ld.errs
+    for i in 0..len(file_errs) {
+        e = file_errs[i]
+        e.line = e.line + base
+        append(errs, e)
+    }
+    i = 0
+    at_top = true
+    while toks[i].kind != "$" {
+        t = toks[i]
+        if t.kind == "import" {
+            if i + 1 < len(toks) and toks[i + 1].kind == "str" {
+                if at_top {
+                    target = unescape(toks[i + 1].lexeme)
+                    sub = join_path(dir_name(file_path), target)
+                    sub_shown = replace_backslashes(join_path(dir_name(shown), target))
+                    if not file_exists(sub) {
+                        append(errs, Diag("cannot import " + chr(34) + sub_shown + chr(34) + ": file not found", t.line, t.col))
+                    } else {
+                        z = load_file(ld, sub, sub_shown, false, out)
+                    }
+                } else {
+                    append(errs, Diag("import must come before all other statements", t.line, t.col))
+                }
+                i = i + 2
+            } else {
+                append(errs, Diag("import needs a file name in quotes", t.line, t.col))
+                i = i + 1
+            }
+        } else {
+            at_top = false
+            append(out, t)
+            i = i + 1
+        }
+    }
+    if is_main { append(out, toks[i]) }                 # only the main file keeps its end-of-file token
+    return 0
+}
+
+# lex the main file and everything it imports: tokens into toks, lexical/import errors into errs
+load_program(path, toks, errs) = {
+    seen = empty_strs()
+    ld = Loader(seen, 0, errs)
+    z = load_file(ld, path, path, true, toks)
+}

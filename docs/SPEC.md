@@ -312,6 +312,8 @@ messages show the line inside the file where the code is (without the file name)
 `shl(a, n)`, `shr(a, n)` (arithmetic, keeps the sign, like `sar`), `band`, `bor`, `bxor`.
 
 **Files, arguments, exit.** `read_file(path)` → str (runtime error if missing),
+`file_exists(path)` → bool (agreed 27 Nov, Phase 8e: lets the self-hosted compiler report a missing
+import as a normal error; written in runtime.aql on `__readf`, so it reads the file once),
 `write_file(path, s)` (raw bytes, used to write `.exe` files), `args()` → `list[str]` (program
 arguments, parsed from the command line like Windows does), `exit(code)`. Native: kernel32
 `CreateFileA`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetCommandLineA`. No dictionary type:

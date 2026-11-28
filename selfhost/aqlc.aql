@@ -18,6 +18,7 @@ import "lexer.aql"
 import "parser.aql"
 import "floats.aql"
 import "ast.aql"
+import "sources.aql"
 import "types.aql"
 import "symtab.aql"
 import "semantic.aql"
@@ -33,19 +34,25 @@ print_tokens(toks) = {
     print("line:col" + tab + "kind" + tab + "lexeme")
     for i in 0..len(toks) {
         k = toks[i]
-        print(str(k.line) + ":" + str(k.col) + tab + k.kind + tab + pyrepr(k.lexeme))
+        f = locate_file(k.line)
+        where = ""
+        if f.base != SOURCE_FILES[0].base { where = f.path + ":" }     # imported tokens name their file
+        print(where + str(k.line - f.base) + ":" + str(k.col) + tab + k.kind + tab + pyrepr(k.lexeme))
     }
 }
 
-print_diags(path, source, diags, severity) = {
-    lines = split_lines(source)
+# each message names its own file and real line (imports have their own line numbers)
+print_diags(diags, severity) = {
     for i in 0..len(diags) {
         e = diags[i]
+        f = locate_file(e.line)
+        real = e.line - f.base
+        lines = split_lines(f.text)
         text = ""
-        if e.line > 0 and e.line <= len(lines) { text = lines[e.line - 1] }
+        if real > 0 and real <= len(lines) { text = lines[real - 1] }
         caret = ""
         for c in 1..e.col { caret = caret + " " }
-        print(path + ":" + str(e.line) + ":" + str(e.col) + ": " + severity + ": " + e.message)
+        print(f.path + ":" + str(real) + ":" + str(e.col) + ": " + severity + ": " + e.message)
         print(text)
         print(caret + "^")
     }
@@ -79,12 +86,11 @@ if len(a) != 2 or index_of(MODES, a[0]) < 0 {
 }
 mode = a[0]
 path = a[1]
-source = read_file(path)
 toks = list()
 errs = list()
 warnings = list()
 if false { append(warnings, Diag("", 0, 0)) }
-lex(source, toks, errs)
+load_program(path, toks, errs)                          # the file plus everything it imports
 if mode == "--tokens" {
     print_tokens(toks)
 } else {
@@ -116,7 +122,7 @@ if mode == "--tokens" {
         }
     }
 }
-print_diags(path, source, warnings, "warning")
-print_diags(path, source, errs, "error")
+print_diags(warnings, "warning")
+print_diags(errs, "error")
 if len(errs) > 0 { exit(1) }
 if mode == "build" { print("wrote " + exe_path(path)) }

@@ -22,10 +22,10 @@ record An(func_names, funcs, rec_names, recs, field_types, fields_changed, memo_
 
 BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear", "len", "substr", "chr",
             "str", "list", "append", "pop", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
-            "args", "exit"]
+            "args", "exit", "file_exists"]
 LIST_BUILTINS = ["list", "append", "pop", "len"]
 STRING_BUILTINS = ["substr", "chr", "str", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
-                   "exit", "args"]
+                   "exit", "args", "file_exists"]
 INTRINSIC_NAMES = ["__alloc", "__load", "__loadi", "__store", "__storei", "__putc", "__exit", "__float",
                    "__trunc", "__sqrt", "__write", "__readf", "__writef", "__cmdline"]
 MAX_SPECS = 50
@@ -781,7 +781,7 @@ call(an, ctx, e) = {
         label = fdef.name + "(" + join_strs(fdef.strs, ", ") + ")"
         for i in 0..len(spec.errors) {
             d = spec.errors[i]
-            x = err(ctx, e, label + ", line " + str(d.line) + ": " + d.message)
+            x = err(ctx, e, label + ", " + line_where(d.line) + ": " + d.message)
         }
         if not has_spec(ctx) {
             names = sort_strs(spec.reads)
@@ -1006,7 +1006,7 @@ string_params(name) = {
         append(ps, [T_INT])
     } else if name == "str" {
         append(ps, [T_INT, T_FLOAT, T_BOOL, T_STR])
-    } else if name == "read_file" {
+    } else if name == "read_file" or name == "file_exists" {
         append(ps, [T_STR])
     } else if name == "write_file" {
         append(ps, [T_STR])
@@ -1022,6 +1022,7 @@ string_result(name) = {
     if name == "substr" or name == "chr" or name == "str" or name == "read_file" { return T_STR }
     if name == "write_file" or name == "exit" { return T_NONE }
     if name == "args" { return list_ty(T_STR) }
+    if name == "file_exists" { return T_BOOL }
     return T_INT
 }
 

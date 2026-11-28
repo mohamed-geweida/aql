@@ -427,6 +427,8 @@ class FuncGen:
             return self.op3(BIT_OPS[name], a, b)
         if name == "read_file":
             return self.rt("__read_file", (self.expr(e.args[0]), INT), (self.L(e.line), INT))
+        if name == "file_exists":
+            return self.rt("__file_exists", (self.expr(e.args[0]), INT))
         if name == "write_file":
             p, s = (self.expr(x) for x in e.args)
             self.rt("__write_file", (p, INT), (s, INT), (self.L(e.line), INT))

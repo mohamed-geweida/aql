@@ -64,7 +64,7 @@ aqlc/                  the compiler package
   pe_writer.py         PE32+ .exe writer (our linker)
 runtime/runtime.aql    runtime written in Aql (printing, matrix ops, train, RNG)
 selfhost/             the compiler rewritten in Aql (Phase 8e): aqlc.aql (driver: --tokens --tree --ast --symbols --tac --asm build [-O0|-O1])
-                       imports lexer, parser, floats, ast, types, symtab, semantic, ir, optimize, x64, pe (.aql)
+                       imports lexer, parser, floats, ast, sources, types, symtab, semantic, ir, optimize, x64, pe
 examples/              .aql programs (also test inputs)
 tests/                 unittest suites; tests/golden/ holds expected outputs
 tools/                 benchmark.py, make_report.py (report material)
@@ -80,6 +80,8 @@ python aql.py run   examples/hello.aql          # interpret
 python aql.py build examples/hello.aql          # -> build/hello.exe
 python aql.py --tokens|--grammar|--first-follow|--ll1-table|--tree|--trace|--slr|--ast|--symbols|--tac|--asm [-O0|-O1] file.aql
 python -m unittest discover -s tests -v         # all tests
+python aql.py build selfhost/aqlc.aql            # stage 0: the Aql compiler -> build/aqlc.exe
+build\aqlc.exe build selfhost/aqlc.aql          # stage 1: it rebuilds itself (identical file)
 powershell -ExecutionPolicy Bypass -File tools\demo.ps1 [-NoPause] [-RunBenchmark]   # the demo
 python tools/benchmark.py; python tools/make_report.py   # report material
 ```

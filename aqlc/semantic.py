@@ -23,7 +23,7 @@ from .types import (BOOL, ERROR, FLOAT, INT, NONE, STR, UNKNOWN, Type, can_assig
 
 BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear", "len", "substr", "chr", "str",
             "list", "append", "pop", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
-            "args", "exit"]
+            "args", "exit", "file_exists"]
 LIST_BUILTINS = ("list", "append", "pop", "len")
 # string built-ins (SPEC §7a): name -> (allowed types per argument, result type)
 STRING_BUILTINS: dict[str, tuple[tuple[tuple[Type, ...], ...], Type]] = {
@@ -34,6 +34,7 @@ STRING_BUILTINS: dict[str, tuple[tuple[tuple[Type, ...], ...], Type]] = {
     "shl": (((INT,), (INT,)), INT), "shr": (((INT,), (INT,)), INT), "band": (((INT,), (INT,)), INT),
     "bor": (((INT,), (INT,)), INT), "bxor": (((INT,), (INT,)), INT),
     "read_file": (((STR,),), STR), "write_file": (((STR,), (STR,)), NONE), "exit": (((INT,),), NONE),
+    "file_exists": (((STR,),), BOOL),                   # Phase 8e: for import errors in the self-hosted compiler
 }
 STRING_BUILTINS["args"] = ((), list_of(STR))          # args() -> list[str]
 # Intrinsics: only runtime.aql may call them. name -> (parameter types, result type)

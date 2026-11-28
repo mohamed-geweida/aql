@@ -244,7 +244,10 @@ then retired. See SPEC §7 and §7a.
       source (~190,000 listing lines); the sign bit of folded nan constants is tracked like Python
 - [x] `selfhost/pe.aql` (headers, import table, writing the .exe): `aqlc build` writes the same
       .exe as `aql build`, byte for byte, on every program; on the compiler's own source (joined
-      into one file, imports removed) stage 2 == stage 1 already. Still missing for the real
-      bootstrap: `import` inside the Aql compiler
-- [ ] Bootstrap: stage 0 builds `aqlc1.exe`; `aqlc1.exe` builds `aqlc2.exe`; outputs identical
+      into one file, imports removed) stage 2 == stage 1 already
+- [x] `selfhost/sources.aql`: `import` in the Aql compiler (same tokens, errors with file and real
+      line, runtime error lines, .exe as Python on programs with imports); new built-in
+      `file_exists(path)` (SPEC §7a) so a missing import is a normal error
+- [x] Bootstrap: stage 0 (Python) builds `aqlc.exe` from `selfhost/aqlc.aql`; that `aqlc.exe`
+      builds itself into the same file (stage 1 == Python's build, stage 2 == stage 1), tested
 - [ ] `aql.exe` built by itself becomes the official compiler
