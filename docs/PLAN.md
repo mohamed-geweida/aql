@@ -312,6 +312,11 @@ Cut line if late: 9e (CNN) moves after 14 Dec.
       0.66x; whole-process training on digits vs `tools/bench_models_numpy.py`: dense net 0.17 s vs 0.36 s,
       CNN 2.40 s vs 2.15 s (accuracies 0.972 / 0.994 vs 0.964 / 0.986); results in `report/benchmark.md`
 - [x] Element-wise operations: one loop per operator in `runtime.aql` (no call per element): 17 ms -> 9 ms
-      for `a * b + a - b` at 1000x1000, same bits. Not done: fusing a chain into one loop, SIMD for it
+      for `a * b + a - b` at 1000x1000, same bits
+- [x] Element-wise fusion (both compilers): a chain of two or more `+ - * /` / unary minus on arrays
+      becomes one loop in the TAC (no temporaries; operands and `?`-shape checks first, in the same
+      order); 9 ms -> 3.9 ms, NumPy 6.0 ms. `tests/test_fusion.py`: fused == separate, bit for bit, in
+      both back ends; `tests/programs/fusion.aql` in the compiler byte-identity tests. Not done: SIMD
+      in these loops (a single `a * b` is 2.8 ms, NumPy 1.9 ms)
 - [x] README (machine learning, performance against NumPy, tests), demo steps for models, networks and the
       CNN (`tools/demo.ps1`)

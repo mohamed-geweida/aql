@@ -345,6 +345,9 @@ gen_expr(g, e) = {
     }
     if k == "Name" { return var(g, e.name) }
     if k == "Call" { return gen_call(g, e) }
+    if (k == "Binary" or k == "Unary") and elementwise(g, e) {
+        if fusible(g, e) { return fused(g, e) }
+    }
     if k == "Binary" { return gen_binary(g, e) }
     if k == "Unary" {
         x = gen_expr(g, e.a[0])
@@ -390,6 +393,131 @@ gen_expr(g, e) = {
         return op3(g, "load", op3(g, "i+", base, "2"), "")
     }
     return gen_vector_lit(g, e)
+}
+
+# ---------- element-wise chains (Phase 9f): one loop, no temporary arrays ----------
+# (see fused in aqlc/ir.py). A tree node: kind "op" (op, left, right), "arr" (operand: the address)
+# or "num" (operand: a float value); left/right are lists of 0 or 1 nodes.
+record Ew(kind, op, left, right, operand)
+
+ew_leaf(kind, v) = {
+    none = list()
+    if false { append(none, Ew("", "", list(), list(), "")) }
+    return Ew(kind, "", none, copy_ews(none), v)
+}
+
+copy_ews(xs) = {
+    out = list()
+    if false { append(out, Ew("", "", list(), list(), "")) }
+    for i in 0..len(xs) { append(out, xs[i]) }
+    return out
+}
+
+ew_node(op, left, right) = {
+    l = ew_leaf("", "")
+    l_list = l.left
+    append(l_list, left)
+    right_list = l.right
+    append(right_list, right)
+    l.kind = "op"
+    l.op = op
+    return l
+}
+
+# an element-wise operation giving an array (+ - * / with an array, or -array)?
+elementwise(g, e) = {
+    if e.kind == "Binary" {
+        return (e.op == "+" or e.op == "-" or e.op == "*" or e.op == "/") and is_array(ty(g, e))
+    }
+    return e.kind == "Unary" and e.op == "-" and is_array(ty(g, e))
+}
+
+# two or more element-wise operations in a row: worth one fused loop
+fusible(g, e) = {
+    if e.kind == "Unary" { return elementwise(g, e.a[0]) }
+    return elementwise(g, e.a[0]) or elementwise(g, e.b[0])
+}
+
+ew_operands(g, e) = {
+    if not elementwise(g, e) {
+        v = gen_expr(g, e)
+        t = ty(g, e)
+        if is_array(t) { return ew_leaf("arr", v) }
+        return ew_leaf("num", to_float(g, v, t))
+    }
+    if e.kind == "Unary" { return ew_node("*", ew_operands(g, e.a[0]), ew_leaf("num", "-1.0")) }
+    left = ew_operands(g, e.a[0])
+    right = ew_operands(g, e.b[0])
+    lt = ty(g, e.a[0])
+    rt_ = ty(g, e.b[0])
+    if is_array(lt) and is_array(rt_) and (has_any_size(lt) or has_any_size(rt_)) {
+        vec = "0"
+        if lt.kind == "vector" { vec = "1" }
+        r = rt(g, "__check_same", [ew_array(left), ew_array(right), ew_code(e.op), vec, lit(real_line(e.line))],
+               int_types(5))
+    }
+    return ew_node(e.op, left, right)
+}
+
+ew_has_array(tree) = {
+    if tree.kind == "op" { return ew_has_array(tree.left[0]) or ew_has_array(tree.right[0]) }
+    return tree.kind == "arr"
+}
+
+# an array with the shape of this subtree's result: its first array operand
+ew_array(tree) = {
+    if tree.kind == "arr" { return tree.operand }
+    if tree.kind == "op" {
+        if ew_has_array(tree.left[0]) { return ew_array(tree.left[0]) }
+        return ew_array(tree.right[0])
+    }
+    return ""
+}
+
+ew_bases(g, tree, bases) = {
+    if tree.kind == "arr" {
+        append(bases, op3(g, "i+", tree.operand, "2"))
+    } else if tree.kind == "op" {
+        ew_bases(g, tree.left[0], bases)
+        ew_bases(g, tree.right[0], bases)
+    }
+}
+
+ew_element(g, tree, bases, i, k) = {
+    if tree.kind == "num" { return tree.operand }
+    if tree.kind == "arr" {
+        k[0] = k[0] + 1
+        return op3(g, "load", op3(g, "i+", bases[k[0] - 1], i), "")
+    }
+    left = ew_element(g, tree.left[0], bases, i, k)
+    right = ew_element(g, tree.right[0], bases, i, k)
+    return op3(g, "f" + tree.op, left, right)
+}
+
+fused(g, e) = {
+    tree = ew_operands(g, e)
+    first = ew_array(tree)
+    rows_v = op3(g, "loadi", first, "")
+    q = rt(g, "__new", [rows_v, op3(g, "loadi", op3(g, "i+", first, "1"), "")], int_types(2))
+    q_rows = op3(g, "loadi", q, "")
+    n = op3(g, "i*", q_rows, op3(g, "loadi", op3(g, "i+", q, "1"), ""))
+    bases = empty_strs()
+    ew_bases(g, tree, bases)
+    out = op3(g, "i+", q, "2")
+    i = temp(g)
+    emit(g, "=", "0", "", i)
+    top = new_label(g)
+    end = new_label(g)
+    emit(g, "label", "", "", top)
+    emit(g, "iffalse", op3(g, "i<", i, n), "", end)
+    k = empty_ints()
+    append(k, 0)
+    elem_v = ew_element(g, tree, bases, i, k)
+    emit(g, "store", op3(g, "i+", out, i), elem_v, "")
+    emit(g, "i+", i, "1", i)
+    emit(g, "goto", "", "", top)
+    emit(g, "label", "", "", end)
+    return q
 }
 
 ew_code(op) = {

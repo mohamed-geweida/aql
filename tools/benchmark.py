@@ -284,11 +284,13 @@ def sweep(numpy: bool) -> list[str]:
     n, reps = 1000, 10
     body = "a * b + a - b"
     t_ew, out = per_rep("ew", n, reps, body)
-    lines += ["", f"Element-wise chain `{body}` on 1000 x 1000 (three passes over memory, two temporaries): "
-              f"Aql {t_ew * 1000:.2f} ms"]
-    if numpy:
-        t_np = run_numpy(numpy_square(n, reps, body), out, "ew")
-        lines[-1] += f", NumPy {t_np * 1000:.2f} ms (ratio {t_np / t_ew:.2f})."
+    t_one, out_one = per_rep("ew1", n, reps, "a * b")
+    lines += ["", "| Element-wise, 1000 x 1000 | Aql | NumPy | NumPy / Aql |", "|---|---|---|---|"]
+    for text, t_aql, result in ((f"`{body}` (Aql: one fused loop; NumPy: three passes, two temporaries)", t_ew, out),
+                                ("`a * b` (one operation)", t_one, out_one)):
+        t_np = run_numpy(numpy_square(n, reps, text.split("`")[1]), result, "ew") if numpy else None
+        np_text = f"{t_np * 1000:.2f} ms | {t_np / t_aql:.2f}" if t_np else "- | -"
+        lines.append(f"| {text} | {t_aql * 1000:.2f} ms | {np_text} |")
     lines += ["", "## Training on digits, whole process (Phase 9f)", "",
               "Read `data/digits.csv`, shuffle, train on 1300 images (batch 32, Adam), test on 497. The NumPy "
               "script ([`tools/bench_models_numpy.py`](../tools/bench_models_numpy.py)) has the same layers and "
@@ -309,8 +311,10 @@ def sweep(numpy: bool) -> list[str]:
               "  (fused multiply-add, cache blocking, all cores) is about 2-2.5x faster. Aql's default keeps every",
               "  sum in the interpreter's order with no FMA, so its results are bit-identical; `-Ofast` uses FMA",
               "  (not bit-exact) and gains 10-25%.",
-              "- Element-wise: each Aql operation is one compiled loop that writes a new matrix (no SIMD, and",
-              "  `a * b + a - b` is not fused into one loop); NumPy's loops are vectorized, so it stays faster.",
+              "- Element-wise: a chain like `a * b + a - b` compiles to one loop that reads each input once and",
+              "  writes one result, with exactly the same bits as separate operations; NumPy runs one vectorized",
+              "  pass per operation, so Aql wins chains. A single operation is still a little faster in NumPy",
+              "  (its loop uses SIMD; Aql's is scalar).",
               "- Whole programs: the dense network trains faster in Aql than in Python + NumPy, because there is",
               "  no interpreter to start or library to import and its small products have no per-call overhead.",
               "  The CNN does more arithmetic per call, and the two are about even."]

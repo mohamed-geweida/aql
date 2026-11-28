@@ -356,6 +356,8 @@ class FuncGen:
             return self.var(e.name)
         if isinstance(e, A.Call):
             return self.call(e)
+        if self.elementwise(e) and self.fusible(e):
+            return self.fused(e)
         if isinstance(e, A.Binary):
             return self.binary(e)
         if isinstance(e, A.Unary):
@@ -585,6 +587,91 @@ class FuncGen:
         if name == "shuffle":
             return self.rt("__shuffle", (x, INT), (y, INT), (1 if t.kind == "vector" else 0, INT))
         return self.rt("__" + name, (x, INT), (y, INT), (line, INT))     # accuracy, mse
+
+    # ---- element-wise chains (Phase 9f): one loop, no temporary arrays ----
+
+    def elementwise(self, e: A.AST) -> bool:
+        """Is e an element-wise operation giving an array (+ - * / with an array, or -array)?"""
+        if isinstance(e, A.Binary):
+            return e.op in EW_OPS and is_array(self.ty(e))
+        return isinstance(e, A.Unary) and e.op == "-" and is_array(self.ty(e))
+
+    def fusible(self, e: A.AST) -> bool:
+        """Two or more element-wise operations in a row: worth one fused loop."""
+        if isinstance(e, A.Unary):
+            return self.elementwise(e.operand)
+        return self.elementwise(e.left) or self.elementwise(e.right)
+
+    def fused(self, e: A.AST) -> str:
+        """`a * b + a - b` as one loop over the elements: q[i] = a[i] * b[i] + a[i] - b[i]. Every
+        element gets the same float operations in the same order as the separate __ew/__ews calls
+        (unary minus: x * -1.0), so the bits are identical. Operands and shape checks come first, in
+        the order the separate calls would make them."""
+        tree = self.ew_operands(e)
+        first = self.ew_array(tree)
+        q = self.rt("__new", (self.op3("loadi", first, None), INT), (self.op3("loadi", self.op3("i+", first, 1), None), INT))
+        n = self.op3("i*", self.op3("loadi", q, None), self.op3("loadi", self.op3("i+", q, 1), None))
+        bases: list[object] = []
+        self.ew_bases(tree, bases)
+        out = self.op3("i+", q, 2)
+        i = self.temp()
+        self.emit("=", 0, None, i)
+        top, end = self.label(), self.label()
+        self.emit("label", res=top)
+        self.emit("iffalse", self.op3("i<", i, n), None, end)
+        value = self.ew_element(tree, bases, i, [0])
+        self.emit("store", self.op3("i+", out, i), value)
+        self.emit("i+", i, 1, i)
+        self.emit("goto", res=top)
+        self.emit("label", res=end)
+        return q
+
+    def ew_operands(self, e: A.AST) -> tuple:
+        """Evaluate the operands of an element-wise tree: ("op", op, left, right), ("arr", address)
+        or ("num", float value); unary minus is ("op", "*", x, ("num", -1.0))."""
+        if not self.elementwise(e):
+            v = self.expr(e)
+            t = self.ty(e)
+            return ("arr", v) if is_array(t) else ("num", self.to_float(v, t))
+        if isinstance(e, A.Unary):
+            return ("op", "*", self.ew_operands(e.operand), ("num", -1.0))
+        left, right = self.ew_operands(e.left), self.ew_operands(e.right)
+        lt, rt_ = self.ty(e.left), self.ty(e.right)
+        if is_array(lt) and is_array(rt_) and (has_any_size(lt) or has_any_size(rt_)):
+            self.rt("__check_same", (self.ew_array(left), INT), (self.ew_array(right), INT), (EW_OPS[e.op], INT),
+                    (1 if lt.kind == "vector" else 0, INT), (self.L(e.line), INT))
+        return ("op", e.op, left, right)
+
+    def ew_array(self, tree: tuple) -> object:
+        """An array with the shape of this subtree's result: its first array operand."""
+        if tree[0] == "arr":
+            return tree[1]
+        if tree[0] == "op":
+            return self.ew_array(tree[2]) if self.ew_has_array(tree[2]) else self.ew_array(tree[3])
+        return None
+
+    def ew_has_array(self, tree: tuple) -> bool:
+        if tree[0] == "op":
+            return self.ew_has_array(tree[2]) or self.ew_has_array(tree[3])
+        return tree[0] == "arr"
+
+    def ew_bases(self, tree: tuple, bases: list[object]) -> None:
+        """The address of element 0 of every array operand, left to right (computed before the loop)."""
+        if tree[0] == "arr":
+            bases.append(self.op3("i+", tree[1], 2))
+        elif tree[0] == "op":
+            self.ew_bases(tree[2], bases)
+            self.ew_bases(tree[3], bases)
+
+    def ew_element(self, tree: tuple, bases: list[object], i: str, k: list[int]) -> object:
+        if tree[0] == "num":
+            return tree[1]
+        if tree[0] == "arr":
+            k[0] += 1
+            return self.op3("load", self.op3("i+", bases[k[0] - 1], i), None)
+        left = self.ew_element(tree[2], bases, i, k)
+        right = self.ew_element(tree[3], bases, i, k)
+        return self.op3("f" + tree[1], left, right)
 
     def size(self, x: object, t: Type, axis: int) -> object:
         """Size `axis` (0 rows, 1 columns; a vector's length counts as columns) of array x: the

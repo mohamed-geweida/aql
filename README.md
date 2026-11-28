@@ -267,10 +267,17 @@ bit-identical. `-Ofast` allows fused multiply-add (not bit-exact).
 | Dense network 64-32-10, 30 epochs (Adam) | **0.17 s** (0.972) | 0.36 s (0.964) |
 | CNN conv16-conv16-pool-dense10, 40 epochs (Adam) | 2.40 s (0.994) | 2.15 s (0.986) |
 
-Honestly: NumPy's BLAS is about 2–2.5× faster on large products and about 1.5× faster on
-element-wise chains (`a * b + a - b`, 1000×1000: 8.9 ms against 5.9 ms). Aql wins whole programs
-of small and medium size, because it has no interpreter to start or library to import (an Aql
-`.exe` starts in 5 ms, a NumPy script in about 0.3 s). On the CNN the two are about even.
+| Element-wise, 1000×1000 | Aql `.exe` | NumPy |
+|---|---|---|
+| `a * b + a - b` | **3.9 ms** (one fused loop) | 6.0 ms (three passes) |
+| `a * b` | 2.8 ms | 1.9 ms |
+
+Honestly: NumPy's BLAS is about 2–2.5× faster on large matrix products, and its single element-wise
+operations are faster too (SIMD loops). Aql compiles a chain of element-wise operations into one loop
+with no temporary arrays (bit-identical to doing them one by one), which beats NumPy's one pass per
+operation. Aql also wins whole programs of small and medium size, because it has no interpreter to
+start or library to import (an Aql `.exe` starts in 5 ms, a NumPy script in about 0.3 s). On the
+CNN the two are about even.
 
 ## Testing
 
