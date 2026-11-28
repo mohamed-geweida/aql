@@ -25,7 +25,8 @@ ALU = {"add": (0x01, 0), "or": (0x09, 1), "and": (0x21, 4), "sub": (0x29, 5), "x
 SSE = {"addsd": 0x58, "mulsd": 0x59, "subsd": 0x5C, "divsd": 0x5E, "sqrtsd": 0x51}
 PACKED = {"addpd": 0x58, "mulpd": 0x59, "xorpd": 0x57, "unpcklpd": 0x14, "movapd": 0x28}
 # AVX (VEX-encoded, 256-bit ymm registers, 4 doubles): name -> (opcode map 1 = 0F / 2 = 0F38, opcode, W)
-VEX_OPS = {"vaddpd": (1, 0x58, 0), "vmulpd": (1, 0x59, 0), "vxorpd": (1, 0x57, 0), "vfmadd231pd": (2, 0xB8, 1)}
+VEX_OPS = {"vaddpd": (1, 0x58, 0), "vmulpd": (1, 0x59, 0), "vxorpd": (1, 0x57, 0), "vfmadd231pd": (2, 0xB8, 1),
+           "vsubpd": (1, 0x5C, 0), "vdivpd": (1, 0x5E, 0)}
 
 
 @dataclass(frozen=True)

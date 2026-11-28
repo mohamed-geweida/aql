@@ -415,6 +415,8 @@ x_vop(a, op, d, s1, s2) = {
     if op == "vfmadd231pd" { return x_vex(a, 2, 1, hx("B8"), d, s1, s2, NO_MEM, text) }
     opcode = hx("58")
     if op == "vmulpd" { opcode = hx("59") }
+    if op == "vsubpd" { opcode = hx("5C") }
+    if op == "vdivpd" { opcode = hx("5E") }
     if op == "vxorpd" { opcode = hx("57") }
     return x_vex(a, 1, 0, opcode, d, s1, s2, NO_MEM, text)
 }
@@ -1125,11 +1127,13 @@ xf_floor_divide(g, ins) = {
 xf_call(g, ins) = {
     a = g.cg.a
     pending = g.pending
-    if ins.a1 == "__mmk" {                              # the matrix-multiply kernel: native rt_mmk
+    if ins.a1 == "__mmk" or ins.a1 == "__ewk" {         # the kernels: native rt_mmk, rt_ewk
+        count = 6
+        if ins.a1 == "__ewk" { count = 5 }
         args6 = empty_strs()
-        for i in len(pending) - 6..len(pending) { append(args6, pending[i]) }
-        for i in 0..6 { z = pop(pending) }
-        for i in 0..6 {
+        for i in len(pending) - count..len(pending) { append(args6, pending[i]) }
+        for i in 0..count { z = pop(pending) }
+        for i in 0..count {
             if i < 4 {
                 xf_load(g, arg_reg(i), args6[i])
             } else {
@@ -1137,7 +1141,7 @@ xf_call(g, ins) = {
                 x_mov_mr(a, mem(RSP, 32 + 8 * (i - 4)), RAX)
             }
         }
-        x_call(a, "rt_mmk")
+        if count == 6 { x_call(a, "rt_mmk") } else { x_call(a, "rt_ewk") }
         return 0
     }
     callee = g.cg.tg.fns[map_at(g.cg.fn_ids, ins.a1)]
@@ -1286,6 +1290,192 @@ support_routines(cg) = {
     x_mov_imm(a, RCX, 1)
     x_call(a, "rt_exit")
     matmul_kernel(cg)
+    elementwise_kernel(cg)
+}
+
+# ---------- the element-wise kernel (Phase 9f; like CodeGen.elementwise_kernel) ----------
+# rt_ewk(x, y, q, n, kind): q[i] = x[i] (op) y[i] (kind op), x[i] (op) y[0] (op + 4), y[0] (op) x[i]
+# (op + 8); op 0 + 1 - 2 * 3 /. Big arrays are cut into EWK_THREADS slices run by threads;
+# rt_ewk_part does one slice (AVX 4 at a time, then one at a time), with the interpreter's bits.
+EW_SSE = ["addsd", "subsd", "mulsd", "divsd"]
+EW_VEX = ["vaddpd", "vsubpd", "vmulpd", "vdivpd"]
+EWK_X = -32                                             # rt_ewk's locals (rbp-relative)
+EWK_Y = -40
+EWK_Q = -48
+EWK_N = -56
+EWK_KIND = -64
+EWK_THREADS = 8
+EWK_MIN_WORK = 131072
+EWK_BLOCKS = 48                                         # rsp-relative: one 8-slot block per thread
+EWK_HANDLES = 560
+EWK_FRAME = 664
+
+# block slot `k` (at r8) = the local at rbp + off
+ewk_copy(a, off, k) = {
+    x_mov_rm(a, RAX, mem(RBP, off))
+    x_mov_mr(a, mem(R8, 8 * k), RAX)
+}
+
+elementwise_kernel(cg) = {
+    a = cg.a
+    x_label(a, "rt_ewk")
+    x_push(a, RBP)
+    x_mov_rr(a, RBP, RSP)
+    x_push(a, RBX)
+    x_push(a, RSI)
+    x_push(a, RDI)
+    x_alu_imm(a, "sub", RSP, EWK_FRAME)
+    x_lea(a, RAX, mem_x(R15, 0, RCX, 8))                # cell address -> byte address
+    x_mov_mr(a, mem(RBP, EWK_X), RAX)
+    x_lea(a, RAX, mem_x(R15, 0, RDX, 8))
+    x_mov_mr(a, mem(RBP, EWK_Y), RAX)
+    x_lea(a, RAX, mem_x(R15, 0, R8, 8))
+    x_mov_mr(a, mem(RBP, EWK_Q), RAX)
+    x_mov_mr(a, mem(RBP, EWK_N), R9)
+    x_mov_rm(a, RAX, mem(RBP, 48))                      # kind: the 5th argument
+    x_mov_mr(a, mem(RBP, EWK_KIND), RAX)
+    x_mov_imm(a, RBX, 1)                                # rbx = threads
+    x_alu_imm(a, "cmp", R9, EWK_MIN_WORK)
+    x_jcc(a, "l", "rt_ewk_one_thread")
+    x_mov_imm(a, RBX, EWK_THREADS)
+    x_label(a, "rt_ewk_one_thread")
+    x_mov_rr(a, RAX, R9)                                # rsi = slice = ceil(n / threads), a multiple of 4
+    x_alu(a, "add", RAX, RBX)
+    x_alu_imm(a, "sub", RAX, 1)
+    x_cqo(a)
+    x_idiv(a, RBX)
+    x_alu_imm(a, "add", RAX, 3)
+    x_alu_imm(a, "and", RAX, -4)
+    x_mov_rr(a, RSI, RAX)
+    x_mov_imm(a, RDI, 0)                                # rdi = slice number, r11 = its first element
+    x_mov_imm(a, R11, 0)
+    x_label(a, "rt_ewk_fill")
+    x_alu(a, "cmp", RDI, RBX)
+    x_jcc(a, "ge", "rt_ewk_filled")
+    x_mov_rr(a, RDX, RDI)
+    times64(a, RDX)
+    x_lea(a, R8, mem_x(RSP, EWK_BLOCKS, RDX, 1))
+    ewk_copy(a, EWK_X, 0)
+    ewk_copy(a, EWK_Y, 1)
+    ewk_copy(a, EWK_Q, 2)
+    ewk_copy(a, EWK_KIND, 5)
+    for k in 3..5 {                                     # first and end element, at most n
+        x_mov_rr(a, RAX, R11)
+        x_mov_rm(a, RCX, mem(RBP, EWK_N))
+        x_alu(a, "cmp", RAX, RCX)
+        x_jcc(a, "le", "rt_ewk_fill_" + str(k))
+        x_mov_rr(a, RAX, RCX)
+        x_label(a, "rt_ewk_fill_" + str(k))
+        x_mov_mr(a, mem(R8, 8 * k), RAX)
+        if k == 3 { x_alu(a, "add", R11, RSI) }
+    }
+    x_alu_imm(a, "add", RDI, 1)
+    x_jmp(a, "rt_ewk_fill")
+    x_label(a, "rt_ewk_filled")
+    # start threads 1..T-1 (CreateThread(NULL, 0, rt_ewk_part, &block, 0, NULL)); run slice 0 here
+    x_mov_imm(a, RSI, 1)
+    x_label(a, "rt_ewk_start")
+    x_alu(a, "cmp", RSI, RBX)
+    x_jcc(a, "ge", "rt_ewk_started")
+    x_mov_rr(a, RDX, RSI)
+    times64(a, RDX)
+    x_lea(a, R9, mem_x(RSP, EWK_BLOCKS, RDX, 1))
+    x_mov_imm(a, RCX, 0)
+    x_mov_imm(a, RDX, 0)
+    z = x_lea_label(a, R8, "rt_ewk_part")
+    x_mov_imm(a, RAX, 0)
+    x_mov_mr(a, mem(RSP, 32), RAX)
+    x_mov_mr(a, mem(RSP, 40), RAX)
+    x_call_mem(a, rip("CreateThread"))
+    x_mov_mr(a, mem_x(RSP, EWK_HANDLES, RSI, 8), RAX)
+    x_test(a, RAX, RAX)
+    x_jcc(a, "ne", "rt_ewk_next_start")
+    x_mov_rr(a, RDX, RSI)                               # no thread: do that slice here
+    times64(a, RDX)
+    x_lea(a, RCX, mem_x(RSP, EWK_BLOCKS, RDX, 1))
+    x_call(a, "rt_ewk_part")
+    x_label(a, "rt_ewk_next_start")
+    x_alu_imm(a, "add", RSI, 1)
+    x_jmp(a, "rt_ewk_start")
+    x_label(a, "rt_ewk_started")
+    x_lea(a, RCX, mem(RSP, EWK_BLOCKS))
+    x_call(a, "rt_ewk_part")
+    x_mov_imm(a, RSI, 1)                                # wait for the others, close their handles
+    x_label(a, "rt_ewk_wait")
+    x_alu(a, "cmp", RSI, RBX)
+    x_jcc(a, "ge", "rt_ewk_done")
+    x_mov_rm(a, RCX, mem_x(RSP, EWK_HANDLES, RSI, 8))
+    x_test(a, RCX, RCX)
+    x_jcc(a, "e", "rt_ewk_next_wait")
+    x_mov_imm(a, RDX, -1)                               # INFINITE
+    x_call_mem(a, rip("WaitForSingleObject"))
+    x_mov_rm(a, RCX, mem_x(RSP, EWK_HANDLES, RSI, 8))
+    x_call_mem(a, rip("CloseHandle"))
+    x_label(a, "rt_ewk_next_wait")
+    x_alu_imm(a, "add", RSI, 1)
+    x_jmp(a, "rt_ewk_wait")
+    x_label(a, "rt_ewk_done")
+    x_alu_imm(a, "add", RSP, EWK_FRAME)
+    x_pop(a, RDI)
+    x_pop(a, RSI)
+    x_pop(a, RBX)
+    x_pop(a, RBP)
+    x_ret(a)
+
+    # rt_ewk_part(block): elements first..end of one slice; block = x, y, q, first, end, kind (byte
+    # addresses). Also a thread's start routine, so it keeps the callee-saved registers and returns 0.
+    x_label(a, "rt_ewk_part")
+    x_mov_rm(a, RDX, mem(RCX, 8))
+    x_mov_rm(a, R8, mem(RCX, 16))
+    x_mov_rm(a, RAX, mem(RCX, 24))                      # rax = i
+    x_mov_rm(a, R9, mem(RCX, 32))
+    x_mov_rm(a, R10, mem(RCX, 40))
+    x_mov_rm(a, RCX, mem(RCX, 0))
+    for kind in 0..12 {
+        x_alu_imm(a, "cmp", R10, kind)
+        x_jcc(a, "e", "rt_ewk_" + str(kind))
+    }
+    x_jmp(a, "rt_ewk_part_end")
+    for kind in 0..12 {
+        op = kind % 4
+        mode = kind // 4
+        p = "rt_ewk_" + str(kind) + "_"
+        x_label(a, "rt_ewk_" + str(kind))
+        x_mov_rm(a, R11, rip("cpu"))
+        x_alu_imm(a, "and", R11, CPU_AVX)
+        x_jcc(a, "e", p + "one")
+        x_mov_rr(a, R11, R9)
+        x_alu_imm(a, "sub", R11, 3)                     # 4 at a time while i + 4 <= end
+        if mode > 0 { x_vbroadcast(a, 1, mem(RDX, 0)) }
+        x_label(a, p + "four")
+        x_alu(a, "cmp", RAX, R11)
+        x_jcc(a, "ge", p + "rest")
+        x_vload(a, 0, mem_x(RCX, 0, RAX, 8))
+        if mode == 0 { x_vload(a, 1, mem_x(RDX, 0, RAX, 8)) }
+        if mode == 2 { z = x_vop(a, EW_VEX[op], 0, 1, 0) } else { z = x_vop(a, EW_VEX[op], 0, 0, 1) }
+        x_vstore(a, mem_x(R8, 0, RAX, 8), 0)
+        x_alu_imm(a, "add", RAX, 4)
+        x_jmp(a, p + "four")
+        x_label(a, p + "rest")
+        x_vzeroupper(a)
+        x_label(a, p + "one")
+        x_alu(a, "cmp", RAX, R9)
+        x_jcc(a, "ge", "rt_ewk_part_end")
+        x_movsd_load(a, 0, mem_x(RCX, 0, RAX, 8))
+        if mode == 0 { x_movsd_load(a, 1, mem_x(RDX, 0, RAX, 8)) } else { x_movsd_load(a, 1, mem(RDX, 0)) }
+        if mode == 2 {
+            x_sse(a, EW_SSE[op], 1, 0)
+            x_movsd_store(a, mem_x(R8, 0, RAX, 8), 1)
+        } else {
+            x_sse(a, EW_SSE[op], 0, 1)
+            x_movsd_store(a, mem_x(R8, 0, RAX, 8), 0)
+        }
+        x_alu_imm(a, "add", RAX, 1)
+        x_jmp(a, p + "one")
+    }
+    x_label(a, "rt_ewk_part_end")
+    x_mov_imm(a, RAX, 0)
+    x_ret(a)
 }
 
 # ---------- the matrix-multiply kernel (Phase 9a; like CodeGen.matmul_kernel) ----------

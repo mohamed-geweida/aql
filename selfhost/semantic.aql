@@ -185,7 +185,7 @@ network_layers(args) = {
 LIST_BUILTINS = ["list", "append", "pop", "len"]
 STRING_BUILTINS = ["substr", "chr", "str", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
                    "exit", "args", "file_exists"]
-INTRINSIC_NAMES = ["__mmk", "__loadb", "__storeb", "__alloc", "__load", "__loadi", "__store", "__storei", "__putc", "__exit", "__float",
+INTRINSIC_NAMES = ["__mmk", "__ewk", "__loadb", "__storeb", "__alloc", "__load", "__loadi", "__store", "__storei", "__putc", "__exit", "__float",
                    "__trunc", "__sqrt", "__write", "__readf", "__writef", "__cmdline"]
 MAX_SPECS = 50
 MAX_PASSES = 50
@@ -1049,12 +1049,14 @@ intrinsic_params(name) = {
     if name == "__write" { return [T_STR] }
     if name == "__cmdline" { return empty_types() }
     if name == "__mmk" { return int_types(6) }          # matrix-multiply kernel (Phase 9a)
+    if name == "__ewk" { return int_types(5) }          # element-wise kernel (Phase 9f)
     return [T_INT]
 }
 
 intrinsic_result(name) = {
     if name == "__load" or name == "__float" or name == "__sqrt" { return T_FLOAT }
-    if name == "__store" or name == "__storei" or name == "__putc" or name == "__exit" or name == "__write" or name == "__mmk" or name == "__storeb" {
+    if name == "__store" or name == "__storei" or name == "__putc" or name == "__exit" or name == "__write" or name == "__mmk" or name == "__storeb"
+       or name == "__ewk" {
         return T_NONE
     }
     return T_INT

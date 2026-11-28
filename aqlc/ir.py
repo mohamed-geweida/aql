@@ -497,10 +497,10 @@ class FuncGen:
         if name == "__write":
             self.write(e.args[0].value)
             return None
-        if name == "__mmk":                               # the matrix-multiply kernel: `call __mmk, 6`
-            for x in [self.expr(a) for a in e.args]:      # (native rt_mmk in the .exe)
+        if name in ("__mmk", "__ewk"):                    # the kernels: `call __mmk, 6`, `call __ewk, 5`
+            for x in [self.expr(a) for a in e.args]:      # (native rt_mmk, rt_ewk in the .exe)
                 self.emit("param", x)
-            self.emit("call", "__mmk", 6, None)
+            self.emit("call", name, len(e.args), None)
             return None
         if name in INTRINSIC_OPS:
             op = INTRINSIC_OPS[name]

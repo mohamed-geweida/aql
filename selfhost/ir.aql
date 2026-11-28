@@ -677,11 +677,11 @@ gen_call(g, e) = {
         write_text(g, e.xs[0].text)
         return ""
     }
-    if name == "__mmk" {                                # the matrix-multiply kernel: `call __mmk, 6`
-        vals = empty_strs()                             # (native rt_mmk in the .exe)
+    if name == "__mmk" or name == "__ewk" {             # the kernels: `call __mmk, 6`, `call __ewk, 5`
+        vals = empty_strs()                             # (native rt_mmk, rt_ewk in the .exe)
         for i in 0..len(e.xs) { append(vals, gen_expr(g, e.xs[i])) }
         for i in 0..len(vals) { emit(g, "param", vals[i], "", "") }
-        emit(g, "call", "__mmk", "6", "")
+        emit(g, "call", name, str(len(e.xs)), "")
         return ""
     }
     if index_of(INTRINSIC_NAMES, name) >= 0 {

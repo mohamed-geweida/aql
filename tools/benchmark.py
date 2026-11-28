@@ -285,9 +285,10 @@ def sweep(numpy: bool) -> list[str]:
     body = "a * b + a - b"
     t_ew, out = per_rep("ew", n, reps, body)
     t_one, out_one = per_rep("ew1", n, reps, "a * b")
+    t_num, out_num = per_rep("ew2", n, reps, "a * 2.0")
     lines += ["", "| Element-wise, 1000 x 1000 | Aql | NumPy | NumPy / Aql |", "|---|---|---|---|"]
-    for text, t_aql, result in ((f"`{body}` (Aql: one fused loop; NumPy: three passes, two temporaries)", t_ew, out),
-                                ("`a * b` (one operation)", t_one, out_one)):
+    for text, t_aql, result in (("`a * b`", t_one, out_one), ("`a * 2.0`", t_num, out_num),
+                                (f"`{body}` (Aql: one fused loop, one result array)", t_ew, out)):
         t_np = run_numpy(numpy_square(n, reps, text.split("`")[1]), result, "ew") if numpy else None
         np_text = f"{t_np * 1000:.2f} ms | {t_np / t_aql:.2f}" if t_np else "- | -"
         lines.append(f"| {text} | {t_aql * 1000:.2f} ms | {np_text} |")
@@ -311,10 +312,11 @@ def sweep(numpy: bool) -> list[str]:
               "  (fused multiply-add, cache blocking, all cores) is about 2-2.5x faster. Aql's default keeps every",
               "  sum in the interpreter's order with no FMA, so its results are bit-identical; `-Ofast` uses FMA",
               "  (not bit-exact) and gains 10-25%.",
-              "- Element-wise: a chain like `a * b + a - b` compiles to one loop that reads each input once and",
-              "  writes one result, with exactly the same bits as separate operations; NumPy runs one vectorized",
-              "  pass per operation, so Aql wins chains. A single operation is still a little faster in NumPy",
-              "  (its loop uses SIMD; Aql's is scalar).",
+              "- Element-wise: one operation runs a native kernel (AVX, 4 numbers per instruction, and for big",
+              "  arrays 8 threads: writing fresh memory is the slow part, since Aql never reuses memory) and",
+              "  beats NumPy's single-threaded loop. A chain like `a * b + a - b` compiles to one loop with",
+              "  one result array; that loop is scalar and single-threaded, so it is about as fast as three",
+              "  kernel calls but uses a third of the memory. All of these give exactly the interpreter's bits.",
               "- Whole programs: the dense network trains faster in Aql than in Python + NumPy, because there is",
               "  no interpreter to start or library to import and its small products have no per-call overhead.",
               "  The CNN does more arithmetic per call, and the two are about even."]

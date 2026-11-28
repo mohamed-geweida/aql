@@ -529,45 +529,20 @@ __list_popf(l, line) = __load(__list_take(l, line))
 
 # ---------- element-wise arithmetic (op: 0 +, 1 -, 2 *, 3 /) ----------
 
-# one loop per operator, so the loop body has no call and no test (Phase 9f)
+# __ewk (Phase 9f): q[i] = x[i] (op) y[i] (kind op), x[i] (op) y[0] (op + 4) or y[0] (op) x[i]
+# (op + 8), on the cells from x, y, q; the .exe runs it as native AVX code with the same bits
 __ew(a, b, op) = {
-    n = __size(a)
     q = __new(__loadi(a), __loadi(a + 1))
-    x = a + 2
-    y = b + 2
-    z = q + 2
-    if op == 0 {
-        for i in 0..n { __store(z + i, __load(x + i) + __load(y + i)) }
-    } else if op == 1 {
-        for i in 0..n { __store(z + i, __load(x + i) - __load(y + i)) }
-    } else if op == 2 {
-        for i in 0..n { __store(z + i, __load(x + i) * __load(y + i)) }
-    } else {
-        for i in 0..n { __store(z + i, __load(x + i) / __load(y + i)) }
-    }
+    __ewk(a + 2, b + 2, q + 2, __size(a), op)
     return q
 }
 
-# array (op) scalar, or scalar (op) array when left == 1; one loop per case, like __ew
-# (x + s and x * s give the same bits as s + x and s * x)
+# array (op) scalar, or scalar (op) array when left == 1
 __ews(a, s, op, left) = {
-    n = __size(a)
     q = __new(__loadi(a), __loadi(a + 1))
-    x = a + 2
-    z = q + 2
-    if op == 0 {
-        for i in 0..n { __store(z + i, __load(x + i) + s) }
-    } else if op == 2 {
-        for i in 0..n { __store(z + i, __load(x + i) * s) }
-    } else if op == 1 and left == 1 {
-        for i in 0..n { __store(z + i, s - __load(x + i)) }
-    } else if op == 1 {
-        for i in 0..n { __store(z + i, __load(x + i) - s) }
-    } else if left == 1 {
-        for i in 0..n { __store(z + i, s / __load(x + i)) }
-    } else {
-        for i in 0..n { __store(z + i, __load(x + i) / s) }
-    }
+    cell = __alloc(1)
+    __store(cell, s)
+    __ewk(a + 2, cell, q + 2, __size(a), op + 4 + 4 * left)
     return q
 }
 

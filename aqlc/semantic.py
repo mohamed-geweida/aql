@@ -65,6 +65,7 @@ INTRINSICS: dict[str, tuple[tuple[Type, ...], Type]] = {
     "__sqrt": ((FLOAT,), FLOAT), "__write": ((STR,), NONE),
     "__readf": ((INT,), INT), "__writef": ((INT, INT), INT), "__cmdline": ((), INT),
     "__mmk": ((INT, INT, INT, INT, INT, INT), NONE),    # matrix-multiply kernel (Phase 9a)
+    "__ewk": ((INT, INT, INT, INT, INT), NONE),         # element-wise kernel (Phase 9f)
     "__loadb": ((INT,), INT), "__storeb": ((INT, INT), NONE),   # one byte at a byte address (packed strings)
 }
 MAX_SPECS = 50

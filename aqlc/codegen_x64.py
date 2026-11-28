@@ -34,6 +34,16 @@ DATA = {"stdout": 0, "heap_next": 8, "depth": 16, "buf_len": 24, "exit_code": 32
         "committed": 48, "got": 56, "cpu": 64, "buf": 72, "pathbuf": 72 + BUF_SIZE, "iobuf": 72 + BUF_SIZE + PATH_MAX}
 DATA_SIZE = 72 + BUF_SIZE + PATH_MAX + IOBUF
 CPU_AVX, CPU_FMA = 1, 2                 # bits of the "cpu" variable, set at start-up (Phase 9a)
+EW_SSE = ("addsd", "subsd", "mulsd", "divsd")     # rt_ewk: op 0 + 1 - 2 * 3 / (Phase 9f)
+EW_VEX = ("vaddpd", "vsubpd", "vmulpd", "vdivpd")
+# rt_ewk's locals (below its 3 saved registers) and arrays (above 48 bytes of call space): one 8-slot
+# block and one handle per thread
+EWK_X, EWK_Y, EWK_Q, EWK_N, EWK_KIND = range(-32, -72, -8)
+EWK_THREADS = 8
+EWK_MIN_WORK = 131_072                  # elements; fewer: one thread (starting threads costs more)
+EWK_BLOCKS = 48
+EWK_HANDLES = EWK_BLOCKS + 64 * EWK_THREADS
+EWK_FRAME = 664                         # 48 + 512 blocks + 64 handles + 40 locals (rsp 16-aligned)
 # rt_mmk's local variables, below its 6 saved registers (rbp-relative), and its arrays (rsp-relative,
 # above the 48 bytes of outgoing-call space): one 8-slot parameter block and one handle per thread
 MMK_A, MMK_B, MMK_C, MMK_R, MMK_K, MMK_COLS, MMK_R4, MMK_CW, MMK_T = range(-56, -128, -8)
@@ -365,16 +375,17 @@ class FunctionGen:
 
     def call(self, ins: Instr) -> None:
         a = self.a
-        if ins.a1 == "__mmk":                             # the matrix-multiply kernel: native rt_mmk
-            args = self.pending[len(self.pending) - 6:]
-            del self.pending[len(self.pending) - 6:]
+        if ins.a1 in ("__mmk", "__ewk"):                  # the kernels: native rt_mmk, rt_ewk
+            n = 6 if ins.a1 == "__mmk" else 5
+            args = self.pending[len(self.pending) - n:]
+            del self.pending[len(self.pending) - n:]
             for i, arg in enumerate(args):
                 if i < 4:
                     self.load(INT_ARGS[i], arg)
                 else:
                     self.load(RAX, arg)
                     a.mov(Mem(RSP, 32 + 8 * (i - 4)), RAX)
-            a.call("rt_mmk")
+            a.call("rt_mmk" if n == 6 else "rt_ewk")
             return
         callee = self.cg.prog.functions[ins.a1]
         n = ins.a2
@@ -509,6 +520,7 @@ class CodeGen:
         a.mov_imm(RCX, 1)
         a.call("rt_exit")
         self.matmul_kernel()
+        self.elementwise_kernel()
 
     def detect_cpu(self) -> None:
         """cpu = AVX (1) if the CPU has AVX and the OS saves ymm registers (CPUID.1:ECX bits 27, 28;
@@ -787,6 +799,175 @@ class CodeGen:
         for r in (R14, R13, R12, RDI, RSI, RBX):
             a.pop(r)
         a.pop(RBP)
+        a.ret()
+
+    def elementwise_kernel(self) -> None:
+        """rt_ewk(x, y, q, n, kind): q[i] = x[i] (op) y[i] for kind = op, x[i] (op) y[0] for op + 4,
+        y[0] (op) x[i] for op + 8 (op 0 + 1 - 2 * 3 /; cell addresses of the first elements). Each
+        element is one IEEE operation with the operands in the same order as the scalar code, so the
+        bits equal the interpreter's. Big arrays (EWK_MIN_WORK elements or more) are cut into EWK_THREADS
+        slices run by threads (writing fresh memory is the slow part); rt_ewk_part does one slice."""
+        a = self.a
+        loc = lambda off: Mem(RBP, off)                   # noqa: E731
+        block = lambda j, slot: Mem(RSP, EWK_BLOCKS + 64 * j + 8 * slot)   # noqa: E731
+        a.label("rt_ewk")
+        a.push(RBP)
+        a.mov(RBP, RSP)
+        for r in (RBX, RSI, RDI):
+            a.push(r)
+        a.alu_imm("sub", RSP, EWK_FRAME)
+        for reg, off in ((RCX, EWK_X), (RDX, EWK_Y), (R8, EWK_Q)):   # cell address -> byte address
+            a.lea(RAX, Mem(R15, 0, reg, 8))
+            a.mov(loc(off), RAX)
+        a.mov(loc(EWK_N), R9)
+        a.mov(RAX, Mem(RBP, 48))                          # kind: the 5th argument
+        a.mov(loc(EWK_KIND), RAX)
+        a.mov_imm(RBX, 1)                                 # rbx = threads
+        a.alu_imm("cmp", R9, EWK_MIN_WORK)
+        a.jcc("l", "rt_ewk_one_thread")
+        a.mov_imm(RBX, EWK_THREADS)
+        a.label("rt_ewk_one_thread")
+        a.mov(RAX, R9)                                    # rsi = slice = ceil(n / threads), a multiple of 4
+        a.alu("add", RAX, RBX)
+        a.alu_imm("sub", RAX, 1)
+        a.cqo()
+        a.idiv(RBX)
+        a.alu_imm("add", RAX, 3)
+        a.alu_imm("and", RAX, -4)
+        a.mov(RSI, RAX)
+        a.mov_imm(RDI, 0)                                 # rdi = slice number, r11 = its first element
+        a.mov_imm(R11, 0)
+        a.label("rt_ewk_fill")
+        a.alu("cmp", RDI, RBX)
+        a.jcc("ge", "rt_ewk_filled")
+        a.mov(RDX, RDI)
+        for _ in range(6):                                # rdx = rdi * 64: the block's offset
+            a.alu("add", RDX, RDX)
+        a.lea(R8, Mem(RSP, EWK_BLOCKS, RDX, 1))
+        for slot, off in ((0, EWK_X), (1, EWK_Y), (2, EWK_Q), (5, EWK_KIND)):
+            a.mov(RAX, loc(off))
+            a.mov(Mem(R8, 8 * slot), RAX)
+        for slot in (3, 4):                               # first and end element, at most n
+            a.mov(RAX, R11)
+            a.mov(RCX, loc(EWK_N))
+            a.alu("cmp", RAX, RCX)
+            a.jcc("le", f"rt_ewk_fill_{slot}")
+            a.mov(RAX, RCX)
+            a.label(f"rt_ewk_fill_{slot}")
+            a.mov(Mem(R8, 8 * slot), RAX)
+            if slot == 3:
+                a.alu("add", R11, RSI)
+        a.alu_imm("add", RDI, 1)
+        a.jmp("rt_ewk_fill")
+        a.label("rt_ewk_filled")
+        # start threads 1..T-1 (CreateThread(NULL, 0, rt_ewk_part, &block, 0, NULL)); run slice 0 here
+        a.mov_imm(RSI, 1)
+        a.label("rt_ewk_start")
+        a.alu("cmp", RSI, RBX)
+        a.jcc("ge", "rt_ewk_started")
+        a.mov(RDX, RSI)
+        for _ in range(6):
+            a.alu("add", RDX, RDX)
+        a.lea(R9, Mem(RSP, EWK_BLOCKS, RDX, 1))
+        a.mov_imm(RCX, 0)
+        a.mov_imm(RDX, 0)
+        a.lea_label(R8, "rt_ewk_part")
+        a.mov_imm(RAX, 0)
+        a.mov(Mem(RSP, 32), RAX)
+        a.mov(Mem(RSP, 40), RAX)
+        a.call_mem(rip("CreateThread"))
+        a.mov(Mem(RSP, EWK_HANDLES, RSI, 8), RAX)
+        a.test(RAX, RAX)
+        a.jcc("ne", "rt_ewk_next_start")
+        a.mov(RDX, RSI)                                   # no thread: do that slice here
+        for _ in range(6):
+            a.alu("add", RDX, RDX)
+        a.lea(RCX, Mem(RSP, EWK_BLOCKS, RDX, 1))
+        a.call("rt_ewk_part")
+        a.label("rt_ewk_next_start")
+        a.alu_imm("add", RSI, 1)
+        a.jmp("rt_ewk_start")
+        a.label("rt_ewk_started")
+        a.lea(RCX, block(0, 0))
+        a.call("rt_ewk_part")
+        a.mov_imm(RSI, 1)                                 # wait for the others, close their handles
+        a.label("rt_ewk_wait")
+        a.alu("cmp", RSI, RBX)
+        a.jcc("ge", "rt_ewk_done")
+        a.mov(RCX, Mem(RSP, EWK_HANDLES, RSI, 8))
+        a.test(RCX, RCX)
+        a.jcc("e", "rt_ewk_next_wait")
+        a.mov_imm(RDX, -1)                                # INFINITE
+        a.call_mem(rip("WaitForSingleObject"))
+        a.mov(RCX, Mem(RSP, EWK_HANDLES, RSI, 8))
+        a.call_mem(rip("CloseHandle"))
+        a.label("rt_ewk_next_wait")
+        a.alu_imm("add", RSI, 1)
+        a.jmp("rt_ewk_wait")
+        a.label("rt_ewk_done")
+        a.alu_imm("add", RSP, EWK_FRAME)
+        for r in (RDI, RSI, RBX):
+            a.pop(r)
+        a.pop(RBP)
+        a.ret()
+
+        # rt_ewk_part(block): elements first..end of one slice; block = x, y, q, first, end, kind (byte
+        # addresses). Also a thread's start routine, so it keeps the callee-saved registers and returns 0.
+        a.label("rt_ewk_part")
+        a.mov(RDX, Mem(RCX, 8))
+        a.mov(R8, Mem(RCX, 16))
+        a.mov(RAX, Mem(RCX, 24))                          # rax = i
+        a.mov(R9, Mem(RCX, 32))
+        a.mov(R10, Mem(RCX, 40))
+        a.mov(RCX, Mem(RCX, 0))
+        for kind in range(12):
+            a.alu_imm("cmp", R10, kind)
+            a.jcc("e", f"rt_ewk_{kind}")
+        a.jmp("rt_ewk_part_end")
+        for kind in range(12):
+            op, mode = kind % 4, kind // 4
+            p = f"rt_ewk_{kind}_"
+            a.label(f"rt_ewk_{kind}")
+            a.mov(R11, rip("cpu"))
+            a.alu_imm("and", R11, CPU_AVX)
+            a.jcc("e", p + "one")
+            a.mov(R11, R9)
+            a.alu_imm("sub", R11, 3)                      # 4 at a time while i + 4 <= end
+            if mode > 0:
+                a.vbroadcast(1, Mem(RDX))
+            a.label(p + "four")
+            a.alu("cmp", RAX, R11)
+            a.jcc("ge", p + "rest")
+            a.vload(0, Mem(RCX, 0, RAX, 8))
+            if mode == 0:
+                a.vload(1, Mem(RDX, 0, RAX, 8))
+            if mode == 2:
+                a.vop(EW_VEX[op], 0, 1, 0)
+            else:
+                a.vop(EW_VEX[op], 0, 0, 1)
+            a.vstore(Mem(R8, 0, RAX, 8), 0)
+            a.alu_imm("add", RAX, 4)
+            a.jmp(p + "four")
+            a.label(p + "rest")
+            a.vzeroupper()
+            a.label(p + "one")
+            a.alu("cmp", RAX, R9)
+            a.jcc("ge", "rt_ewk_part_end")
+            a.movsd_load(0, Mem(RCX, 0, RAX, 8))
+            if mode == 0:
+                a.movsd_load(1, Mem(RDX, 0, RAX, 8))
+            else:
+                a.movsd_load(1, Mem(RDX))
+            if mode == 2:
+                a.sse(EW_SSE[op], 1, 0)
+                a.movsd_store(Mem(R8, 0, RAX, 8), 1)
+            else:
+                a.sse(EW_SSE[op], 0, 1)
+                a.movsd_store(Mem(R8, 0, RAX, 8), 0)
+            a.alu_imm("add", RAX, 1)
+            a.jmp(p + "one")
+        a.label("rt_ewk_part_end")
+        a.mov_imm(RAX, 0)
         a.ret()
 
     def mmk_blocks(self, kind: str, width: int) -> None:

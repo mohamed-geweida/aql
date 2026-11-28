@@ -98,5 +98,44 @@ class TestKernel(unittest.TestCase):
         self.check([(37, 41, 43), (64, 64, 64), (131, 129, 133), (128, 128, 128)], 3, interpret=False)
 
 
+def elementwise_program(seed: int) -> str:
+    """Every operator with arrays on both sides, an array and a number in both orders, and minus, on
+    lengths 1..9 (every leftover after the 4-at-a-time loop) with inf, nan and -0.0 among the values;
+    then a 401 x 401 product (160,801 elements: cut over threads) summed element by element."""
+    rng = random.Random(seed)
+    values = ["0.0", "-0.0", "1.5", "-2.25", "3", "123456789.0", "0.1", "-7", "inf", "-inf", "nan"]
+    lines = ["infs = [1.0] / 0.0", "inf = infs[0]", "nan = inf - inf"]
+    for n in range(1, 10):
+        for name in "ab":
+            lines.append(f"{name}{n} = [" + ", ".join(rng.choice(values) for _ in range(n)) + "]")
+        for op in "+-*/":
+            lines.append(f"print(a{n} {op} b{n}, a{n} {op} 0.5, 3 {op} a{n}, a{n} {op} nan, nan {op} b{n}, -a{n})")
+    u = [round(rng.uniform(-9, 9), 3) for _ in range(401)]
+    v = [round(rng.uniform(-9, 9), 3) for _ in range(401)]
+    lines += [f"u = [{u}]", f"v = [{v}]", "a = u.T @ v", "b = v.T @ u + 0.5",
+              "p = a * b", "q = 3 - a", "r = a / b", "w = b - 2.5", "t = 0.0",
+              "for i in 0..401 { for j in 0..401 { t = t + p[i, j] * 0.001 + q[i, j] + r[i, j] + w[i, j] } }",
+              "print(t, p[400, 400], r[400, 399], q[0, 0], w[200, 7])"]
+    return "\n".join(lines) + "\n"
+
+
+@unittest.skipUnless(os.name == "nt", "native .exe files run on Windows only")
+class TestElementwiseKernel(unittest.TestCase):
+    def test_same_bits_everywhere(self):
+        """rt_ewk (Phase 9f: AVX 4 at a time, threads for big arrays) and its one-at-a-time path give
+        exactly the interpreter's bits, nan and inf included."""
+        os.makedirs(BUILD, exist_ok=True)
+        tac = compile_tac(elementwise_program(4))
+        want = run(tac)
+        self.assertEqual(want[1], 0)
+        self.assertGreater(want[0].count(b"nan"), 100)
+        for cpu in (None, 0):                             # detected (AVX here) and forced one-at-a-time
+            exe = os.path.join(BUILD, f"elementwise_{cpu}.exe")
+            build_exe(tac, exe, cpu=cpu)
+            r = subprocess.run([exe], capture_output=True, timeout=120)
+            with self.subTest(cpu=cpu):
+                self.assertEqual((r.stdout, r.returncode), want)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -71,6 +71,18 @@ def matmul_kernel(heap: list, a: int, b: int, q: int, r: int, k: int, c: int) ->
             heap[q + 2 + i * c + j] = s
 
 
+def elementwise_kernel(heap: list, x: int, y: int, q: int, n: int, kind: int) -> None:
+    """`call __ewk`: q[i] = x[i] (op) y[i] for kind = op, x[i] (op) y[0] for op + 4, y[0] (op) x[i]
+    for op + 8 (op 0 + 1 - 2 * 3 /; cell addresses of the first elements). Each element is the same
+    float operation as the TAC, so the .exe's rt_ewk (AVX) gives the same bits."""
+    f = BINARY["f" + "+-*/"[kind % 4]]
+    mode = kind // 4
+    for i in range(n):
+        a = float(heap[x + i])
+        b = float(heap[y + (i if mode == 0 else 0)])
+        heap[q + i] = f(b, a) if mode == 2 else f(a, b)
+
+
 def run(prog: TacProgram, check_types: bool = False, argv: list[str] | None = None,
         program: str = "prog") -> tuple[bytes, int]:
     """Run `main`. Returns (everything printed, exit code). `argv` are the program's arguments;
@@ -138,6 +150,10 @@ def run(prog: TacProgram, check_types: bool = False, argv: list[str] | None = No
             args = params[len(params) - 6:]
             del params[len(params) - 6:]
             matmul_kernel(heap, *args)
+        elif op == "call" and ins.a1 == "__ewk":
+            args = params[len(params) - 5:]
+            del params[len(params) - 5:]
+            elementwise_kernel(heap, *args)
         elif op == "call":
             if len(frames) > MAX_DEPTH:              # main + MAX_DEPTH calls already active
                 out += b"runtime error: stack overflow\n"

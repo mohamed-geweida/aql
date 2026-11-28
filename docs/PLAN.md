@@ -316,7 +316,12 @@ Cut line if late: 9e (CNN) moves after 14 Dec.
 - [x] Element-wise fusion (both compilers): a chain of two or more `+ - * /` / unary minus on arrays
       becomes one loop in the TAC (no temporaries; operands and `?`-shape checks first, in the same
       order); 9 ms -> 3.9 ms, NumPy 6.0 ms. `tests/test_fusion.py`: fused == separate, bit for bit, in
-      both back ends; `tests/programs/fusion.aql` in the compiler byte-identity tests. Not done: SIMD
-      in these loops (a single `a * b` is 2.8 ms, NumPy 1.9 ms)
+      both back ends; `tests/programs/fusion.aql` in the compiler byte-identity tests
+- [x] Element-wise kernel `__ewk` (both compilers): `__ew`/`__ews` call it; the interpreter runs a Python
+      loop, the .exe a native `rt_ewk` (AVX 4 at a time, the rest one at a time, 8 threads from
+      131,072 elements). Same bits (each element one IEEE operation, operands in the same order).
+      1000x1000 `a * b`: 2.8 ms -> 1.4 ms (NumPy 1.9 ms); `a * 2.0` 1.1 ms (NumPy 1.8 ms).
+      `tests/test_kernel.py` (interpreter == AVX == one-at-a-time, nan/inf, threads). Fused chains stay
+      scalar single-threaded loops (about as fast as three kernel calls, a third of the memory)
 - [x] README (machine learning, performance against NumPy, tests), demo steps for models, networks and the
       CNN (`tools/demo.ps1`)

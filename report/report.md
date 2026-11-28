@@ -800,30 +800,30 @@ Machine code of the running example's `main` (`--asm`):
 
 ```
 fn:main:
-  14000202A  55                                push rbp
-  14000202B  48 89 E5                          mov rbp, rsp
-  14000202E  48 81 EC 40 00 00 00              sub rsp, 64
-  140002035  48 89 9D F8 FF FF FF              mov [rbp-8], rbx
-  14000203C  48 89 B5 F0 FF FF FF              mov [rbp-16], rsi
-  140002043  48 89 BD E8 FF FF FF              mov [rbp-24], rdi
-  14000204A  49 89 EE                          mov r14, rbp
-  14000204D  48 B8 00 00 00 00 00 00 24 40     mov rax, 4621819117588971520  ; 10.0
-  140002057  48 89 C3                          mov rbx, rax
-  14000205A  48 B8 00 00 00 00 00 00 04 40     mov rax, 4612811918334230528  ; 2.5
-  140002064  48 89 C6                          mov rsi, rax
-  140002067  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504  ; 160.0
-  140002071  48 89 C7                          mov rdi, rax
-  140002074  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504  ; 160.0
-  14000207E  66 48 0F 6E C0                    movq xmm0, rax
-  140002083  E8 26 00 00 00                    call fn:__print_float
-  140002088  48 C7 C1 0A 00 00 00              mov rcx, 10
-  14000208F  E8 BD F5 FF FF                    call rt_putc
-  140002094  48 8B 9D F8 FF FF FF              mov rbx, [rbp-8]
-  14000209B  48 8B B5 F0 FF FF FF              mov rsi, [rbp-16]
-  1400020A2  48 8B BD E8 FF FF FF              mov rdi, [rbp-24]
-  1400020A9  48 89 EC                          mov rsp, rbp
-  1400020AC  5D                                pop rbp
-  1400020AD  C3                                ret
+  1400028CF  55                                push rbp
+  1400028D0  48 89 E5                          mov rbp, rsp
+  1400028D3  48 81 EC 40 00 00 00              sub rsp, 64
+  1400028DA  48 89 9D F8 FF FF FF              mov [rbp-8], rbx
+  1400028E1  48 89 B5 F0 FF FF FF              mov [rbp-16], rsi
+  1400028E8  48 89 BD E8 FF FF FF              mov [rbp-24], rdi
+  1400028EF  49 89 EE                          mov r14, rbp
+  1400028F2  48 B8 00 00 00 00 00 00 24 40     mov rax, 4621819117588971520  ; 10.0
+  1400028FC  48 89 C3                          mov rbx, rax
+  1400028FF  48 B8 00 00 00 00 00 00 04 40     mov rax, 4612811918334230528  ; 2.5
+  140002909  48 89 C6                          mov rsi, rax
+  14000290C  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504  ; 160.0
+  140002916  48 89 C7                          mov rdi, rax
+  140002919  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504  ; 160.0
+  140002923  66 48 0F 6E C0                    movq xmm0, rax
+  140002928  E8 26 00 00 00                    call fn:__print_float
+  14000292D  48 C7 C1 0A 00 00 00              mov rcx, 10
+  140002934  E8 18 ED FF FF                    call rt_putc
+  140002939  48 8B 9D F8 FF FF FF              mov rbx, [rbp-8]
+  140002940  48 8B B5 F0 FF FF FF              mov rsi, [rbp-16]
+  140002947  48 8B BD E8 FF FF FF              mov rdi, [rbp-24]
+  14000294E  48 89 EC                          mov rsp, rbp
+  140002951  5D                                pop rbp
+  140002952  C3                                ret
 ```
 
 ## 9. Testing
@@ -839,7 +839,7 @@ Every module has unit tests (standard library `unittest`). The most important te
 | `tests/test_fusion.py` | 1 |
 | `tests/test_grammar.py` | 6 |
 | `tests/test_imports.py` | 5 |
-| `tests/test_kernel.py` | 4 |
+| `tests/test_kernel.py` | 5 |
 | `tests/test_lexer.py` | 12 |
 | `tests/test_ll1_parser.py` | 8 |
 | `tests/test_models.py` | 4 |
@@ -852,9 +852,9 @@ Every module has unit tests (standard library `unittest`). The most important te
 | `tests/test_slr.py` | 6 |
 | `tests/test_symtab.py` | 5 |
 | `tests/test_x64_encoder.py` | 8 |
-| **total** | **152** |
+| **total** | **153** |
 
-Result of `python -m unittest discover -s tests`: Ran 152 tests in 630.894s OK
+Result of `python -m unittest discover -s tests`: Ran 153 tests in 649.740s OK
 
 (test methods; many of them loop over dozens of programs as sub-tests)
 
@@ -866,9 +866,9 @@ Wall-clock time of the whole process, best of 3 (pure-Python matmul: 1 run). Reg
 
 | Workload | Aql .exe, stack slots | Aql .exe, linear scan | Python | Aql speed-up | NumPy: process / multiplications only | Result (identical) |
 |---|---|---|---|---|---|---|
-| loops (20M iterations) | 0.055 s | 0.055 s | 1.452 s | 26.5x | - | `59999997 10000000.000000` |
-| recursion fib(30) | 0.013 s | 0.014 s | 0.148 s | 10.3x | - | `832040` |
-| matmul 200x200, 10 times | 0.015 s | 0.011 s | 6.106 s | 546.5x | 0.297 s / 0.007 s | `82210.000000` |
+| loops (20M iterations) | 0.055 s | 0.055 s | 1.494 s | 27.3x | - | `59999997 10000000.000000` |
+| recursion fib(30) | 0.013 s | 0.015 s | 0.149 s | 10.3x | - | `832040` |
+| matmul 200x200, 10 times | 0.017 s | 0.012 s | 6.882 s | 562.0x | 0.300 s / 0.004 s | `82210.000000` |
 
 An almost empty Aql program takes 0.005 s, so .exe start-up is negligible.
 
@@ -876,8 +876,8 @@ Honest reading: the Aql .exe beats plain Python on loops, calls and a hand-writt
 multiply, because it is machine code instead of an interpreter loop. "Stack slots" is the
 Phase 4 code generator (every value in memory); "linear scan" keeps the busiest values in
 the five callee-saved registers. "Aql speed-up" compares the linear-scan .exe with Python.
-NumPy: its whole process takes 0.297 s, mostly starting Python, importing NumPy and
-converting the input lists; the 10 multiplications themselves take 0.007 s. Aql's `@`
+NumPy: its whole process takes 0.300 s, mostly starting Python, importing NumPy and
+converting the input lists; the 10 multiplications themselves take 0.004 s. Aql's `@`
 runs a native kernel (Phase 9a): AVX on 4 x 8 blocks, threads for big products, and every
 element summed in the same order as the interpreter, so results stay bit-identical (no FMA).
 At this size the two kernels are about equally fast and Aql's whole run is much shorter;
@@ -889,14 +889,15 @@ Time of one `a @ b` (n x n, small whole numbers, so all kernels give the same re
 
 | n | Aql exact (default) | Aql `-Ofast` | NumPy | NumPy / Aql exact |
 |---|---|---|---|---|
-| 200 | 0.37 ms | 0.38 ms | 0.37 ms | 0.99 |
-| 500 | 3.49 ms | 2.42 ms | 1.47 ms | 0.42 |
-| 1000 | 16.94 ms | 13.06 ms | 7.29 ms | 0.43 |
+| 200 | 0.44 ms | 0.48 ms | 0.34 ms | 0.79 |
+| 500 | 3.27 ms | 3.11 ms | 1.38 ms | 0.42 |
+| 1000 | 21.40 ms | 13.13 ms | 7.19 ms | 0.34 |
 
 | Element-wise, 1000 x 1000 | Aql | NumPy | NumPy / Aql |
 |---|---|---|---|
-| `a * b + a - b` (Aql: one fused loop; NumPy: three passes, two temporaries) | 3.92 ms | 6.00 ms | 1.53 |
-| `a * b` (one operation) | 2.82 ms | 1.90 ms | 0.67 |
+| `a * b` | 1.39 ms | 1.92 ms | 1.38 |
+| `a * 2.0` | 1.11 ms | 1.77 ms | 1.60 |
+| `a * b + a - b` (Aql: one fused loop, one result array) | 3.92 ms | 6.17 ms | 1.57 |
 
 ## Training on digits, whole process (Phase 9f)
 
@@ -904,18 +905,19 @@ Read `data/digits.csv`, shuffle, train on 1300 images (batch 32, Adam), test on 
 
 | Network | Aql .exe | accuracy | Python + NumPy | accuracy |
 |---|---|---|---|---|
-| dense 64-32-10, 30 epochs | 0.16 s | 0.971831 | 0.37 s | 0.963783 |
-| CNN conv16-conv16-pool-dense10, 40 epochs | 2.40 s | 0.993964 | 2.25 s | 0.985915 |
+| dense 64-32-10, 30 epochs | 0.17 s | 0.971831 | 0.37 s | 0.963783 |
+| CNN conv16-conv16-pool-dense10, 40 epochs | 2.40 s | 0.993964 | 2.31 s | 0.985915 |
 
 Honest reading:
 - Kernel: at n = 200 Aql's exact kernel is about as fast as NumPy. From 500 up, NumPy's OpenBLAS
   (fused multiply-add, cache blocking, all cores) is about 2-2.5x faster. Aql's default keeps every
   sum in the interpreter's order with no FMA, so its results are bit-identical; `-Ofast` uses FMA
   (not bit-exact) and gains 10-25%.
-- Element-wise: a chain like `a * b + a - b` compiles to one loop that reads each input once and
-  writes one result, with exactly the same bits as separate operations; NumPy runs one vectorized
-  pass per operation, so Aql wins chains. A single operation is still a little faster in NumPy
-  (its loop uses SIMD; Aql's is scalar).
+- Element-wise: one operation runs a native kernel (AVX, 4 numbers per instruction, and for big
+  arrays 8 threads: writing fresh memory is the slow part, since Aql never reuses memory) and
+  beats NumPy's single-threaded loop. A chain like `a * b + a - b` compiles to one loop with
+  one result array; that loop is scalar and single-threaded, so it is about as fast as three
+  kernel calls but uses a third of the memory. All of these give exactly the interpreter's bits.
 - Whole programs: the dense network trains faster in Aql than in Python + NumPy, because there is
   no interpreter to start or library to import and its small products have no per-call overhead.
   The CNN does more arithmetic per call, and the two are about even.
