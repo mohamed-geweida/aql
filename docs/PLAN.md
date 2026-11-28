@@ -307,4 +307,11 @@ Cut line if late: 9e (CNN) moves after 14 Dec.
       `examples/cnn.aql` on `data/digits_small.csv` (first 250 rows, so the interpreter runs it quickly)
 
 ### 9f — Benchmark, docs, demo
-- [ ] Kernel and model benchmarks vs NumPy (honest), README/SPEC/demo updated
+- [x] `tools/benchmark.py`: kernel 200/500/1000 (exact and `-Ofast`, per product by subtracting a run
+      with none) vs NumPy: 0.8x / 0.5x / 0.44x NumPy's speed, `-Ofast` 10-25% faster; element-wise chain
+      0.66x; whole-process training on digits vs `tools/bench_models_numpy.py`: dense net 0.17 s vs 0.36 s,
+      CNN 2.40 s vs 2.15 s (accuracies 0.972 / 0.994 vs 0.964 / 0.986); results in `report/benchmark.md`
+- [x] Element-wise operations: one loop per operator in `runtime.aql` (no call per element): 17 ms -> 9 ms
+      for `a * b + a - b` at 1000x1000, same bits. Not done: fusing a chain into one loop, SIMD for it
+- [x] README (machine learning, performance against NumPy, tests), demo steps for models, networks and the
+      CNN (`tools/demo.ps1`)

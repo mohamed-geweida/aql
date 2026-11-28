@@ -3,7 +3,7 @@
 #     powershell -ExecutionPolicy Bypass -File tools\demo.ps1
 # Press Enter before each step to explain it first. Options:
 #     -NoPause        run straight through (rehearsal)
-#     -RunBenchmark   re-run the benchmark live (about 25 s) instead of showing saved results
+#     -RunBenchmark   re-run the benchmark live (about a minute) instead of showing saved results
 param([switch]$NoPause, [switch]$RunBenchmark)
 
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -45,16 +45,22 @@ Step "11. Linear regression in Aql"               "Get-Content examples\linreg.a
 Step "12. Interpreted"                            "python aql.py run examples\linreg.aql"
 Step "13. Native"                                 ".\build\aqlc.exe build examples\linreg.aql; .\build\linreg.exe"
 
-# 3. Errors (aqlc.exe prints them on standard output)
-Step "14. A shape error caught at compile time"   "Get-Content examples\errors\shape_mismatch.aql"
-Step "15. ...reported with line, column and caret" ".\build\aqlc.exe build examples\errors\shape_mismatch.aql"
-Step "16. Several syntax errors in one file"      "Get-Content examples\errors\many_syntax.aql"
-Step "17. Panic mode reports all of them"         'cmd /c ".\build\aqlc.exe --tree examples\errors\many_syntax.aql | findstr /v /b /c:"  " | findstr error"'
+# 3. Machine learning on real data (data\README.md): models, a network, a CNN - all native
+Step "14. Built-in models on Iris"                 "Get-Content examples\classify.aql"
+Step "15. ...trained and tested natively"         ".\build\aqlc.exe build examples\classify.aql; .\build\classify.exe"
+Step "16. A convolutional network on digits"      "Get-Content examples\cnn.aql"
+Step "17. ...native, same output as the interpreter" ".\build\aqlc.exe build examples\cnn.aql; .\build\cnn.exe"
 
-# 4. Benchmark
+# 4. Errors (aqlc.exe prints them on standard output)
+Step "18. A shape error caught at compile time"   "Get-Content examples\errors\shape_mismatch.aql"
+Step "19. ...reported with line, column and caret" ".\build\aqlc.exe build examples\errors\shape_mismatch.aql"
+Step "20. Several syntax errors in one file"      "Get-Content examples\errors\many_syntax.aql"
+Step "21. Panic mode reports all of them"         'cmd /c ".\build\aqlc.exe --tree examples\errors\many_syntax.aql | findstr /v /b /c:"  " | findstr error"'
+
+# 5. Benchmark (against Python and NumPy)
 if ($RunBenchmark) {
-    Step "18. Benchmark (live)"                   "python tools\benchmark.py"
+    Step "22. Benchmark (live)"                   "python tools\benchmark.py"
 } else {
-    Step "18. Benchmark (saved results; -RunBenchmark to re-run)" "Get-Content report\benchmark.md"
+    Step "22. Benchmark (saved results; -RunBenchmark to re-run)" "Get-Content report\benchmark.md"
 }
-Step "19. All tests"                              'cmd /c "python -m unittest discover -s tests 2>&1"'
+Step "23. All tests (about 10 minutes)"                              'cmd /c "python -m unittest discover -s tests 2>&1"'

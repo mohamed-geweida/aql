@@ -529,31 +529,44 @@ __list_popf(l, line) = __load(__list_take(l, line))
 
 # ---------- element-wise arithmetic (op: 0 +, 1 -, 2 *, 3 /) ----------
 
-__arith(x, y, op) = {
-    if op == 0 { return x + y }
-    if op == 1 { return x - y }
-    if op == 2 { return x * y }
-    return x / y
-}
-
+# one loop per operator, so the loop body has no call and no test (Phase 9f)
 __ew(a, b, op) = {
     n = __size(a)
     q = __new(__loadi(a), __loadi(a + 1))
-    for i in 0..n { __store(q + 2 + i, __arith(__load(a + 2 + i), __load(b + 2 + i), op)) }
+    x = a + 2
+    y = b + 2
+    z = q + 2
+    if op == 0 {
+        for i in 0..n { __store(z + i, __load(x + i) + __load(y + i)) }
+    } else if op == 1 {
+        for i in 0..n { __store(z + i, __load(x + i) - __load(y + i)) }
+    } else if op == 2 {
+        for i in 0..n { __store(z + i, __load(x + i) * __load(y + i)) }
+    } else {
+        for i in 0..n { __store(z + i, __load(x + i) / __load(y + i)) }
+    }
     return q
 }
 
-# array (op) scalar, or scalar (op) array when left == 1
+# array (op) scalar, or scalar (op) array when left == 1; one loop per case, like __ew
+# (x + s and x * s give the same bits as s + x and s * x)
 __ews(a, s, op, left) = {
     n = __size(a)
     q = __new(__loadi(a), __loadi(a + 1))
-    for i in 0..n {
-        x = __load(a + 2 + i)
-        if left == 1 {
-            __store(q + 2 + i, __arith(s, x, op))
-        } else {
-            __store(q + 2 + i, __arith(x, s, op))
-        }
+    x = a + 2
+    z = q + 2
+    if op == 0 {
+        for i in 0..n { __store(z + i, __load(x + i) + s) }
+    } else if op == 2 {
+        for i in 0..n { __store(z + i, __load(x + i) * s) }
+    } else if op == 1 and left == 1 {
+        for i in 0..n { __store(z + i, s - __load(x + i)) }
+    } else if op == 1 {
+        for i in 0..n { __store(z + i, __load(x + i) - s) }
+    } else if left == 1 {
+        for i in 0..n { __store(z + i, s / __load(x + i)) }
+    } else {
+        for i in 0..n { __store(z + i, __load(x + i) / s) }
     }
     return q
 }
