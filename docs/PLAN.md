@@ -1,6 +1,6 @@
 # Aql — Implementation plan
 
-Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend covers everything
+Planned to finish by **14 Dec 2026**. Native backend covers everything
 (no cut-off checkpoint). Tick items as they are done. A phase is done when all its acceptance checks pass.
 
 | Phase | Dates | Goal | Status |
@@ -20,11 +20,11 @@ Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend c
 ## Phase 0 — Setup (27 Nov) ✅
 
 - [x] Project folder, `CLAUDE.md`, `docs/SPEC.md`, `docs/PLAN.md`, examples, `.gitignore`
-- [x] Student: `git init` and first commit (from Windows)
+- [x] `git init` and first commit (from Windows)
 
 ---
 
-## Phase 1 — Front end (27–29 Nov) · textbook Ch. 3, 5, 6, 7 ✅
+## Phase 1 — Front end (27–29 Nov) ✅
 
 ### 1a. Lexer (`aqlc/tokens.py`, `aqlc/lexer.py`, `aqlc/errors.py`)
 - [x] Token kinds and keyword table exactly as SPEC §4 "Lexical notes"
@@ -39,7 +39,7 @@ Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend c
 
 ### 1b. Grammar tools (`aqlc/grammar.py`)
 - [x] Grammar (SPEC §5) stored as data, one place only
-- [x] Compute FIRST and FOLLOW (textbook algorithm); print as tables
+- [x] Compute FIRST and FOLLOW (fixed-point algorithm); print as tables
 - [x] Build LL(1) predictive parsing table; report any conflicting cell (non-terminal, terminal, both productions)
 - [x] Assert: 45 non-terminals, zero conflicts
 - [x] Also keep the *original* left-recursive expression grammar and show the left-recursion removal /
@@ -50,10 +50,10 @@ Deadline ~14–17 Dec 2026; planned to finish **14 Dec**. Solo. Native backend c
 ### 1c. LL(1) parser + panic mode (`aqlc/ll1_parser.py`)
 - [x] Table-driven predictive parser with explicit stack (not recursive descent)
 - [x] Builds a parse tree; CLI `--tree` prints it indented
-- [x] Optional `--trace` prints stack / input / action per step (textbook table format)
+- [x] Optional `--trace` prints stack / input / action per step (table format)
 - [x] Panic mode: on error, skip to a sync token (`if while for return model train }` or EOF), pop stack
       to a matching state, continue; report **every** syntax error
-- [x] Tests: all examples parse; book example `position = initial + rate * 60`; several errors in one file
+- [x] Tests: all examples parse; the running example `position = initial + rate * 60`; several errors in one file
       all reported with correct line:col
 
 ### 1d. SLR(1) generator (`aqlc/slr_generator.py`)
@@ -69,7 +69,7 @@ multi-error file reports every syntax error; all Phase 1 tests pass.
 
 ---
 
-## Phase 2 — Semantic analysis (30 Nov–3 Dec) · textbook Ch. 4 ✅
+## Phase 2 — Semantic analysis (30 Nov–3 Dec) ✅
 
 ### 2a. AST (`aqlc/ast_nodes.py`)
 - [x] Dataclasses for every construct; parse tree → AST (drop the `...Rest` helper nodes)
@@ -110,7 +110,7 @@ multi-error file reports every syntax error; all Phase 1 tests pass.
 - [x] Vector/matrix ops are single instructions that call runtime routines (`matmul`, `ew_add`, …) with shapes noted
 - [x] One TAC function per specialized function; `main` for top level
 - [x] Basic block construction (leaders) — printed for the report
-- [x] CLI: `--tac` (book example should look like the textbook's)
+- [x] CLI: `--tac` (the running example reads like the classic three-address code listing)
 
 ### 3b. Optimizer (`aqlc/optimize.py`)
 - [x] Constant folding + constant propagation within basic blocks
@@ -134,7 +134,7 @@ multi-error file reports every syntax error; all Phase 1 tests pass.
 
 ---
 
-## Phase 4 — Native scalars (6–9 Dec) · textbook Ch. 1–2 (assembler, linker, loader) ✅
+## Phase 4 — Native scalars (6–9 Dec) ✅
 
 ### 4a. Encoder (`aqlc/x64_encoder.py`)
 - [x] REX, ModRM, SIB, displacement, immediate encoding
@@ -190,7 +190,7 @@ multi-error file reports every syntax error; all Phase 1 tests pass.
 
 ---
 
-## Phase 8 — Self-hosting (started 27 Nov, ahead of the original "after the deadline")
+## Phase 8 — Self-hosting (started 27 Nov)
 
 Goal: the Aql compiler is written in Aql; the Python version (stage 0) is used once to bootstrap and
 then retired. See SPEC §7 and §7a.

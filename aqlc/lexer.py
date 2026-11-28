@@ -1,4 +1,4 @@
-"""Hand-written DFA lexer (textbook Ch. 3).
+"""Hand-written DFA lexer.
 
 The automaton is plain data so the report can draw it:
   * `char_class(c)` groups characters into input classes (letter, digit, '=', ...);

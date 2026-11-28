@@ -19,5 +19,5 @@
     python tools/benchmark.py      # report/benchmark.md (Aql .exe vs Python vs NumPy)
     python tools/make_report.py    # report/report.md + dfa.svg, pipeline.svg, appendix_*.txt
 
-`report.md` is a DRAFT: all tables, traces and listings are real compiler output, but the
-explanations must be rewritten in the student's own words before handing in.
+All tables, traces and listings in `report.md` are real compiler output; the explanations are a
+draft to be edited.

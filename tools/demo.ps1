@@ -28,8 +28,8 @@ Write-Host "The compiler is written in Aql and compiled itself: build\aqlc.exe."
 # 0. The official compiler: written in Aql, compiled by itself (Python stage 0 -> stage 1 -> stage 2)
 Step "0. Bootstrap: the compiler in Aql builds itself (about 25 s)" "powershell -ExecutionPolicy Bypass -File tools\bootstrap.ps1"
 
-# 1. One program through every phase (the textbook's running example)
-Step "1. Source: the textbook example"            "Get-Content examples\phases.aql"
+# 1. One program through every phase (the classic running example)
+Step "1. Source: the classic example"             "Get-Content examples\phases.aql"
 Step "2. Lexical analysis: tokens from the DFA"   ".\build\aqlc.exe --tokens examples\phases.aql"
 Step "3. Syntax analysis: LL(1) parse tree"       ".\build\aqlc.exe --tree examples\phases.aql"
 Step "4. Semantic analysis: hash-table symbol table" ".\build\aqlc.exe --symbols examples\phases.aql"

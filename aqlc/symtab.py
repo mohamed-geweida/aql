@@ -1,4 +1,4 @@
-"""Symbol table: our own hash table with separate chaining, and nested scopes (textbook Ch. 4).
+"""Symbol table: our own hash table with separate chaining, and nested scopes.
 
 No Python dict is used for the table: `buckets` is a fixed list of lists ("chains"). The hash
 function is a plain loop (h = h * 31 + character code, modulo the bucket count), so the bucket

@@ -1,17 +1,15 @@
 # Aql — Language and compiler specification
 
-Source of truth for every agreed design decision (agreed 26–27 Nov 2026). Do not change a
-decision without asking the student; after agreement, update this file.
+Source of truth for every agreed design decision (agreed 26–27 Nov 2026). A decision changes
+only by agreement; after agreement, update this file.
 
 ## 1. Context
 
-- Course: Compiler Design, textbook by Dr. Heba El Hadidi (2026 ed., 7 chapters). Unwritten
-  assignment ("make a compiler, write the grammar"), so the project mirrors the textbook.
-- Solo, deadline ~14–17 Dec 2026, demo on Windows (no WSL/gcc/clang/NASM assumed).
-- Textbook coverage: Ch. 1–2 language processing system; Ch. 3 phases, regex, NFA/DFA, lexing,
-  panic mode; Ch. 4 errors, symbol tables (hash tables with chaining), scopes; Ch. 5–6 ambiguity,
-  left recursion, left factoring, FIRST/FOLLOW, LL(1); Ch. 7 LR(0), SLR(1), CLR, LALR.
-  Code generation only at overview level.
+- A compiler written from scratch, where every phase uses a classic, well-documented algorithm
+  and can print its work: regex/DFA lexing, panic-mode error recovery, hash-table symbol tables
+  with scopes, left-recursion removal and left factoring, FIRST/FOLLOW, LL(1) predictive
+  parsing, LR(0) items and SLR(1) tables, three-address code, an assembler and a linker.
+- Runs on Windows (no WSL/gcc/clang/NASM assumed).
 
 ## 2. Vision and hard constraints
 
@@ -33,7 +31,7 @@ Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matr
 | Native independence | Own x86-64 encoder and PE writer; imports only `kernel32.dll`; no C library. |
 | Native scope | Everything native: scalars, functions, recursion, vectors, matrices, train, predict. No cut-off. |
 | Runtime | Written in Aql (`runtime/runtime.aql`), compiled by our compiler; both back ends run it. |
-| Parser | LL(1) table-driven predictive parser + SLR(1) table generator (Ch. 7). |
+| Parser | LL(1) table-driven predictive parser + SLR(1) table generator. |
 | Terminators | None. Safe because no statement starts with `(`, `[`, `-`, `not` or a literal. |
 | Variables | Python style, no `let`. Typo warning: `'totl' is a new variable; did you mean 'total'?` |
 | Functions | Math style `f(x) = expr` or `f(x) = { ... return ... }`. No annotations. |
@@ -62,7 +60,7 @@ Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matr
 | Ranges | `for i in 0..10` → 0..9. |
 | Models | `linear(n)`: n input features. `train` needs `x: matrix[k,n]`, `y: vector[k]`. |
 | Weights | Random in [-0.1, 0.1], Park–Miller `x = x * 48271 mod 2147483647`, seed 42 default, optional `seed N`. |
-| Training | Full-batch gradient descent on MSE. Silent (loss printing postponed). Learning rate keyword is `alpha` (not `rate`, so the book example `position = initial + rate * 60` stays valid; agreed 27 Nov). |
+| Training | Full-batch gradient descent on MSE. Silent (loss printing postponed). Learning rate keyword is `alpha` (not `rate`, so the running example `position = initial + rate * 60` stays valid; agreed 27 Nov). |
 | Predict | `matrix[k,n]` → `vector[k]`; `vector[n]` → float. |
 | Model fields | `m.w` (vector[n]), `m.b` (float). |
 | Strings | Real byte-string values since Phase 8a (see §7a); originally literals only, as `print` arguments. |
@@ -82,7 +80,7 @@ Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matr
 | Print format | (agreed 27 Nov) int `3`; float `3.500000`; bool `true`/`false`; vector `[1.000000, 2.000000]`; matrix on one line `[[1.000000, 2.000000], [3.000000, 4.000000]]`; empty vector `[]`; `print(model)` = compile error. Arguments separated by one space, then newline. Strings printed one character at a time via `__putc`. |
 | Phase 3 defaults | (agreed 27 Nov) 1. int is 64-bit and wraps on overflow. 2. `//` rounds toward minus infinity (`-7 // 2` = -4). 3. Floats print like Python `'%.6f'` (incl. `-0.000000`, `inf`, `-inf`, `nan`) for magnitude < 9e12 (exact rounding via Dekker's product; tested against Python on thousands of values); beyond that the far digits may differ from Python. 4. Empty vector: `sum` = 0.0, `mean`/`std` = nan. 5. Heap: 64 MB fixed until Phase 8d, now 4 GB committed in chunks (see §7a), bump allocator, never frees; out of space → `runtime error: out of memory`; same limit in both back ends. 6. Runtime errors print `runtime error line N: msg`, flush output, exit code 1. 7. Names starting with `__` are reserved for the runtime. 8. `print("...")` strings go through `__putc`. |
 | Statistics | (agreed 27 Nov) `std` = population standard deviation (divide by n, like NumPy). `normalize(v)` = unit length `v / sqrt(sum of squares)` (zero vector → nan). `minmax(v)` = `(v - min) / (max - min)` into [0, 1] (constant vector → nan). Both take a vector. |
-| Training rules | (27 Nov, student left the choice to Claude: true MSE gradient) `linear(n)` starts with w = zeros, b = 0. `train … seed S` (default 42): x = S; for each weight in order x = x * 48271 mod 2147483647, w[i] = x / 2147483647 * 0.2 - 0.1; b = 0.0. Each epoch over the k rows: err = x @ w + b - y; w = w - alpha * (2/k) * (x.T @ err); b = b - alpha * (2/k) * sum(err). Training again restarts from fresh random weights. |
+| Training rules | (27 Nov: true MSE gradient) `linear(n)` starts with w = zeros, b = 0. `train … seed S` (default 42): x = S; for each weight in order x = x * 48271 mod 2147483647, w[i] = x / 2147483647 * 0.2 - 0.1; b = 0.0. Each epoch over the k rows: err = x @ w + b - y; w = w - alpha * (2/k) * (x.T @ err); b = b - alpha * (2/k) * sum(err). Training again restarts from fresh random weights. |
 
 ## 4. Language
 
@@ -216,7 +214,7 @@ slice bounds/steps must be number literals; `.` allows only `T`, `w`, `b`; `str`
 `predict m on x[0]` means `predict m on (x[0])`.
 
 For the SLR(1) generator, the expression part is written with natural left recursion
-(`Add -> Add + Mul | Mul`, etc.) — the Ch. 5 vs Ch. 7 comparison.
+(`Add -> Add + Mul | Mul`, etc.) — to compare LL and LR parsing.
 
 ## 6. Architecture
 
@@ -237,7 +235,7 @@ output via `WriteFile`.
 Loss printing in `train`, CSV/file loading, string variables, common-subexpression elimination,
 loop-invariant code motion, linear-scan register allocation (stretch).
 
-### Self-hosting (agreed 27 Nov: after the deadline)
+### Self-hosting (agreed 27 Nov)
 
 The Python compiler is **stage 0**: used once to bootstrap, then retired.
 
@@ -297,7 +295,7 @@ matrices are copied into and out of fields; `print(record)` is a compile error u
 Nested targets such as `a.b.c = x` are not in the grammar: write `t = a.b` then `t.c = x` (shared
 references make that change `a.b`). Layout: one 8-byte cell per field, field k at `r + k`.
 
-**Imports** (27 Nov, Phase 8e; the student left the choice to Claude: "as compilers do").
+**Imports** (27 Nov, Phase 8e).
 `import "lexer.aql"` at the top of a file, before any other statement. Handled *before* parsing,
 like C's `#include`: the imported file's tokens are put where the import was, so the grammar does
 not change (still 46 non-terminals). Like Python's `import`, each file is included at most once.
@@ -342,16 +340,16 @@ folder and at most 511 bytes. Missing/unwritable files give `runtime error line 
 `runtime.aql`, shared by both back ends. Heap: the .exe reserves 4 GB and its `rt_alloc` routine
 commits 16 MB chunks; the interpreter has the same 512-million-cell limit.
 
-## 8. Course mapping
+## 8. Feature map
 
 | Topic | Where |
 |---|---|
-| Phases (Ch. 3) | One module per phase; flags print each phase for `position = initial + rate * 60` |
-| Regex/DFA (Ch. 3) | Hand-written DFA lexer + diagram in report |
-| Errors, panic mode (Ch. 3–4) | Lexical/syntax/semantic/runtime errors; all syntax errors reported |
-| Symbol table (Ch. 4) | Own hash table with chaining, scoped, `--symbols` |
-| Left recursion/factoring (Ch. 5) | Documented rewrite of the expression grammar |
-| FIRST/FOLLOW, LL(1) (Ch. 5–6) | Computed + printed; conflicts reported by cell |
-| LR/SLR(1) (Ch. 7) | Items, closure, goto, ACTION/GOTO |
+| Phases | One module per phase; flags print each phase for `position = initial + rate * 60` |
+| Regex/DFA | Hand-written DFA lexer + diagram in report |
+| Errors, panic mode | Lexical/syntax/semantic/runtime errors; all syntax errors reported |
+| Symbol table | Own hash table with chaining, scoped, `--symbols` |
+| Left recursion/factoring | Documented rewrite of the expression grammar |
+| FIRST/FOLLOW, LL(1) | Computed + printed; conflicts reported by cell |
+| LR/SLR(1) | Items, closure, goto, ACTION/GOTO |
 | Optimization (overview) | Folding + DCE, `-O0` vs `-O1` |
-| Assembler/linker/loader (Ch. 1–2) | Own x86-64 encoder and PE writer |
+| Assembler/linker/loader | Own x86-64 encoder and PE writer |

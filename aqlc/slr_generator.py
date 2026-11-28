@@ -1,8 +1,8 @@
-"""SLR(1) table generator and shift-reduce driver (textbook Ch. 7).
+"""SLR(1) table generator and shift-reduce driver.
 
 Runs on the expression grammar written with natural left recursion
-(`grammar.original_expression_grammar()`), which LR parsing handles directly — the Ch. 5 vs
-Ch. 7 comparison. Steps: augmented grammar Expr' -> Expr, LR(0) items, closure, goto, the
+(`grammar.original_expression_grammar()`), which LR parsing handles directly (unlike LL(1)).
+Steps: augmented grammar Expr' -> Expr, LR(0) items, closure, goto, the
 canonical collection of item sets, then ACTION/GOTO with reduces placed on FOLLOW(A).
 """
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""PE32+ .exe writer: our own linker (Phase 4b; textbook Ch. 1-2: linker and loader).
+"""PE32+ .exe writer: our own linker (Phase 4b).
 
 File layout (file alignment 0x200, memory/section alignment 0x1000):
   DOS header ("MZ") + DOS stub, PE signature, COFF header, PE32+ optional header with

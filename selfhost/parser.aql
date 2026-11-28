@@ -1,7 +1,7 @@
 # The Aql LL(1) parser, written in Aql (Phase 8e). A library, imported by selfhost/aqlc.aql.
 #
 # A translation of aqlc/grammar.py + aqlc/ll1_parser.py: the grammar is text (the same lines as
-# GRAMMAR_TEXT), FIRST/FOLLOW are computed with the textbook fixed-point algorithms, the
+# GRAMMAR_TEXT), FIRST/FOLLOW are computed with the fixed-point algorithms, the
 # predictive table M[A, a] is built from them, and the table-driven parser with an explicit
 # stack and panic-mode recovery builds the parse tree. print_tree prints it like `--tree`.
 # Needs lexer.aql (Token, Diag) imported first.

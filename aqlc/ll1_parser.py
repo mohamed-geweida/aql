@@ -1,4 +1,4 @@
-"""Table-driven predictive (LL(1)) parser with panic-mode recovery (textbook Ch. 3, 6).
+"""Table-driven predictive (LL(1)) parser with panic-mode recovery.
 
 The parser keeps an explicit stack of grammar symbols (no recursion). Each step:
   * top is a terminal  -> it must equal the current token: pop it and advance;

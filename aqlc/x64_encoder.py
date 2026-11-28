@@ -1,4 +1,4 @@
-"""x86-64 instruction encoder: our own assembler (Phase 4a; textbook Ch. 1-2).
+"""x86-64 instruction encoder: our own assembler (Phase 4a).
 
 An instruction is bytes:  [prefix] [REX] opcode [ModRM] [SIB] [displacement] [immediate]
   * REX = 0100WRXB: W = 64-bit operand, R/X/B = 4th bit of the reg / index / base register

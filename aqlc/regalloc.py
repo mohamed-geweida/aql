@@ -1,6 +1,6 @@
 """Linear-scan register allocation (Phase 6 stretch; Poletto & Sarkar 1999).
 
-1. Liveness (textbook dataflow on basic blocks):  in[B] = use[B] U (out[B] - def[B]),
+1. Liveness (dataflow on basic blocks):  in[B] = use[B] U (out[B] - def[B]),
    out[B] = U in[S] over successors S, repeated until nothing changes.
 2. Live interval of a variable = [first, last] instruction index where it is live or used.
    (Over-approximating a loop's holes as one interval is what makes linear scan simple.)

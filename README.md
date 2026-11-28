@@ -13,9 +13,9 @@ The compiler is **self-hosting**. It is written in Aql, and the official compile
 python (stage 0) ──builds──▶ aqlc.exe ──builds itself──▶ aqlc.exe   (byte-for-byte identical)
 ```
 
-Aql started as a Compiler Design course project, so every phase follows the textbook algorithms:
-a DFA lexer, FIRST/FOLLOW sets, an LL(1) predictive parsing table with panic-mode recovery,
-SLR(1) tables, hash-table symbol tables, three-address code and basic blocks.
+Every phase uses a classic, well-documented algorithm, written from scratch and printable for
+inspection: a DFA lexer, FIRST/FOLLOW sets, an LL(1) predictive parsing table with panic-mode
+recovery, SLR(1) tables, hash-table symbol tables, three-address code and basic blocks.
 
 ---
 
@@ -157,18 +157,18 @@ flowchart LR
     K --> L[".exe"]
 ```
 
-| Phase | Python (stage 0) | Aql (official) | Textbook |
-|---|---|---|---|
-| Lexer: a hand-written DFA with line and column numbers | `aqlc/lexer.py` | `selfhost/lexer.aql` | Ch. 3 |
-| Grammar, FIRST/FOLLOW, LL(1) table, conflict check | `aqlc/grammar.py` | `selfhost/parser.aql` | Ch. 5–6 |
-| Predictive parser with panic-mode recovery | `aqlc/ll1_parser.py` | `selfhost/parser.aql` | Ch. 6 |
-| LR(0) items, closure/goto, SLR(1) tables | `aqlc/slr_generator.py` | — (report only) | Ch. 7 |
-| Symbol table: own hash table with chaining | `aqlc/symtab.py` | `selfhost/symtab.aql` | Ch. 4 |
-| Type and shape inference, per-call specialization | `aqlc/semantic.py` | `selfhost/semantic.aql` | Ch. 4 |
-| Three-address code (quadruples), basic blocks | `aqlc/ir.py` | `selfhost/ir.aql` | — |
-| Optimizer with exact float folding | `aqlc/optimize.py` | `selfhost/optimize.aql`, `floats.aql` | — |
-| x86-64 encoder, linear-scan allocation, code generator | `aqlc/x64_encoder.py`, `regalloc.py`, `codegen_x64.py` | `selfhost/x64.aql` | — |
-| PE32+ linker (imports only `kernel32.dll`) | `aqlc/pe_writer.py` | `selfhost/pe.aql` | Ch. 1–2 |
+| Phase | Python (stage 0) | Aql (official) |
+|---|---|---|
+| Lexer: a hand-written DFA with line and column numbers | `aqlc/lexer.py` | `selfhost/lexer.aql` |
+| Grammar, FIRST/FOLLOW, LL(1) table, conflict check | `aqlc/grammar.py` | `selfhost/parser.aql` |
+| Predictive parser with panic-mode recovery | `aqlc/ll1_parser.py` | `selfhost/parser.aql` |
+| LR(0) items, closure/goto, SLR(1) tables | `aqlc/slr_generator.py` | — (report only) |
+| Symbol table: own hash table with chaining | `aqlc/symtab.py` | `selfhost/symtab.aql` |
+| Type and shape inference, per-call specialization | `aqlc/semantic.py` | `selfhost/semantic.aql` |
+| Three-address code (quadruples), basic blocks | `aqlc/ir.py` | `selfhost/ir.aql` |
+| Optimizer with exact float folding | `aqlc/optimize.py` | `selfhost/optimize.aql`, `floats.aql` |
+| x86-64 encoder, linear-scan allocation, code generator | `aqlc/x64_encoder.py`, `regalloc.py`, `codegen_x64.py` | `selfhost/x64.aql` |
+| PE32+ linker (imports only `kernel32.dll`) | `aqlc/pe_writer.py` | `selfhost/pe.aql` |
 
 The runtime library (printing, matrix operations, training, random numbers) is itself written in
 Aql: [`runtime/runtime.aql`](runtime/runtime.aql).
@@ -264,7 +264,7 @@ examples/            example programs (also test inputs); examples/errors/ shows
 tests/               unittest suites and golden outputs
 tools/               bootstrap.ps1, demo.ps1, benchmark.py, make_report.py
 docs/                SPEC.md (language and decisions), PLAN.md (phased plan)
-report/              course report, generated from the real compiler output
+report/              technical report, generated from the real compiler output
 build/               generated files (git-ignored)
 ```
 
@@ -272,7 +272,7 @@ build/               generated files (git-ignored)
 
 - [`docs/SPEC.md`](docs/SPEC.md): the language, its grammar and every agreed design decision.
 - [`docs/PLAN.md`](docs/PLAN.md): the phased implementation plan and checklists.
-- [`report/report.md`](report/report.md): the course report. Every table, trace and listing in it
+- [`report/report.md`](report/report.md): a technical write-up of every phase. Every table, trace and listing in it
   comes from the real compiler (`python tools/make_report.py`).
 
 ## Design rules
@@ -282,6 +282,3 @@ build/               generated files (git-ignored)
 - The interpreter and the native `.exe` must print identical output. Any difference is a bug.
 - Windows paths and CRLF line endings both work.
 
----
-
-Built as a Compiler Design course project (2026).

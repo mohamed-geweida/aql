@@ -1,9 +1,9 @@
-"""The Aql grammar as data, FIRST/FOLLOW, and the LL(1) predictive parsing table (Ch. 5-6).
+"""The Aql grammar as data, FIRST/FOLLOW, and the LL(1) predictive parsing table.
 
 `GRAMMAR_TEXT` is the only copy of the grammar (SPEC section 5). `LEFT_RECURSIVE_TEXT` holds just
 the expression rules in their natural left-recursive form; `original_expression_grammar()` swaps
 them in, and `remove_left_recursion_and_factor()` turns that back into the LL(1) rules, showing
-each textbook step on the way.
+each step on the way.
 """
 from __future__ import annotations
 
@@ -128,7 +128,7 @@ class Grammar:
         ts = {s for _, rhs in self.productions for s in rhs if s not in self.rules}
         return sorted(ts) + [END]
 
-    # ---- FIRST / FOLLOW (textbook fixed-point algorithms) ----
+    # ---- FIRST / FOLLOW (fixed-point algorithms) ----
 
     def first_of(self, symbols: tuple[str, ...]) -> set[str]:
         """FIRST of a string of grammar symbols."""
@@ -207,7 +207,7 @@ def aql_table() -> dict[tuple[str, str], int]:
     return {cell: ns[0] for cell, ns in g.ll1_table().items()}
 
 
-# ---- left recursion removal and left factoring (Ch. 5) ----
+# ---- left recursion removal and left factoring ----
 
 def reachable(rules: Rules, start: str) -> list[str]:
     seen, todo = [start], [start]

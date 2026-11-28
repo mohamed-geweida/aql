@@ -121,7 +121,7 @@ def contains_return(stmts: list[A.AST]) -> bool:
 
 
 def edit_distance(a: str, b: str) -> int:
-    """Levenshtein distance (textbook dynamic programming, one row at a time)."""
+    """Levenshtein distance (dynamic programming, one row at a time)."""
     prev = list(range(len(b) + 1))
     for i in range(1, len(a) + 1):
         cur = [i]
