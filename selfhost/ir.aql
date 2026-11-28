@@ -168,19 +168,51 @@ gen_stmt(g, s) = {
         if g.tg.current[0].ret.kind == "float" { v = to_float(g, v, ty(g, s.a[0])) }
         emit(g, "return", v, "", "")
     } else if k == "ModelDecl" {
-        emit(g, "=", rt(g, "__linear", [lit(int_literal(s.xs[0]))], [T_INT]), "", s.name)
+        margs = empty_strs()
+        for i in 0..len(s.xs) { append(margs, lit(int_literal(s.xs[i]))) }
+        routine = "__linear"
+        if s.op == "softmax" { routine = "__softmax_new" }
+        if s.op == "knn" { routine = "__knn_new" }
+        if s.op == "kmeans" { routine = "__kmeans_new" }
+        if s.op == "naive_bayes" { routine = "__nb_new" }
+        if s.op == "tree" { routine = "__tree_new" }
+        emit(g, "=", rt(g, routine, margs, int_types(len(margs))), "", s.name)
     } else if k == "Train" {
         seed_v = "42"
         if len(s.xs) > 0 { seed_v = gen_expr(g, s.xs[0]) }
-        alpha_v = to_float(g, gen_expr(g, s.d[0]), ty(g, s.d[0]))
+        kind = model_kind(var_type(g, s.name))
+        alpha_v = ""
+        if len(s.d) > 0 { alpha_v = to_float(g, gen_expr(g, s.d[0]), ty(g, s.d[0])) }
         m = var(g, s.name)
         xv = gen_expr(g, s.a[0])
-        yv = gen_expr(g, s.b[0])
-        if has_any_size(ty(g, s.a[0])) or has_any_size(ty(g, s.b[0])) {
-            x = rt(g, "__check_train", [m, xv, yv, lit(real_line(s.line))], int_types(4))
+        yv = ""
+        if len(s.b) > 0 { yv = gen_expr(g, s.b[0]) }
+        line = lit(real_line(s.line))
+        if kind == "linear" or kind == "logistic" or kind == "softmax" {
+            if has_any_size(ty(g, s.a[0])) or has_any_size(ty(g, s.b[0])) {
+                x = rt(g, "__check_train", [m, xv, yv, line], int_types(4))
+            }
+            routine = "__train"
+            if kind == "logistic" { routine = "__train_logistic" }
+            if kind == "softmax" { routine = "__train_softmax" }
+            tvals = [m, xv, yv, gen_expr(g, s.c[0]), alpha_v, seed_v]
+            ttypes = [T_INT, T_INT, T_INT, T_INT, T_FLOAT, T_INT]
+            if kind == "softmax" {                       # softmax checks its labels
+                append(tvals, line)
+                append(ttypes, T_INT)
+            }
+            x = rt(g, routine, tvals, ttypes)
+        } else if kind == "kmeans" {
+            ep = "100"
+            if len(s.c) > 0 { ep = gen_expr(g, s.c[0]) }
+            x = rt(g, "__train_kmeans", [m, xv, ep, seed_v, line], int_types(5))
+        } else {                                         # knn, naive_bayes, tree: rows of x = labels in y
+            x = rt(g, "__check_rows", [xv, yv, line], int_types(3))
+            routine = "__train_knn"
+            if kind == "naive_bayes" { routine = "__train_nb" }
+            if kind == "tree" { routine = "__train_tree" }
+            x = rt(g, routine, [m, xv, yv, line], int_types(4))
         }
-        x = rt(g, "__train", [m, xv, yv, gen_expr(g, s.c[0]), alpha_v, seed_v],
-               [T_INT, T_INT, T_INT, T_INT, T_FLOAT, T_INT])
     } else if k == "FieldAssign" {                       # r.f = v
         r = gen_expr(g, s.a[0])
         rname = ty(g, s.a[0]).rname
@@ -302,8 +334,16 @@ gen_expr(g, e) = {
         m = var(g, e.name)
         vec = "0"
         if ty(g, e.a[0]).kind == "vector" { vec = "1" }
-        if has_any_size(ty(g, e.a[0])) {
+        kind = model_kind(var_type(g, e.name))
+        if has_any_size(ty(g, e.a[0])) or var_type(g, e.name).d1 == ANY {
             r = rt(g, "__check_predict", [m, x, vec, lit(real_line(e.line))], int_types(4))
+        }
+        if kind != "linear" {                            # one routine per kind: rows in, labels out
+            short = kind                                 # (a vector is a 1-row matrix)
+            if kind == "naive_bayes" { short = "nb" }
+            q = rt(g, "__predict_" + short, [m, x], [T_INT, T_INT])
+            if vec == "1" { return op3(g, "load", op3(g, "i+", q, "2"), "") }
+            return q
         }
         if ty(g, e.a[0]).kind == "vector" { return rt(g, "__predict1", [m, x], [T_INT, T_INT]) }
         return rt(g, "__predictm", [m, x], [T_INT, T_INT])
@@ -321,6 +361,7 @@ gen_expr(g, e) = {
         }
         if e.name == "T" { return rt(g, "__transpose", [base], [T_INT]) }
         if e.name == "w" { return op3(g, "loadi", op3(g, "i+", base, "1"), "") }
+        if model_kind(base_t) == "softmax" { return op3(g, "loadi", op3(g, "i+", base, "2"), "") }   # a vector
         return op3(g, "load", op3(g, "i+", base, "2"), "")
     }
     return gen_vector_lit(g, e)

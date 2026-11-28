@@ -89,7 +89,7 @@ Every token carries its line and column. A bad character or an unterminated stri
 
 ### 4.1 Grammar
 
-The grammar has 46 non-terminals, 48 terminals and 100 productions. It is stored once, as data, in `aqlc/grammar.py`:
+The grammar has 48 non-terminals, 48 terminals and 105 productions. It is stored once, as data, in `aqlc/grammar.py`:
 
 ```
   0  Program -> StmtList
@@ -123,77 +123,82 @@ The grammar has 46 non-terminals, 48 terminals and 100 productions. It is stored
  28  For -> for id in Expr DOTDOT Expr Block
  29  Return -> return Expr
  30  Model -> model id = id ( ArgList )
- 31  Train -> train id on Expr , Expr epochs Expr alpha Expr SeedOpt
- 32  SeedOpt -> seed Expr
- 33  SeedOpt -> ε
- 34  Record -> record id ( ArgList )
- 35  ArgList -> Expr ArgTail
- 36  ArgList -> ε
- 37  ArgTail -> , Expr ArgTail
- 38  ArgTail -> ε
- 39  Expr -> Or PipeRest
- 40  PipeRest -> PIPE id CallOpt PipeRest
- 41  PipeRest -> ε
- 42  CallOpt -> ( ArgList )
- 43  CallOpt -> ε
- 44  Or -> And OrRest
- 45  OrRest -> or And OrRest
- 46  OrRest -> ε
- 47  And -> Not AndRest
- 48  AndRest -> and Not AndRest
- 49  AndRest -> ε
- 50  Not -> not Not
- 51  Not -> Cmp
- 52  Cmp -> Add CmpRest
- 53  CmpRest -> RelOp Add
- 54  CmpRest -> ε
- 55  RelOp -> ==
- 56  RelOp -> !=
- 57  RelOp -> <
- 58  RelOp -> >
- 59  RelOp -> <=
- 60  RelOp -> >=
- 61  Add -> Mul AddRest
- 62  AddRest -> + Mul AddRest
- 63  AddRest -> - Mul AddRest
- 64  AddRest -> ε
- 65  Mul -> Unary MulRest
- 66  MulRest -> * Unary MulRest
- 67  MulRest -> / Unary MulRest
- 68  MulRest -> // Unary MulRest
- 69  MulRest -> % Unary MulRest
- 70  MulRest -> @ Unary MulRest
- 71  MulRest -> ε
- 72  Unary -> - Unary
- 73  Unary -> predict id on Unary
- 74  Unary -> Postfix
- 75  Postfix -> Primary PostRest
- 76  PostRest -> [ IndexList ] PostRest
- 77  PostRest -> DOT id PostRest
- 78  PostRest -> ε
- 79  IndexList -> Index IndexTail
- 80  IndexTail -> , Index
- 81  IndexTail -> ε
- 82  Index -> Expr SliceRest
- 83  Index -> : SliceEnd
- 84  SliceRest -> : SliceEnd
- 85  SliceRest -> ε
- 86  SliceEnd -> Expr StepOpt
- 87  SliceEnd -> : StepExpr
- 88  SliceEnd -> ε
- 89  StepOpt -> : StepExpr
- 90  StepOpt -> ε
- 91  StepExpr -> Expr
- 92  StepExpr -> ε
- 93  Primary -> num
- 94  Primary -> str
- 95  Primary -> true
- 96  Primary -> false
- 97  Primary -> id CallOpt
- 98  Primary -> ( Expr )
- 99  Primary -> [ ArgList ]
+ 31  Train -> train id on Expr TrainY TrainOpts
+ 32  TrainY -> , Expr
+ 33  TrainY -> ε
+ 34  TrainOpts -> TrainOpt TrainOpts
+ 35  TrainOpts -> ε
+ 36  TrainOpt -> epochs Expr
+ 37  TrainOpt -> alpha Expr
+ 38  TrainOpt -> seed Expr
+ 39  Record -> record id ( ArgList )
+ 40  ArgList -> Expr ArgTail
+ 41  ArgList -> ε
+ 42  ArgTail -> , Expr ArgTail
+ 43  ArgTail -> ε
+ 44  Expr -> Or PipeRest
+ 45  PipeRest -> PIPE id CallOpt PipeRest
+ 46  PipeRest -> ε
+ 47  CallOpt -> ( ArgList )
+ 48  CallOpt -> ε
+ 49  Or -> And OrRest
+ 50  OrRest -> or And OrRest
+ 51  OrRest -> ε
+ 52  And -> Not AndRest
+ 53  AndRest -> and Not AndRest
+ 54  AndRest -> ε
+ 55  Not -> not Not
+ 56  Not -> Cmp
+ 57  Cmp -> Add CmpRest
+ 58  CmpRest -> RelOp Add
+ 59  CmpRest -> ε
+ 60  RelOp -> ==
+ 61  RelOp -> !=
+ 62  RelOp -> <
+ 63  RelOp -> >
+ 64  RelOp -> <=
+ 65  RelOp -> >=
+ 66  Add -> Mul AddRest
+ 67  AddRest -> + Mul AddRest
+ 68  AddRest -> - Mul AddRest
+ 69  AddRest -> ε
+ 70  Mul -> Unary MulRest
+ 71  MulRest -> * Unary MulRest
+ 72  MulRest -> / Unary MulRest
+ 73  MulRest -> // Unary MulRest
+ 74  MulRest -> % Unary MulRest
+ 75  MulRest -> @ Unary MulRest
+ 76  MulRest -> ε
+ 77  Unary -> - Unary
+ 78  Unary -> predict id on Unary
+ 79  Unary -> Postfix
+ 80  Postfix -> Primary PostRest
+ 81  PostRest -> [ IndexList ] PostRest
+ 82  PostRest -> DOT id PostRest
+ 83  PostRest -> ε
+ 84  IndexList -> Index IndexTail
+ 85  IndexTail -> , Index
+ 86  IndexTail -> ε
+ 87  Index -> Expr SliceRest
+ 88  Index -> : SliceEnd
+ 89  SliceRest -> : SliceEnd
+ 90  SliceRest -> ε
+ 91  SliceEnd -> Expr StepOpt
+ 92  SliceEnd -> : StepExpr
+ 93  SliceEnd -> ε
+ 94  StepOpt -> : StepExpr
+ 95  StepOpt -> ε
+ 96  StepExpr -> Expr
+ 97  StepExpr -> ε
+ 98  Primary -> num
+ 99  Primary -> str
+100  Primary -> true
+101  Primary -> false
+102  Primary -> id CallOpt
+103  Primary -> ( Expr )
+104  Primary -> [ ArgList ]
 
-46 non-terminals, 48 terminals, 100 productions, 0 LL(1) conflicts
+48 non-terminals, 48 terminals, 105 productions, 0 LL(1) conflicts
 ```
 
 ### 4.2 Removing left recursion and left factoring
@@ -320,7 +325,9 @@ Computed with the fixed-point algorithms (`--first-follow`):
 | Return | `return` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
 | Model | `model` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
 | Train | `train` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
-| SeedOpt | `seed` `ε` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| TrainY | `,` `ε` | `alpha` `epochs` `for` `id` `if` `model` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| TrainOpts | `alpha` `epochs` `seed` `ε` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| TrainOpt | `alpha` `epochs` `seed` | `alpha` `epochs` `for` `id` `if` `model` `record` `return` `seed` `train` `while` `{` `}` `$` |
 | Record | `record` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
 | ArgList | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` `ε` | `)` `]` |
 | ArgTail | `,` `ε` | `)` `]` |
@@ -832,6 +839,7 @@ Every module has unit tests (standard library `unittest`). The most important te
 | `tests/test_kernel.py` | 4 |
 | `tests/test_lexer.py` | 12 |
 | `tests/test_ll1_parser.py` | 8 |
+| `tests/test_models.py` | 4 |
 | `tests/test_pe.py` | 1 |
 | `tests/test_regalloc.py` | 4 |
 | `tests/test_run.py` | 25 |
@@ -840,9 +848,9 @@ Every module has unit tests (standard library `unittest`). The most important te
 | `tests/test_slr.py` | 6 |
 | `tests/test_symtab.py` | 5 |
 | `tests/test_x64_encoder.py` | 8 |
-| **total** | **141** |
+| **total** | **145** |
 
-Result of `python -m unittest discover -s tests`: Ran 141 tests in 363.566s OK
+Result of `python -m unittest discover -s tests`: Ran 145 tests in 463.894s OK
 
 (test methods; many of them loop over dozens of programs as sub-tests)
 

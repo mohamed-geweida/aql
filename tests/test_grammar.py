@@ -10,7 +10,7 @@ class TestGrammar(unittest.TestCase):
         self.g = aql_grammar()
 
     def test_size_and_no_conflicts(self):
-        self.assertEqual(len(self.g.nonterminals), 46)                        # 45 until Phase 8c added Record
+        self.assertEqual(len(self.g.nonterminals), 48)        # 45 until Phase 8c (Record), 46 until 9c (train options)
         self.assertEqual(self.g.conflicts(), [])
 
     def test_first_sets(self):

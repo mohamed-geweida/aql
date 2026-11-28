@@ -110,14 +110,26 @@ stmt(n, errs) = {
         m.xs = arg_list(k[5], errs)
         return m
     }
-    if s == "Train" {
+    if s == "Train" {                                    # train id on Expr TrainY TrainOpts
         t = tok_node("Train", k[1].tok)
         t.name = k[1].tok.lexeme
         t.a = one(expr(k[3], errs))
-        t.b = one(expr(k[5], errs))
-        t.c = one(expr(k[7], errs))
-        t.d = one(expr(k[9], errs))
-        if k[10].kids[0].symbol == "seed" { t.xs = one(expr(k[10].kids[1], errs)) }
+        if k[4].kids[0].symbol == "," { t.b = one(expr(k[4].kids[1], errs)) }
+        node = k[5]
+        while node.kids[0].symbol != EPS {               # options in any order, each at most once
+            word = node.kids[0].kids[0].tok
+            given = (word.lexeme == "epochs" and len(t.c) > 0) or (word.lexeme == "alpha" and len(t.d) > 0)
+                    or (word.lexeme == "seed" and len(t.xs) > 0)
+            if given {
+                append(errs, Diag("'" + word.lexeme + "' is given twice", word.line, word.col))
+            } else {
+                v = one(expr(node.kids[0].kids[1], errs))
+                if word.lexeme == "epochs" { t.c = v }
+                if word.lexeme == "alpha" { t.d = v }
+                if word.lexeme == "seed" { t.xs = v }
+            }
+            node = node.kids[1]
+        }
         return t
     }
     if s == "Record" {

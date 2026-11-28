@@ -58,11 +58,11 @@ Faster than Python for loops/scalar code; not faster than NumPy/BLAS on big matr
 | Assign into | `v[0] = 5`, `m[1, 2] = 0`, `v[0:2] = [1, 2]`, `m[:, 0] = v`; shapes checked. |
 | Bounds | Constant indexes checked at compile time; variable indexes at runtime. |
 | Ranges | `for i in 0..10` → 0..9. |
-| Models | `linear(n)`: n input features. `train` needs `x: matrix[k,n]`, `y: vector[k]`. |
+| Models | `linear(n)`: n input features. `train` needs `x: matrix[k,n]`, `y: vector[k]`. Since Phase 9c also logistic, softmax, knn, kmeans, naive_bayes, tree (§7b). |
 | Weights | Random in [-0.1, 0.1], Park–Miller `x = x * 48271 mod 2147483647`, seed 42 default, optional `seed N`. |
 | Training | Full-batch gradient descent on MSE. Silent (loss printing postponed). Learning rate keyword is `alpha` (not `rate`, so the running example `position = initial + rate * 60` stays valid; agreed 27 Nov). |
 | Predict | `matrix[k,n]` → `vector[k]`; `vector[n]` → float. |
-| Model fields | `m.w` (vector[n]), `m.b` (float). |
+| Model fields | `m.w` (vector[n]), `m.b` (float); softmax: `m.w` matrix[n,classes], `m.b` vector[classes]; other kinds have no fields. |
 | Strings | Real byte-string values since Phase 8a (see §7a); originally literals only, as `print` arguments. |
 | Float printing | Fixed 6 decimals (`0.100000`), `inf`, `-inf`, `nan`; done in `runtime.aql`. |
 | Division by zero | int `//`/`%` by 0 → runtime error; float → inf/nan. |
@@ -154,7 +154,7 @@ also the string, list, file, bit and data built-ins of §7a and §7b.
 - Multi-char operators: `|>` (PIPE), `..` (DOTDOT), `//`, `==`, `!=`, `<=`, `>=`.
   Single: `= + - * / % @ < > ( ) [ ] { } , : .` (DOT). `::` = two `:` tokens.
 
-## 5. Grammar (LL(1); 46 non-terminals since Phase 8c added `Record`; verified no conflicts)
+## 5. Grammar (LL(1); 48 non-terminals since Phase 9c's train options (46 since 8c's `Record`); verified no conflicts)
 
 Precedence low→high: `|>` < `or` < `and` < `not` < comparison < `+ -` < `* / // % @` <
 unary `-` and `predict` < indexing, `.field`, call.
@@ -175,8 +175,10 @@ While     -> while Expr Block
 For       -> for id in Expr DOTDOT Expr Block
 Return    -> return Expr
 Model     -> model id = id ( ArgList )
-Train     -> train id on Expr , Expr epochs Expr alpha Expr SeedOpt
-SeedOpt   -> seed Expr | ε
+Train     -> train id on Expr TrainY TrainOpts
+TrainY    -> , Expr | ε
+TrainOpts -> TrainOpt TrainOpts | ε
+TrainOpt  -> epochs Expr | alpha Expr | seed Expr
 Record    -> record id ( ArgList )
 ArgList   -> Expr ArgTail | ε
 ArgTail   -> , Expr ArgTail | ε
@@ -385,6 +387,37 @@ commits 16 MB chunks; the interpreter has the same 512-million-cell limit.
   (Python raises an error), `log(0)` is -inf.
 - New names `read_csv rows cols exp log tanh abs sqrt argmax shuffle accuracy mse` are built-ins, so
   they can no longer name a variable or function.
+
+**Phase 9c: built-in models** (agreed 28 Nov). `model m = kind(args)` with these kinds (they are
+only special in a model declaration; `tree` etc. remain usable as names):
+
+| Declaration | Learns | `train m on x, y ...` options |
+|---|---|---|
+| `linear(n)` | regression, MSE gradient descent (unchanged) | `epochs`, `alpha` required; `seed` |
+| `logistic(n)` | labels 0/1, log-loss gradient descent | `epochs`, `alpha` required; `seed` |
+| `softmax(n, classes)` | labels 0..classes-1, cross-entropy gradient descent | `epochs`, `alpha` required; `seed` |
+| `knn(k)` | remembers x, y; votes among the k nearest rows | none |
+| `kmeans(k)` | x only (`train m on x`): k groups, Lloyd's algorithm | `epochs` (most rounds, default 100), `seed` |
+| `naive_bayes()` | Gaussian naive Bayes | none |
+| `tree(depth)` | CART decision tree, Gini impurity, depth 1..12 | none |
+
+- `train m on x [, y]` then options in any order, each at most once (`'epochs' is given twice`).
+  Unknown options for a kind, missing required ones, y for kmeans or no y for the others are
+  compile errors. Labels are whole numbers >= 0 kept as floats; a bad label is a runtime error
+  (`label 2.000000 (row 1) is not one of 0..1`).
+- `predict m on x`: a vector gives a float, a matrix gives a vector (one value per row); classifiers
+  give labels, kmeans the group number. knn, kmeans, naive_bayes and tree learn the number of
+  features from the data (their type is `model[?]`), so predicting before training is a runtime
+  error.
+- Deterministic rules: gradient models start like `linear` (seeded weights, bias 0); softmax scores
+  use the fast `@` kernel. knn: Euclidean distance, equal distances keep the earlier training row,
+  equal votes give the smaller label. kmeans: the first centres are k different rows picked with
+  the seed (the generator of `shuffle`), a group with no rows keeps its centre. naive_bayes: like
+  scikit-learn's GaussianNB (variances + 1e-9 x the largest feature variance). tree: threshold
+  halfway between neighbouring values, lowest weighted Gini wins (first feature and threshold on
+  ties), leaves predict the most common label (the smaller on ties). On Iris, knn, naive_bayes and
+  tree make exactly the same predictions as scikit-learn (tested).
+- Training allocates its buffers once, so memory stays bounded without a garbage collector.
 
 ## 8. Feature map
 

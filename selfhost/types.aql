@@ -85,6 +85,12 @@ unify(a, b) = {
     return NOTYPE
 }
 
+# the kind of a model type: linear models keep an empty rname (as before Phase 9c)
+model_kind(t) = {
+    if t.rname == "" { return "linear" }
+    return t.rname
+}
+
 has_any_size(t) = is_array(t) and (t.d1 == ANY or t.d2 == ANY)
 
 dims_fit(x, y) = x == y or x == ANY or y == ANY

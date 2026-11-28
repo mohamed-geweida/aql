@@ -29,8 +29,10 @@ While     -> while Expr Block
 For       -> for id in Expr DOTDOT Expr Block
 Return    -> return Expr
 Model     -> model id = id ( ArgList )
-Train     -> train id on Expr , Expr epochs Expr alpha Expr SeedOpt
-SeedOpt   -> seed Expr | ε
+Train     -> train id on Expr TrainY TrainOpts
+TrainY    -> , Expr | ε
+TrainOpts -> TrainOpt TrainOpts | ε
+TrainOpt  -> epochs Expr | alpha Expr | seed Expr
 Record    -> record id ( ArgList )
 ArgList   -> Expr ArgTail | ε
 ArgTail   -> , Expr ArgTail | ε

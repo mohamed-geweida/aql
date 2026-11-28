@@ -286,8 +286,11 @@ Cut line if late: 9e (CNN) moves after 14 Dec.
       `examples/iris.aql`; `tests/test_data.py`; both compilers byte-identical, bootstrap unchanged
 
 ### 9c — Model framework and classic models
-- [ ] `train m on x [, y]` with options in any order (`epochs alpha seed batch`); LL(1) re-checked
-- [ ] `logistic`, `softmax`, `knn`, `kmeans`, `naive_bayes`, `tree` (+ `linear` unchanged); Iris thresholds
+- [x] `train m on x [, y]` with options in any order (`epochs alpha seed`; `batch` moves to 9d);
+      grammar 48 non-terminals, LL(1) re-checked (0 conflicts)
+- [x] `logistic`, `softmax`, `knn`, `kmeans`, `naive_bayes`, `tree` (+ `linear` unchanged); Iris: softmax and
+      knn 1.0, naive_bayes 0.97, tree 0.93 on a 30-flower test; knn/naive_bayes/tree predictions equal to
+      scikit-learn's; `examples/classify.aql`, `tests/test_models.py`; both compilers byte-identical
 
 ### 9d — Dense neural networks
 - [ ] `network(input(n), dense(k), relu, ..., softmax)`; backprop in the runtime; mini-batch SGD

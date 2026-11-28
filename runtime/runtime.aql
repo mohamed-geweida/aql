@@ -843,6 +843,11 @@ __check_train(m, x, y, line) = {
 
 __check_predict(m, x, vec, line) = {
     n = __loadi(m)
+    if n == 0 {
+        __fail(line)
+        __write("predict before train: this model has not learned anything yet\n")
+        __exit(1)
+    }
     if __loadi(x + 1) != n {
         __fail(line)
         __write("predict with this model needs vector[")
@@ -1268,6 +1273,604 @@ __read_csv(path, line) = {
             first = false
         }
         i = e + 1
+    }
+    return q
+}
+
+# ---------- models (Phase 9c) ----------
+# Every model starts with m+0 = n, its number of input features (0 until trained for knn, kmeans,
+# naive_bayes and tree, which learn it from the data). Then:
+#   linear, logistic: m+1 w (vector[n]), m+2 b
+#   softmax:          m+1 W (matrix[n,c]), m+2 B (vector[c]), m+3 c (classes)
+#   knn:              m+1 the training rows, m+2 their labels, m+3 k
+#   kmeans:           m+1 the centres (matrix[k,n]), m+3 k
+#   naive_bayes:      m+1 means (matrix[c,n]), m+2 variances (matrix[c,n]), m+3 c, m+4 priors (vector[c])
+#   tree:             m+1 nodes (matrix[2^(depth+1)-1, 3]: feature or -1 for a leaf, threshold, label),
+#                     m+3 depth
+# Labels are whole numbers 0, 1, 2, ... kept as floats. Training allocates its buffers once.
+
+__softmax_new(n, c) = {
+    m = __alloc(4)
+    __storei(m, n)
+    __storei(m + 1, __new(n, c))
+    __storei(m + 2, __new(1, c))
+    __storei(m + 3, c)
+    return m
+}
+
+__knn_new(k) = {
+    m = __alloc(4)
+    __storei(m + 3, k)
+    return m
+}
+
+__kmeans_new(k) = {
+    m = __alloc(4)
+    __storei(m + 3, k)
+    return m
+}
+
+__nb_new() = __alloc(5)
+
+__tree_new(depth) = {
+    m = __alloc(4)
+    __storei(m + 3, depth)
+    return m
+}
+
+__check_rows(x, y, line) = {
+    if __size(y) != __loadi(x) {
+        __fail(line)
+        __write("train needs y: vector[")
+        __print_int(__loadi(x))
+        __write("] (one label per row of x), found ")
+        __print_shape(y, 1)
+        __write("\n")
+        __exit(1)
+    }
+}
+
+# label i of y as an int: it must be a whole number 0 <= label < limit (limit < 0: no upper limit)
+__label(y, i, limit, line) = {
+    v = __load(y + 2 + i)
+    k = __trunc(v)
+    if __float(k) != v or k < 0 or (limit >= 0 and k >= limit) {
+        __fail(line)
+        __write("label ")
+        __print_float(v)
+        __write(" (row ")
+        __print_int(i)
+        if limit >= 0 {
+            __write(") is not one of 0..")
+            __print_int(limit - 1)
+        } else {
+            __write(") is not a whole number >= 0")
+        }
+        __write("\n")
+        __exit(1)
+    }
+    return k
+}
+
+# the number of classes: the largest label + 1 (checking every label)
+__classes(y, line) = {
+    c = 0
+    for i in 0..__size(y) {
+        k = __label(y, i, -1, line)
+        if k + 1 > c { c = k + 1 }
+    }
+    return c
+}
+
+__sigmoid(z) = 1.0 / (1.0 + __exp(-z))
+
+# small random starting weights, as in train for linear models: returns the generator state
+__init_weights(p, count, sd) = {
+    s = sd
+    for i in 0..count {
+        s = s * 48271 % 2147483647
+        __store(p + 2 + i, __float(s) / 2147483647.0 * 0.2 - 0.1)
+    }
+    return s
+}
+
+# logistic regression: full-batch gradient descent on the log loss (labels 0 or 1)
+__train_logistic(m, x, y, ep, step, sd) = {
+    n = __loadi(m)
+    w = __loadi(m + 1)
+    k = __loadi(x)
+    s = __init_weights(w, n, sd)
+    b = 0.0
+    g = 1.0 / __float(k)
+    err = __new(1, k)
+    for e in 0..ep {
+        for r in 0..k {
+            p = b
+            for j in 0..n { p = p + __load(x + 2 + r * n + j) * __load(w + 2 + j) }
+            __store(err + 2 + r, __sigmoid(p) - __load(y + 2 + r))
+        }
+        for j in 0..n {
+            gj = 0.0
+            for r in 0..k { gj = gj + __load(x + 2 + r * n + j) * __load(err + 2 + r) }
+            __store(w + 2 + j, __load(w + 2 + j) - step * g * gj)
+        }
+        eb = 0.0
+        for r in 0..k { eb = eb + __load(err + 2 + r) }
+        b = b - step * g * eb
+    }
+    __store(m + 2, b)
+}
+
+__predict_logistic(m, x) = {
+    n = __loadi(m)
+    w = __loadi(m + 1)
+    k = __loadi(x)
+    q = __new(1, k)
+    for r in 0..k {
+        z = __load(m + 2)
+        for j in 0..n { z = z + __load(x + 2 + r * n + j) * __load(w + 2 + j) }
+        if z >= 0.0 { __store(q + 2 + r, 1.0) }      # probability >= 0.5
+    }
+    return q
+}
+
+# softmax (multinomial logistic) regression: full-batch gradient descent on the cross-entropy;
+# scores = x @ W + B with the fast matrix kernel
+__train_softmax(m, x, y, ep, step, sd, line) = {
+    n = __loadi(m)
+    w = __loadi(m + 1)
+    bias = __loadi(m + 2)
+    c = __loadi(m + 3)
+    k = __loadi(x)
+    s = __init_weights(w, n * c, sd)
+    for j in 0..c { __store(bias + 2 + j, 0.0) }
+    labels = __alloc(k)
+    for r in 0..k { __storei(labels + r, __label(y, r, c, line)) }
+    scores = __new(k, c)
+    xt = __transpose(x)
+    grad = __new(n, c)
+    g = 1.0 / __float(k)
+    for e in 0..ep {
+        __mmk(x, w, scores, k, n, c)
+        for r in 0..k {                                 # probabilities, then (p - onehot) / k
+            top = __load(scores + 2 + r * c) + __load(bias + 2)
+            for j in 0..c {
+                v = __load(scores + 2 + r * c + j) + __load(bias + 2 + j)
+                __store(scores + 2 + r * c + j, v)
+                if v > top { top = v }
+            }
+            total = 0.0
+            for j in 0..c {
+                v = __exp(__load(scores + 2 + r * c + j) - top)
+                __store(scores + 2 + r * c + j, v)
+                total = total + v
+            }
+            for j in 0..c {
+                v = __load(scores + 2 + r * c + j) / total
+                if j == __loadi(labels + r) { v = v - 1.0 }
+                __store(scores + 2 + r * c + j, v * g)
+            }
+        }
+        __mmk(xt, scores, grad, n, k, c)
+        for i in 0..n * c { __store(w + 2 + i, __load(w + 2 + i) - step * __load(grad + 2 + i)) }
+        for j in 0..c {
+            gb = 0.0
+            for r in 0..k { gb = gb + __load(scores + 2 + r * c + j) }
+            __store(bias + 2 + j, __load(bias + 2 + j) - step * gb)
+        }
+    }
+}
+
+__predict_softmax(m, x) = {
+    n = __loadi(m)
+    c = __loadi(m + 3)
+    k = __loadi(x)
+    scores = __new(k, c)
+    __mmk(x, __loadi(m + 1), scores, k, n, c)
+    q = __new(1, k)
+    bias = __loadi(m + 2)
+    for r in 0..k {
+        best = 0
+        top = __load(scores + 2 + r * c) + __load(bias + 2)
+        for j in 1..c {
+            v = __load(scores + 2 + r * c + j) + __load(bias + 2 + j)
+            if v > top {
+                top = v
+                best = j
+            }
+        }
+        __store(q + 2 + r, __float(best))
+    }
+    return q
+}
+
+# squared distance between row i of a and row j of b (n features each)
+__dist2(a, i, b, j, n) = {
+    d = 0.0
+    for f in 0..n {
+        t = __load(a + 2 + i * n + f) - __load(b + 2 + j * n + f)
+        d = d + t * t
+    }
+    return d
+}
+
+# k nearest neighbours: remember the training rows and labels
+__train_knn(m, x, y, line) = {
+    z = __classes(y, line)
+    __storei(m, __loadi(x + 1))
+    __storei(m + 1, __copy(x))
+    __storei(m + 2, __copy(y))
+}
+
+# each row's label: the most common one among its k nearest training rows (Euclidean distance;
+# equal distances: the earlier training row; equal votes: the smaller label)
+__predict_knn(m, x) = {
+    n = __loadi(m)
+    train_x = __loadi(m + 1)
+    train_y = __loadi(m + 2)
+    total = __loadi(train_x)
+    k = __loadi(m + 3)
+    if k > total { k = total }
+    q = __new(1, __loadi(x))
+    near = __alloc(k + 1)                               # indexes of the nearest rows so far, by distance
+    dist = __new(1, k + 1)
+    for r in 0..__loadi(x) {
+        found = 0
+        for t in 0..total {
+            d = __dist2(x, r, train_x, t, n)
+            if found < k or d < __load(dist + 2 + found - 1) {
+                p = found
+                if found == k { p = k - 1 }
+                while p > 0 and __load(dist + 2 + p - 1) > d {
+                    __storei(near + p, __loadi(near + p - 1))
+                    __store(dist + 2 + p, __load(dist + 2 + p - 1))
+                    p = p - 1
+                }
+                __storei(near + p, t)
+                __store(dist + 2 + p, d)
+                if found < k { found = found + 1 }
+            }
+        }
+        best = 0.0
+        votes = 0
+        for a in 0..found {
+            label = __load(train_y + 2 + __loadi(near + a))
+            count = 0
+            for b in 0..found {
+                if __load(train_y + 2 + __loadi(near + b)) == label { count = count + 1 }
+            }
+            if count > votes or (count == votes and label < best) {
+                votes = count
+                best = label
+            }
+        }
+        __store(q + 2 + r, best)
+    }
+    return q
+}
+
+# k-means (Lloyd's algorithm): the first centres are k different rows chosen with the seed; then
+# every row joins its nearest centre and every centre moves to the mean of its rows, until nothing
+# changes or `epochs` rounds are done (a centre with no rows stays where it is)
+__train_kmeans(m, x, ep, sd, line) = {
+    k = __loadi(m + 3)
+    total = __loadi(x)
+    n = __loadi(x + 1)
+    if k > total {
+        __fail(line)
+        __write("kmeans(")
+        __print_int(k)
+        __write(") needs at least ")
+        __print_int(k)
+        __write(" rows, found ")
+        __print_int(total)
+        __write("\n")
+        __exit(1)
+    }
+    order = __alloc(total)
+    for i in 0..total { __storei(order + i, i) }
+    s = sd % 2147483647
+    if s <= 0 { s = s + 2147483646 }
+    i = total - 1
+    while i >= 1 {
+        s = s * 48271 % 2147483647
+        j = s % (i + 1)
+        t = __loadi(order + i)
+        __storei(order + i, __loadi(order + j))
+        __storei(order + j, t)
+        i = i - 1
+    }
+    centres = __new(k, n)
+    for c in 0..k {
+        for f in 0..n { __store(centres + 2 + c * n + f, __load(x + 2 + __loadi(order + c) * n + f)) }
+    }
+    owner = __alloc(total)
+    for r in 0..total { __storei(owner + r, -1) }
+    sums = __new(k, n)
+    counts = __alloc(k)
+    round = 0
+    moving = true
+    while moving and round < ep {
+        moving = false
+        for r in 0..total {
+            best = __nearest(x, r, centres, k, n)
+            if best != __loadi(owner + r) {
+                __storei(owner + r, best)
+                moving = true
+            }
+        }
+        for i2 in 0..k * n { __store(sums + 2 + i2, 0.0) }
+        for c in 0..k { __storei(counts + c, 0) }
+        for r in 0..total {
+            c = __loadi(owner + r)
+            __storei(counts + c, __loadi(counts + c) + 1)
+            for f in 0..n { __store(sums + 2 + c * n + f, __load(sums + 2 + c * n + f) + __load(x + 2 + r * n + f)) }
+        }
+        for c in 0..k {
+            if __loadi(counts + c) > 0 {
+                for f in 0..n { __store(centres + 2 + c * n + f, __load(sums + 2 + c * n + f) / __float(__loadi(counts + c))) }
+            }
+        }
+        round = round + 1
+    }
+    __storei(m, n)
+    __storei(m + 1, centres)
+}
+
+# the nearest of k centres to row r of x (equal distances: the smaller index)
+__nearest(x, r, centres, k, n) = {
+    best = 0
+    bd = __dist2(x, r, centres, 0, n)
+    for c in 1..k {
+        d = __dist2(x, r, centres, c, n)
+        if d < bd {
+            bd = d
+            best = c
+        }
+    }
+    return best
+}
+
+__predict_kmeans(m, x) = {
+    q = __new(1, __loadi(x))
+    for r in 0..__loadi(x) { __store(q + 2 + r, __float(__nearest(x, r, __loadi(m + 1), __loadi(m + 3), __loadi(m)))) }
+    return q
+}
+
+# Gaussian naive Bayes: per class the mean and variance of every feature, and its share of the
+# rows; variances get 1e-9 x the largest feature variance added (as scikit-learn does)
+__train_nb(m, x, y, line) = {
+    c = __classes(y, line)
+    total = __loadi(x)
+    n = __loadi(x + 1)
+    means = __new(c, n)
+    vars = __new(c, n)
+    priors = __new(1, c)
+    counts = __alloc(c)
+    for r in 0..total {
+        k = __trunc(__load(y + 2 + r))
+        __storei(counts + k, __loadi(counts + k) + 1)
+        for f in 0..n { __store(means + 2 + k * n + f, __load(means + 2 + k * n + f) + __load(x + 2 + r * n + f)) }
+    }
+    for k in 0..c {
+        if __loadi(counts + k) > 0 {
+            for f in 0..n { __store(means + 2 + k * n + f, __load(means + 2 + k * n + f) / __float(__loadi(counts + k))) }
+        }
+        __store(priors + 2 + k, __float(__loadi(counts + k)) / __float(total))
+    }
+    for r in 0..total {
+        k = __trunc(__load(y + 2 + r))
+        for f in 0..n {
+            d = __load(x + 2 + r * n + f) - __load(means + 2 + k * n + f)
+            __store(vars + 2 + k * n + f, __load(vars + 2 + k * n + f) + d * d)
+        }
+    }
+    widest = 0.0                                        # the largest variance of a feature over all rows
+    for f in 0..n {
+        mu = 0.0
+        for r in 0..total { mu = mu + __load(x + 2 + r * n + f) }
+        mu = mu / __float(total)
+        v = 0.0
+        for r in 0..total {
+            d = __load(x + 2 + r * n + f) - mu
+            v = v + d * d
+        }
+        v = v / __float(total)
+        if v > widest { widest = v }
+    }
+    for k in 0..c {
+        for f in 0..n {
+            v = 0.0
+            if __loadi(counts + k) > 0 { v = __load(vars + 2 + k * n + f) / __float(__loadi(counts + k)) }
+            __store(vars + 2 + k * n + f, v + 0.000000001 * widest)
+        }
+    }
+    __storei(m, n)
+    __storei(m + 1, means)
+    __storei(m + 2, vars)
+    __storei(m + 3, c)
+    __storei(m + 4, priors)
+}
+
+__predict_nb(m, x) = {
+    n = __loadi(m)
+    means = __loadi(m + 1)
+    vars = __loadi(m + 2)
+    c = __loadi(m + 3)
+    priors = __loadi(m + 4)
+    q = __new(1, __loadi(x))
+    for r in 0..__loadi(x) {
+        best = -1
+        top = 0.0
+        for k in 0..c {
+            if __load(priors + 2 + k) > 0.0 {
+                score = __log(__load(priors + 2 + k))
+                for f in 0..n {
+                    v = __load(vars + 2 + k * n + f)
+                    d = __load(x + 2 + r * n + f) - __load(means + 2 + k * n + f)
+                    score = score - 0.5 * (__log(6.283185307179586 * v) + d * d / v)
+                }
+                if best < 0 or score > top {
+                    best = k
+                    top = score
+                }
+            }
+        }
+        __store(q + 2 + r, __float(best))
+    }
+    return q
+}
+
+# decision tree (CART): each node splits its rows on the feature and threshold (halfway between two
+# neighbouring values) with the lowest weighted Gini impurity; leaves predict their most common label
+__train_tree(m, x, y, line) = {
+    c = __classes(y, line)
+    total = __loadi(x)
+    depth = __loadi(m + 3)
+    size = 1
+    for i in 0..depth + 1 { size = size * 2 }
+    nodes = __new(size - 1, 3)
+    for i in 0..size - 1 { __store(nodes + 2 + i * 3, -1.0) }
+    st = __alloc(9)                                     # the state shared by the recursion
+    __storei(st, x)
+    __storei(st + 1, y)
+    __storei(st + 2, nodes)
+    idx = __alloc(total)
+    for i in 0..total { __storei(idx + i, i) }
+    __storei(st + 3, idx)
+    __storei(st + 4, __alloc(total))                    # a second index buffer
+    __storei(st + 5, __alloc(total))                    # and a third (for sorting)
+    __storei(st + 6, c)
+    __storei(st + 7, __alloc(c))                        # label counts, left side
+    __storei(st + 8, __alloc(c))                        # and right side
+    z = __tree_grow(st, 0, total, 0, depth)
+    __storei(m, __loadi(x + 1))
+    __storei(m + 1, nodes)
+}
+
+# rows idx[lo..hi) belong to node `node`; `left` levels of depth remain
+__tree_grow(st, lo, hi, node, left) = {
+    x = __loadi(st)
+    y = __loadi(st + 1)
+    nodes = __loadi(st + 2)
+    idx = __loadi(st + 3)
+    tmp = __loadi(st + 4)
+    buf = __loadi(st + 5)
+    c = __loadi(st + 6)
+    cl = __loadi(st + 7)
+    cr = __loadi(st + 8)
+    n = __loadi(x + 1)
+    for k in 0..c { __storei(cr + k, 0) }
+    for i in lo..hi {
+        k = __trunc(__load(y + 2 + __loadi(idx + i)))
+        __storei(cr + k, __loadi(cr + k) + 1)
+    }
+    label = 0
+    kinds = 0
+    for k in 0..c {
+        if __loadi(cr + k) > __loadi(cr + label) { label = k }
+        if __loadi(cr + k) > 0 { kinds = kinds + 1 }
+    }
+    __store(nodes + 2 + node * 3 + 2, __float(label))
+    if left == 0 or kinds < 2 { return 0 }              # depth used up, or already pure: a leaf
+    best_f = -1
+    best_t = 0.0
+    best_s = 0.0
+    for f in 0..n {
+        for i in lo..hi { __storei(tmp + i, __loadi(idx + i)) }
+        z = __sort_rows(x, f, tmp, buf, lo, hi)
+        for k in 0..c { __storei(cl + k, 0) }
+        for k in 0..c { __storei(cr + k, 0) }
+        for i in lo..hi {
+            k = __trunc(__load(y + 2 + __loadi(tmp + i)))
+            __storei(cr + k, __loadi(cr + k) + 1)
+        }
+        for i in lo..hi - 1 {
+            k = __trunc(__load(y + 2 + __loadi(tmp + i)))
+            __storei(cl + k, __loadi(cl + k) + 1)
+            __storei(cr + k, __loadi(cr + k) - 1)
+            v = __load(x + 2 + __loadi(tmp + i) * n + f)
+            w = __load(x + 2 + __loadi(tmp + i + 1) * n + f)
+            if v < w {                                  # a threshold can go between v and w
+                nl = __float(i - lo + 1)
+                nr = __float(hi - i - 1)
+                sl = 0.0
+                sr = 0.0
+                for k2 in 0..c {
+                    sl = sl + __float(__loadi(cl + k2)) * __float(__loadi(cl + k2))
+                    sr = sr + __float(__loadi(cr + k2)) * __float(__loadi(cr + k2))
+                }
+                score = (nl - sl / nl) + (nr - sr / nr)  # nl * gini(left) + nr * gini(right)
+                if best_f < 0 or score < best_s {
+                    best_f = f
+                    best_t = (v + w) / 2.0
+                    best_s = score
+                }
+            }
+        }
+    }
+    if best_f < 0 { return 0 }                          # every feature is constant here: a leaf
+    __store(nodes + 2 + node * 3, __float(best_f))
+    __store(nodes + 2 + node * 3 + 1, best_t)
+    mid = lo                                            # rows with x <= threshold first, order kept
+    for i in lo..hi {
+        if __load(x + 2 + __loadi(idx + i) * n + best_f) <= best_t {
+            __storei(tmp + mid, __loadi(idx + i))
+            mid = mid + 1
+        }
+    }
+    p = mid
+    for i in lo..hi {
+        if __load(x + 2 + __loadi(idx + i) * n + best_f) > best_t {
+            __storei(tmp + p, __loadi(idx + i))
+            p = p + 1
+        }
+    }
+    for i in lo..hi { __storei(idx + i, __loadi(tmp + i)) }
+    z = __tree_grow(st, lo, mid, 2 * node + 1, left - 1)
+    z = __tree_grow(st, mid, hi, 2 * node + 2, left - 1)
+    return 0
+}
+
+# sort a[lo..hi) (row numbers) by x[row, f], keeping equal ones in order (merge sort, b: a buffer)
+__sort_rows(x, f, a, b, lo, hi) = {
+    if hi - lo < 2 { return 0 }
+    mid = (lo + hi) // 2
+    z = __sort_rows(x, f, a, b, lo, mid)
+    z = __sort_rows(x, f, a, b, mid, hi)
+    n = __loadi(x + 1)
+    i = lo
+    j = mid
+    k = lo
+    while i < mid or j < hi {
+        if j >= hi or (i < mid and __load(x + 2 + __loadi(a + i) * n + f) <= __load(x + 2 + __loadi(a + j) * n + f)) {
+            __storei(b + k, __loadi(a + i))
+            i = i + 1
+        } else {
+            __storei(b + k, __loadi(a + j))
+            j = j + 1
+        }
+        k = k + 1
+    }
+    for t in lo..hi { __storei(a + t, __loadi(b + t)) }
+    return 0
+}
+
+__predict_tree(m, x) = {
+    n = __loadi(m)
+    nodes = __loadi(m + 1)
+    q = __new(1, __loadi(x))
+    for r in 0..__loadi(x) {
+        node = 0
+        while __load(nodes + 2 + node * 3) >= 0.0 {
+            f = __trunc(__load(nodes + 2 + node * 3))
+            if __load(x + 2 + r * n + f) <= __load(nodes + 2 + node * 3 + 1) {
+                node = 2 * node + 1
+            } else {
+                node = 2 * node + 2
+            }
+        }
+        __store(q + 2 + r, __load(nodes + 2 + node * 3 + 2))
     }
     return q
 }

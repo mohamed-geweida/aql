@@ -156,9 +156,9 @@ class ModelDecl(AST):
 class Train(AST):
     model: str
     x: AST
-    y: AST
-    epochs: AST
-    alpha: AST
+    y: AST | None                   # None: kmeans learns from x alone
+    epochs: AST | None              # the options, in any order in the source (Phase 9c)
+    alpha: AST | None
     seed: AST | None
 
 
@@ -223,10 +223,20 @@ class Converter:
         if s == "Model":
             return ModelDecl(k[1].token.line, k[1].token.col, k[1].token.lexeme,
                              k[3].token.lexeme, self.arg_list(k[5]))
-        if s == "Train":
-            seed = self.expr(k[10].children[1]) if k[10].children[0].symbol == "seed" else None
-            return Train(k[1].token.line, k[1].token.col, k[1].token.lexeme, self.expr(k[3]),
-                         self.expr(k[5]), self.expr(k[7]), self.expr(k[9]), seed)
+        if s == "Train":                                   # train id on Expr TrainY TrainOpts
+            y = self.expr(k[4].children[1]) if k[4].children[0].symbol == "," else None
+            opts: dict[str, AST] = {}
+            node = k[5]
+            while node.children[0].symbol != EPS:          # TrainOpts -> TrainOpt TrainOpts
+                opt = node.children[0]
+                word = opt.children[0].token
+                if word.lexeme in opts:
+                    self.errors.append(Diagnostic("semantic", f"'{word.lexeme}' is given twice", word.line, word.col))
+                else:
+                    opts[word.lexeme] = self.expr(opt.children[1])
+                node = node.children[1]
+            return Train(k[1].token.line, k[1].token.col, k[1].token.lexeme, self.expr(k[3]), y,
+                         opts.get("epochs"), opts.get("alpha"), opts.get("seed"))
         if s == "Record":                                  # record id ( ArgList )
             fields: list[str] = []
             for a in self.arg_list(k[3]):

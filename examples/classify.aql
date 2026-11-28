@@ -1,0 +1,26 @@
+# Built-in models on Iris (data/README.md): learn from 120 shuffled flowers, test on the other 30.
+data = shuffle(read_csv("data/iris.csv"), 3)
+features = data[0:120, 0:4]
+labels = data[0:120, 4]
+test_features = data[120:, 0:4]
+test_labels = data[120:, 4]
+
+model soft = softmax(4, 3)                 # gradient descent; options in any order
+train soft on features, labels alpha 0.1 epochs 300 seed 7
+model near = knn(5)                        # no training options: it remembers the data
+train near on features, labels
+model bayes = naive_bayes()
+train bayes on features, labels
+model split = tree(3)
+train split on features, labels
+
+print("softmax     accuracy:", accuracy(predict soft on test_features, test_labels))
+print("knn         accuracy:", accuracy(predict near on test_features, test_labels))
+print("naive_bayes accuracy:", accuracy(predict bayes on test_features, test_labels))
+print("tree        accuracy:", accuracy(predict split on test_features, test_labels))
+print("one flower:", test_features[0], "species", test_labels[0], "tree says", predict split on test_features[0])
+
+model groups = kmeans(3)                   # no labels: it finds 3 groups by itself
+train groups on features seed 1
+print("k-means groups of the first 8 flowers:", predict groups on features[0:8, :])
+print("their species:                       ", labels[0:8])

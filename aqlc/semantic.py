@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from . import ast_nodes as A
 from .errors import Diagnostic
 from .symtab import Scope, Symbol
-from .types import (ANY, BOOL, ERROR, FLOAT, INT, NONE, STR, UNKNOWN, Type, can_assign, compatible, is_array,
+from .types import (ANY, BOOL, dim_str, ERROR, FLOAT, INT, NONE, STR, UNKNOWN, Type, can_assign, compatible, is_array,
                     is_number, has_unknown, is_poison, list_of, matrix, meet, merge, model, record_type,
                     slice_length, unify, vector)
 
@@ -30,6 +30,15 @@ BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear
 DATA_BUILTINS = ("read_csv", "rows", "cols", "exp", "log", "tanh", "abs", "sqrt", "argmax", "shuffle",
                  "accuracy", "mse")
 MATH_FUNCS = ("exp", "log", "tanh", "abs", "sqrt")
+# Phase 9c: model kinds -> (train options allowed, options required); kmeans learns without y
+MODEL_KINDS = {"linear": (("epochs", "alpha", "seed"), ("epochs", "alpha")),
+               "logistic": (("epochs", "alpha", "seed"), ("epochs", "alpha")),
+               "softmax": (("epochs", "alpha", "seed"), ("epochs", "alpha")),
+               "knn": ((), ()), "kmeans": (("epochs", "seed"), ()), "naive_bayes": ((), ()), "tree": ((), ())}
+
+
+def model_kind(t: Type) -> str:
+    return t.rname or "linear"
 LIST_BUILTINS = ("list", "append", "pop", "len")
 # string built-ins (SPEC §7a): name -> (allowed types per argument, result type)
 STRING_BUILTINS: dict[str, tuple[tuple[tuple[Type, ...], ...], Type]] = {
@@ -481,16 +490,40 @@ class Analyzer:
                 self.error(ctx, s, f"model '{s.name}' is declared twice")
                 return
             ctx.seen.append(s.name)
-        if s.ctor != "linear":
-            self.error(ctx, s, f"unknown model type '{s.ctor}' (only 'linear')")
+        if s.ctor not in MODEL_KINDS:
+            self.error(ctx, s, f"unknown model type '{s.ctor}' (linear, logistic, softmax, knn, kmeans, naive_bayes, tree)")
             sym.type = sym.type or ERROR
             return
-        n = literal_int(s.args[0]) if len(s.args) == 1 else None
-        if n is None or n < 1:
-            self.error(ctx, s, "linear(n) needs one positive int literal: the number of input features")
+        args = [literal_int(a) for a in s.args]
+        ok = all(a is not None for a in args)
+        need = {"linear": "linear(n) needs one positive int literal: the number of input features",
+                "logistic": "logistic(n) needs one positive int literal: the number of input features",
+                "softmax": "softmax(n, classes) needs two int literals: features >= 1 and classes >= 2",
+                "knn": "knn(k) needs one positive int literal: the number of neighbours",
+                "kmeans": "kmeans(k) needs one positive int literal: the number of clusters",
+                "naive_bayes": "naive_bayes() takes no arguments",
+                "tree": "tree(depth) needs one int literal from 1 to 12: the depth"}[s.ctor]
+        if s.ctor == "softmax":
+            ok = ok and len(args) == 2 and args[0] >= 1 and args[1] >= 2
+        elif s.ctor == "naive_bayes":
+            ok = len(args) == 0
+        elif s.ctor == "tree":
+            ok = ok and len(args) == 1 and 1 <= args[0] <= 12
+        else:
+            ok = ok and len(args) == 1 and args[0] >= 1
+        if not ok:
+            self.error(ctx, s, need)
             sym.type = sym.type or ERROR
             return
-        self.set_type(ctx, sym, model(n), s)
+        if s.ctor == "linear":
+            t = model(args[0])
+        elif s.ctor == "logistic":
+            t = Type("model", (args[0],), rname="logistic")
+        elif s.ctor == "softmax":
+            t = Type("model", (args[0], args[1]), rname="softmax")
+        else:                                            # the number of features comes from the data
+            t = Type("model", (ANY,), rname=s.ctor)
+        self.set_type(ctx, sym, t, s)
 
     def train(self, ctx: Ctx, s: A.Train) -> None:
         if ctx.spec is not None:            # models live at top level, so this would change the caller's model
@@ -498,23 +531,39 @@ class Analyzer:
             return
         m = self.read_name(ctx, A.Name(s.line, s.col, s.model))
         x = self.value(ctx, s.x)
-        y = self.value(ctx, s.y)
-        checks = [(s.epochs, "epochs", (INT,)), (s.alpha, "alpha", (INT, FLOAT))]
-        if s.seed is not None:
-            checks.append((s.seed, "seed", (INT,)))
-        for e, what, ok in checks:
-            t = self.value(ctx, e)
-            if not is_poison(t) and t not in ok:
-                self.error(ctx, e, f"'{what}' must be {' or '.join(map(str, ok))}, found {t}")
-        if is_poison(m) or is_poison(x) or is_poison(y):
+        y = self.value(ctx, s.y) if s.y is not None else None
+        options = [(s.epochs, "epochs", (INT,)), (s.alpha, "alpha", (INT, FLOAT)), (s.seed, "seed", (INT,))]
+        for e, what, ok in options:
+            if e is not None:
+                t = self.value(ctx, e)
+                if not is_poison(t) and t not in ok:
+                    self.error(ctx, e, f"'{what}' must be {' or '.join(map(str, ok))}, found {t}")
+        if is_poison(m) or is_poison(x) or (y is not None and is_poison(y)):
             return
         if m.kind != "model":
             self.error(ctx, s, f"'{s.model}' is {m}, not a model")
             return
+        kind = model_kind(m)
+        allowed, required = MODEL_KINDS[kind]
+        for e, what, _ in options:
+            if e is not None and what not in allowed:
+                self.error(ctx, e, f"a {kind} model does not use '{what}'")
+        for what in required:
+            if getattr(s, what) is None:
+                self.error(ctx, s, f"training a {kind} model needs '{what}'")
+        if kind == "kmeans" and s.y is not None:
+            self.error(ctx, s.y, "kmeans learns from x alone: train it without y")
+            return
+        if kind != "kmeans" and s.y is None:
+            self.error(ctx, s, f"train needs y for a {kind} model: train {s.model} on x, y ...")
+            return
         n = m.dims[0]
-        if x.kind != "matrix" or x.dims[1] not in (n, ANY):
-            self.error(ctx, s.x, f"train needs x: matrix[k,{n}] for {s.model} = linear({n}), found {x}")
-        elif not compatible(y, vector(x.dims[0])):
+        if x.kind != "matrix" or x.dims[1] not in (n, ANY) and n != ANY:
+            if kind == "linear":
+                self.error(ctx, s.x, f"train needs x: matrix[k,{n}] for {s.model} = linear({n}), found {x}")
+            else:
+                self.error(ctx, s.x, f"train needs x: {matrix(ANY, n)} for {s.model}, found {x}".replace("matrix[?,", "matrix[k,"))
+        elif y is not None and not compatible(y, vector(x.dims[0])):
             self.error(ctx, s.y, f"train needs y: {vector(x.dims[0])} (one target per row of x), found {y}")
 
     # ---- expressions ----
@@ -564,9 +613,11 @@ class Analyzer:
             n = m.dims[0]
             if compatible(x, vector(n)):
                 return FLOAT
-            if x.kind == "matrix" and x.dims[1] in (n, ANY):
+            if x.kind == "matrix" and (x.dims[1] in (n, ANY) or n == ANY):
                 return vector(x.dims[0])
-            return self.error(ctx, e.x, f"predict with {e.model} = linear({n}) needs vector[{n}] or matrix[k,{n}], found {x}")
+            if model_kind(m) == "linear":
+                return self.error(ctx, e.x, f"predict with {e.model} = linear({n}) needs vector[{n}] or matrix[k,{n}], found {x}")
+            return self.error(ctx, e.x, f"predict with {e.model} needs vector[{dim_str(n)}] or matrix[k,{dim_str(n)}], found {x}")
         if isinstance(e, A.Index):
             return self.index(ctx, e)
         if isinstance(e, A.Field):
@@ -577,10 +628,13 @@ class Analyzer:
                 return matrix(t.dims[1], t.dims[0])
             if e.name == "T" and t.kind == "vector":
                 return self.error(ctx, e, f"cannot transpose {t}: vectors are 1-D")
-            if t.kind == "model" and e.name == "w":
-                return vector(t.dims[0])
-            if t.kind == "model" and e.name == "b":
-                return FLOAT
+            if t.kind == "model" and e.name in ("w", "b"):
+                kind = model_kind(t)
+                if kind in ("linear", "logistic"):
+                    return vector(t.dims[0]) if e.name == "w" else FLOAT
+                if kind == "softmax":
+                    return matrix(t.dims[0], t.dims[1]) if e.name == "w" else vector(t.dims[1])
+                return self.error(ctx, e, f"a {kind} model has no '.{e.name}' (only linear, logistic and softmax models)")
             if t.kind == "record":
                 k = self.field_index(ctx, e, t, e.name)
                 if k is None:

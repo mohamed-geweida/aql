@@ -18,7 +18,7 @@ class TestCLI(unittest.TestCase):
     def test_grammar_flags(self):
         r = run("--grammar", "--first-follow", "--ll1-table")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("46 non-terminals", r.stdout)
+        self.assertIn("48 non-terminals", r.stdout)
         self.assertIn("remove left recursion: Add -> Add + Mul", r.stdout)
 
     def test_every_flag_on_every_example(self):

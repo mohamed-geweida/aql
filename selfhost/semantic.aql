@@ -26,6 +26,15 @@ BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear
             "read_csv", "rows", "cols", "exp", "log", "tanh", "abs", "sqrt", "argmax", "shuffle", "accuracy", "mse"]
 DATA_BUILTINS = ["read_csv", "rows", "cols", "exp", "log", "tanh", "abs", "sqrt", "argmax", "shuffle", "accuracy", "mse"]
 MATH_FUNCS = ["exp", "log", "tanh", "abs", "sqrt"]
+MODEL_KINDS = ["linear", "logistic", "softmax", "knn", "kmeans", "naive_bayes", "tree"]
+
+# may a model of this kind use this train option? must it?
+option_allowed(kind, what) = {
+    if kind == "linear" or kind == "logistic" or kind == "softmax" { return true }
+    return kind == "kmeans" and (what == "epochs" or what == "seed")
+}
+
+option_required(kind, what) = (kind == "linear" or kind == "logistic" or kind == "softmax") and (what == "epochs" or what == "alpha")
 LIST_BUILTINS = ["list", "append", "pop", "len"]
 STRING_BUILTINS = ["substr", "chr", "str", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
                    "exit", "args", "file_exists"]
@@ -588,19 +597,43 @@ model_decl(an, ctx, s) = {
         seen = ctx.seen
         append(seen, s.name)
     }
-    if s.op != "linear" {
-        e = err(ctx, s, "unknown model type '" + s.op + "' (only 'linear')")
+    if index_of(MODEL_KINDS, s.op) < 0 {
+        e = err(ctx, s, "unknown model type '" + s.op + "' (linear, logistic, softmax, knn, kmeans, naive_bayes, tree)")
         if is_none_ty(here.type) { here.type = T_ERROR }
         return 0
     }
-    ok = len(s.xs) == 1 and is_int_literal(s.xs[0])
-    if ok { ok = int_literal(s.xs[0]) >= 1 }
+    literals = true
+    for i in 0..len(s.xs) { if not is_int_literal(s.xs[i]) { literals = false } }
+    need = "linear(n) needs one positive int literal: the number of input features"
+    if s.op == "logistic" { need = "logistic(n) needs one positive int literal: the number of input features" }
+    if s.op == "softmax" { need = "softmax(n, classes) needs two int literals: features >= 1 and classes >= 2" }
+    if s.op == "knn" { need = "knn(k) needs one positive int literal: the number of neighbours" }
+    if s.op == "kmeans" { need = "kmeans(k) needs one positive int literal: the number of clusters" }
+    if s.op == "naive_bayes" { need = "naive_bayes() takes no arguments" }
+    if s.op == "tree" { need = "tree(depth) needs one int literal from 1 to 12: the depth" }
+    ok = false
+    if s.op == "softmax" {
+        ok = literals and len(s.xs) == 2
+        if ok { ok = int_literal(s.xs[0]) >= 1 and int_literal(s.xs[1]) >= 2 }
+    } else if s.op == "naive_bayes" {
+        ok = len(s.xs) == 0
+    } else if s.op == "tree" {
+        ok = literals and len(s.xs) == 1
+        if ok { ok = int_literal(s.xs[0]) >= 1 and int_literal(s.xs[0]) <= 12 }
+    } else {
+        ok = literals and len(s.xs) == 1
+        if ok { ok = int_literal(s.xs[0]) >= 1 }
+    }
     if not ok {
-        e = err(ctx, s, "linear(n) needs one positive int literal: the number of input features")
+        e = err(ctx, s, need)
         if is_none_ty(here.type) { here.type = T_ERROR }
         return 0
     }
-    set_type(ctx, here, model_ty(int_literal(s.xs[0])), s)
+    t = Ty("model", ANY, 0, list(), s.op)               # the number of features comes from the data
+    if s.op == "linear" { t = model_ty(int_literal(s.xs[0])) }
+    if s.op == "logistic" { t = Ty("model", int_literal(s.xs[0]), 0, list(), "logistic") }
+    if s.op == "softmax" { t = Ty("model", int_literal(s.xs[0]), int_literal(s.xs[1]), list(), "softmax") }
+    set_type(ctx, here, t, s)
     return 0
 }
 
@@ -617,11 +650,16 @@ check_train(an, ctx, s) = {
     }
     m = read_name(an, ctx, name_at(s.line, s.col, s.name))
     x = value(an, ctx, s.a[0])
-    y = value(an, ctx, s.b[0])
-    t = value(an, ctx, s.c[0])
-    if not is_poison(t) and t.kind != "int" { e = err(ctx, s.c[0], "'epochs' must be int, found " + ty_str(t)) }
-    t = value(an, ctx, s.d[0])
-    if not is_poison(t) and not is_number(t) { e = err(ctx, s.d[0], "'alpha' must be int or float, found " + ty_str(t)) }
+    y = T_NONE
+    if len(s.b) > 0 { y = value(an, ctx, s.b[0]) }
+    if len(s.c) > 0 {
+        t = value(an, ctx, s.c[0])
+        if not is_poison(t) and t.kind != "int" { e = err(ctx, s.c[0], "'epochs' must be int, found " + ty_str(t)) }
+    }
+    if len(s.d) > 0 {
+        t = value(an, ctx, s.d[0])
+        if not is_poison(t) and not is_number(t) { e = err(ctx, s.d[0], "'alpha' must be int or float, found " + ty_str(t)) }
+    }
     if len(s.xs) > 0 {
         t = value(an, ctx, s.xs[0])
         if not is_poison(t) and t.kind != "int" { e = err(ctx, s.xs[0], "'seed' must be int, found " + ty_str(t)) }
@@ -631,11 +669,29 @@ check_train(an, ctx, s) = {
         e = err(ctx, s, "'" + s.name + "' is " + ty_str(m) + ", not a model")
         return 0
     }
+    kind = model_kind(m)
+    if len(s.c) > 0 and not option_allowed(kind, "epochs") { e = err(ctx, s.c[0], "a " + kind + " model does not use 'epochs'") }
+    if len(s.d) > 0 and not option_allowed(kind, "alpha") { e = err(ctx, s.d[0], "a " + kind + " model does not use 'alpha'") }
+    if len(s.xs) > 0 and not option_allowed(kind, "seed") { e = err(ctx, s.xs[0], "a " + kind + " model does not use 'seed'") }
+    if len(s.c) == 0 and option_required(kind, "epochs") { e = err(ctx, s, "training a " + kind + " model needs 'epochs'") }
+    if len(s.d) == 0 and option_required(kind, "alpha") { e = err(ctx, s, "training a " + kind + " model needs 'alpha'") }
+    if kind == "kmeans" and len(s.b) > 0 {
+        e = err(ctx, s.b[0], "kmeans learns from x alone: train it without y")
+        return 0
+    }
+    if kind != "kmeans" and len(s.b) == 0 {
+        e = err(ctx, s, "train needs y for a " + kind + " model: train " + s.name + " on x, y ...")
+        return 0
+    }
     n = m.d1
-    if x.kind != "matrix" or not (x.d2 == n or x.d2 == ANY) {
-        e = err(ctx, s.a[0], "train needs x: matrix[k," + str(n) + "] for " + s.name + " = linear(" + str(n)
-                             + "), found " + ty_str(x))
-    } else if not compatible(y, vector_ty(x.d1)) {
+    if x.kind != "matrix" or (not (x.d2 == n or x.d2 == ANY) and n != ANY) {
+        if kind == "linear" {
+            e = err(ctx, s.a[0], "train needs x: matrix[k," + str(n) + "] for " + s.name + " = linear(" + str(n)
+                                 + "), found " + ty_str(x))
+        } else {
+            e = err(ctx, s.a[0], "train needs x: matrix[k," + dim_str(n) + "] for " + s.name + ", found " + ty_str(x))
+        }
+    } else if len(s.b) > 0 and not compatible(y, vector_ty(x.d1)) {
         e = err(ctx, s.b[0], "train needs y: " + ty_str(vector_ty(x.d1)) + " (one target per row of x), found " + ty_str(y))
     }
     return 0
@@ -684,9 +740,13 @@ expr_type(an, ctx, e) = {
         if m.kind != "model" { return err(ctx, e, "'" + e.name + "' is " + ty_str(m) + ", not a model") }
         n = m.d1
         if compatible(x, vector_ty(n)) { return T_FLOAT }
-        if x.kind == "matrix" and (x.d2 == n or x.d2 == ANY) { return vector_ty(x.d1) }
-        return err(ctx, e.a[0], "predict with " + e.name + " = linear(" + str(n) + ") needs vector[" + str(n)
-                                + "] or matrix[k," + str(n) + "], found " + ty_str(x))
+        if x.kind == "matrix" and (x.d2 == n or x.d2 == ANY or n == ANY) { return vector_ty(x.d1) }
+        if model_kind(m) == "linear" {
+            return err(ctx, e.a[0], "predict with " + e.name + " = linear(" + str(n) + ") needs vector[" + str(n)
+                                    + "] or matrix[k," + str(n) + "], found " + ty_str(x))
+        }
+        return err(ctx, e.a[0], "predict with " + e.name + " needs vector[" + dim_str(n) + "] or matrix[k," + dim_str(n)
+                                + "], found " + ty_str(x))
     }
     if k == "Index" { return check_index(an, ctx, e) }
     if k == "Field" {
@@ -694,8 +754,18 @@ expr_type(an, ctx, e) = {
         if is_poison(t) { return t }
         if e.name == "T" and t.kind == "matrix" { return matrix_ty(t.d2, t.d1) }
         if e.name == "T" and t.kind == "vector" { return err(ctx, e, "cannot transpose " + ty_str(t) + ": vectors are 1-D") }
-        if t.kind == "model" and e.name == "w" { return vector_ty(t.d1) }
-        if t.kind == "model" and e.name == "b" { return T_FLOAT }
+        if t.kind == "model" and (e.name == "w" or e.name == "b") {
+            kind = model_kind(t)
+            if kind == "linear" or kind == "logistic" {
+                if e.name == "w" { return vector_ty(t.d1) }
+                return T_FLOAT
+            }
+            if kind == "softmax" {
+                if e.name == "w" { return matrix_ty(t.d1, t.d2) }
+                return vector_ty(t.d2)
+            }
+            return err(ctx, e, "a " + kind + " model has no '." + e.name + "' (only linear, logistic and softmax models)")
+        }
         if t.kind == "record" {
             fk = field_index(an, ctx, e, t, e.name)
             if fk < 0 { return T_ERROR }

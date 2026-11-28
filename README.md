@@ -131,7 +131,7 @@ c = a @ b
 | Functions | `f(x) = x * 2` or a block. Recursion is allowed, and each call gets a copy specialized to its argument types |
 | Control flow | `if / else if / else`, `while`, `for i in 0..n`, `return` |
 | Linear algebra | `@`, `.T`, element-wise `+ - * /`, slicing `m[:, 1]`, `w[::-1]`, `sum mean std dot normalize minmax` |
-| Machine learning | `model m = linear(n)`, `train m on x, y epochs E alpha A seed S`, `predict m on v`; `accuracy`, `mse`, `argmax`, `shuffle` |
+| Machine learning | `model m = linear(n)` / `logistic(n)` / `softmax(n, classes)` / `knn(k)` / `kmeans(k)` / `naive_bayes()` / `tree(depth)`; `train m on x, y epochs E alpha A seed S` (options in any order); `predict m on x`; `accuracy`, `mse`, `argmax`, `shuffle` |
 | Datasets | `read_csv("data/iris.csv")` gives a `matrix[?,?]`: sizes known only at run time are written `?` and checked when the program runs |
 | Math | `exp log tanh abs sqrt` on numbers, or element by element on vectors and matrices |
 | Pipelines | `w \|> double \|> mean` |
@@ -139,7 +139,7 @@ c = a @ b
 | System | `read_file`, `write_file`, `file_exists`, `args()`, `exit`, bit functions `shl shr band bor bxor` |
 | Modules | `import "lib.aql"`. Each file is included once, and errors name the right file and line |
 
-No semicolons, and newlines don't matter. The full grammar (LL(1), 46 non-terminals, no conflicts)
+No semicolons, and newlines don't matter. The full grammar (LL(1), 48 non-terminals, no conflicts)
 and every design decision are in [`docs/SPEC.md`](docs/SPEC.md).
 
 ## How the compiler works

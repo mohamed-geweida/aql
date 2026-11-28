@@ -22,7 +22,7 @@ from functools import cache
 from . import ast_nodes as A
 from .lexer import lex
 from .ll1_parser import parse
-from .semantic import DATA_BUILTINS, MATH_FUNCS, Analyzer, Spec, literal_int
+from .semantic import DATA_BUILTINS, MATH_FUNCS, Analyzer, Spec, literal_int, model_kind
 from .symtab import Scope
 from .types import ANY, BOOL, FLOAT, INT, NONE, STR, UNKNOWN, Type, has_any_size, is_array
 
@@ -244,14 +244,30 @@ class FuncGen:
                 v = self.to_float(v, self.ty(s.value))
             self.emit("return", v)
         elif isinstance(s, A.ModelDecl):
-            self.emit("=", self.rt("__linear", (literal_int(s.args[0]), INT)), None, s.name)
+            args = [(literal_int(a), INT) for a in s.args]
+            routine = {"linear": "__linear", "logistic": "__linear", "softmax": "__softmax_new", "knn": "__knn_new",
+                       "kmeans": "__kmeans_new", "naive_bayes": "__nb_new", "tree": "__tree_new"}[s.ctor]
+            self.emit("=", self.rt(routine, *args), None, s.name)
         elif isinstance(s, A.Train):
+            kind = model_kind(self.var_type(s.model))
             seed = self.expr(s.seed) if s.seed is not None else 42
-            alpha = self.to_float(self.expr(s.alpha), self.ty(s.alpha))
-            m, x, y = self.var(s.model), self.expr(s.x), self.expr(s.y)
-            if has_any_size(self.ty(s.x)) or has_any_size(self.ty(s.y)):
-                self.rt("__check_train", (m, INT), (x, INT), (y, INT), (self.L(s.line), INT))
-            self.rt("__train", (m, INT), (x, INT), (y, INT), (self.expr(s.epochs), INT), (alpha, FLOAT), (seed, INT))
+            alpha = self.to_float(self.expr(s.alpha), self.ty(s.alpha)) if s.alpha is not None else None
+            m, x = self.var(s.model), self.expr(s.x)
+            y = self.expr(s.y) if s.y is not None else None
+            line = self.L(s.line)
+            if kind in ("linear", "logistic", "softmax"):
+                if has_any_size(self.ty(s.x)) or has_any_size(self.ty(s.y)):
+                    self.rt("__check_train", (m, INT), (x, INT), (y, INT), (line, INT))
+                routine = {"linear": "__train", "logistic": "__train_logistic", "softmax": "__train_softmax"}[kind]
+                more = [(line, INT)] if kind == "softmax" else []           # softmax checks its labels
+                self.rt(routine, (m, INT), (x, INT), (y, INT), (self.expr(s.epochs), INT), (alpha, FLOAT), (seed, INT), *more)
+            elif kind == "kmeans":
+                epochs = self.expr(s.epochs) if s.epochs is not None else 100
+                self.rt("__train_kmeans", (m, INT), (x, INT), (epochs, INT), (seed, INT), (line, INT))
+            else:                                          # knn, naive_bayes, tree: rows of x = labels in y
+                self.rt("__check_rows", (x, INT), (y, INT), (line, INT))
+                routine = {"knn": "__train_knn", "naive_bayes": "__train_nb", "tree": "__train_tree"}[kind]
+                self.rt(routine, (m, INT), (x, INT), (y, INT), (line, INT))
         elif isinstance(s, A.RecordDecl):
             pass
         elif isinstance(s, A.FieldAssign):                 # r.f = v
@@ -337,8 +353,13 @@ class FuncGen:
             x = self.expr(e.x)
             m = self.var(e.model)
             vec = 1 if self.ty(e.x).kind == "vector" else 0
-            if has_any_size(self.ty(e.x)):
+            kind = model_kind(self.var_type(e.model))
+            if has_any_size(self.ty(e.x)) or self.var_type(e.model).dims[0] == ANY:
                 self.rt("__check_predict", (m, INT), (x, INT), (vec, INT), (self.L(e.line), INT))
+            if kind != "linear":                           # one routine per kind: rows in, labels out
+                short = "nb" if kind == "naive_bayes" else kind
+                q = self.rt("__predict_" + short, (m, INT), (x, INT))   # (a vector is a 1-row matrix)
+                return self.op3("load", self.op3("i+", q, 2), None) if vec else q
             if self.ty(e.x).kind == "vector":
                 return self.rt("__predict1", (m, INT), (x, INT))
             return self.rt("__predictm", (m, INT), (x, INT))
@@ -354,7 +375,8 @@ class FuncGen:
             if e.name == "T":
                 return self.rt("__transpose", (base, INT))
             addr = self.op3("i+", base, 1 if e.name == "w" else 2)
-            return self.op3("loadi" if e.name == "w" else "load", addr, None)
+            whole = e.name == "w" or model_kind(base_t) == "softmax"      # softmax's .b is a vector too
+            return self.op3("loadi" if whole else "load", addr, None)
         if isinstance(e, A.VectorLit):
             return self.vector_lit(e)
         raise AssertionError(e)
