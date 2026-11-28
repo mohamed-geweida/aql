@@ -89,7 +89,7 @@ Every token carries its line and column. A bad character or an unterminated stri
 
 ### 4.1 Grammar
 
-The grammar has 48 non-terminals, 48 terminals and 105 productions. It is stored once, as data, in `aqlc/grammar.py`:
+The grammar has 48 non-terminals, 50 terminals and 107 productions. It is stored once, as data, in `aqlc/grammar.py`:
 
 ```
   0  Program -> StmtList
@@ -131,74 +131,76 @@ The grammar has 48 non-terminals, 48 terminals and 105 productions. It is stored
  36  TrainOpt -> epochs Expr
  37  TrainOpt -> alpha Expr
  38  TrainOpt -> seed Expr
- 39  Record -> record id ( ArgList )
- 40  ArgList -> Expr ArgTail
- 41  ArgList -> ε
- 42  ArgTail -> , Expr ArgTail
- 43  ArgTail -> ε
- 44  Expr -> Or PipeRest
- 45  PipeRest -> PIPE id CallOpt PipeRest
- 46  PipeRest -> ε
- 47  CallOpt -> ( ArgList )
- 48  CallOpt -> ε
- 49  Or -> And OrRest
- 50  OrRest -> or And OrRest
- 51  OrRest -> ε
- 52  And -> Not AndRest
- 53  AndRest -> and Not AndRest
- 54  AndRest -> ε
- 55  Not -> not Not
- 56  Not -> Cmp
- 57  Cmp -> Add CmpRest
- 58  CmpRest -> RelOp Add
- 59  CmpRest -> ε
- 60  RelOp -> ==
- 61  RelOp -> !=
- 62  RelOp -> <
- 63  RelOp -> >
- 64  RelOp -> <=
- 65  RelOp -> >=
- 66  Add -> Mul AddRest
- 67  AddRest -> + Mul AddRest
- 68  AddRest -> - Mul AddRest
- 69  AddRest -> ε
- 70  Mul -> Unary MulRest
- 71  MulRest -> * Unary MulRest
- 72  MulRest -> / Unary MulRest
- 73  MulRest -> // Unary MulRest
- 74  MulRest -> % Unary MulRest
- 75  MulRest -> @ Unary MulRest
- 76  MulRest -> ε
- 77  Unary -> - Unary
- 78  Unary -> predict id on Unary
- 79  Unary -> Postfix
- 80  Postfix -> Primary PostRest
- 81  PostRest -> [ IndexList ] PostRest
- 82  PostRest -> DOT id PostRest
- 83  PostRest -> ε
- 84  IndexList -> Index IndexTail
- 85  IndexTail -> , Index
- 86  IndexTail -> ε
- 87  Index -> Expr SliceRest
- 88  Index -> : SliceEnd
- 89  SliceRest -> : SliceEnd
- 90  SliceRest -> ε
- 91  SliceEnd -> Expr StepOpt
- 92  SliceEnd -> : StepExpr
- 93  SliceEnd -> ε
- 94  StepOpt -> : StepExpr
- 95  StepOpt -> ε
- 96  StepExpr -> Expr
- 97  StepExpr -> ε
- 98  Primary -> num
- 99  Primary -> str
-100  Primary -> true
-101  Primary -> false
-102  Primary -> id CallOpt
-103  Primary -> ( Expr )
-104  Primary -> [ ArgList ]
+ 39  TrainOpt -> batch Expr
+ 40  TrainOpt -> optimizer id
+ 41  Record -> record id ( ArgList )
+ 42  ArgList -> Expr ArgTail
+ 43  ArgList -> ε
+ 44  ArgTail -> , Expr ArgTail
+ 45  ArgTail -> ε
+ 46  Expr -> Or PipeRest
+ 47  PipeRest -> PIPE id CallOpt PipeRest
+ 48  PipeRest -> ε
+ 49  CallOpt -> ( ArgList )
+ 50  CallOpt -> ε
+ 51  Or -> And OrRest
+ 52  OrRest -> or And OrRest
+ 53  OrRest -> ε
+ 54  And -> Not AndRest
+ 55  AndRest -> and Not AndRest
+ 56  AndRest -> ε
+ 57  Not -> not Not
+ 58  Not -> Cmp
+ 59  Cmp -> Add CmpRest
+ 60  CmpRest -> RelOp Add
+ 61  CmpRest -> ε
+ 62  RelOp -> ==
+ 63  RelOp -> !=
+ 64  RelOp -> <
+ 65  RelOp -> >
+ 66  RelOp -> <=
+ 67  RelOp -> >=
+ 68  Add -> Mul AddRest
+ 69  AddRest -> + Mul AddRest
+ 70  AddRest -> - Mul AddRest
+ 71  AddRest -> ε
+ 72  Mul -> Unary MulRest
+ 73  MulRest -> * Unary MulRest
+ 74  MulRest -> / Unary MulRest
+ 75  MulRest -> // Unary MulRest
+ 76  MulRest -> % Unary MulRest
+ 77  MulRest -> @ Unary MulRest
+ 78  MulRest -> ε
+ 79  Unary -> - Unary
+ 80  Unary -> predict id on Unary
+ 81  Unary -> Postfix
+ 82  Postfix -> Primary PostRest
+ 83  PostRest -> [ IndexList ] PostRest
+ 84  PostRest -> DOT id PostRest
+ 85  PostRest -> ε
+ 86  IndexList -> Index IndexTail
+ 87  IndexTail -> , Index
+ 88  IndexTail -> ε
+ 89  Index -> Expr SliceRest
+ 90  Index -> : SliceEnd
+ 91  SliceRest -> : SliceEnd
+ 92  SliceRest -> ε
+ 93  SliceEnd -> Expr StepOpt
+ 94  SliceEnd -> : StepExpr
+ 95  SliceEnd -> ε
+ 96  StepOpt -> : StepExpr
+ 97  StepOpt -> ε
+ 98  StepExpr -> Expr
+ 99  StepExpr -> ε
+100  Primary -> num
+101  Primary -> str
+102  Primary -> true
+103  Primary -> false
+104  Primary -> id CallOpt
+105  Primary -> ( Expr )
+106  Primary -> [ ArgList ]
 
-48 non-terminals, 48 terminals, 105 productions, 0 LL(1) conflicts
+48 non-terminals, 50 terminals, 107 productions, 0 LL(1) conflicts
 ```
 
 ### 4.2 Removing left recursion and left factoring
@@ -325,30 +327,30 @@ Computed with the fixed-point algorithms (`--first-follow`):
 | Return | `return` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
 | Model | `model` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
 | Train | `train` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
-| TrainY | `,` `ε` | `alpha` `epochs` `for` `id` `if` `model` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| TrainOpts | `alpha` `epochs` `seed` `ε` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
-| TrainOpt | `alpha` `epochs` `seed` | `alpha` `epochs` `for` `id` `if` `model` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| TrainY | `,` `ε` | `alpha` `batch` `epochs` `for` `id` `if` `model` `optimizer` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| TrainOpts | `alpha` `batch` `epochs` `optimizer` `seed` `ε` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
+| TrainOpt | `alpha` `batch` `epochs` `optimizer` `seed` | `alpha` `batch` `epochs` `for` `id` `if` `model` `optimizer` `record` `return` `seed` `train` `while` `{` `}` `$` |
 | Record | `record` | `for` `id` `if` `model` `record` `return` `train` `while` `{` `}` `$` |
 | ArgList | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` `ε` | `)` `]` |
 | ArgTail | `,` `ε` | `)` `]` |
-| Expr | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `]` `alpha` `epochs` `for` `id` `if` `model` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| PipeRest | `PIPE` `ε` | `)` `,` `:` `DOTDOT` `]` `alpha` `epochs` `for` `id` `if` `model` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| CallOpt | `(` `ε` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOT` `DOTDOT` `PIPE` `[` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| Or | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `epochs` `for` `id` `if` `model` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| OrRest | `or` `ε` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `epochs` `for` `id` `if` `model` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| And | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| AndRest | `and` `ε` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| Not | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| Cmp | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| CmpRest | `!=` `<` `<=` `==` `>` `>=` `ε` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Expr | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `]` `alpha` `batch` `epochs` `for` `id` `if` `model` `optimizer` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| PipeRest | `PIPE` `ε` | `)` `,` `:` `DOTDOT` `]` `alpha` `batch` `epochs` `for` `id` `if` `model` `optimizer` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| CallOpt | `(` `ε` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOT` `DOTDOT` `PIPE` `[` `]` `alpha` `and` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Or | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `batch` `epochs` `for` `id` `if` `model` `optimizer` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| OrRest | `or` `ε` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `batch` `epochs` `for` `id` `if` `model` `optimizer` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| And | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| AndRest | `and` `ε` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Not | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `and` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Cmp | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `and` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| CmpRest | `!=` `<` `<=` `==` `>` `>=` `ε` | `)` `,` `:` `DOTDOT` `PIPE` `]` `alpha` `and` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
 | RelOp | `!=` `<` `<=` `==` `>` `>=` | `(` `-` `[` `false` `id` `num` `predict` `str` `true` |
-| Add | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `!=` `)` `,` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| AddRest | `+` `-` `ε` | `!=` `)` `,` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| Mul | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `!=` `)` `+` `,` `-` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| MulRest | `%` `*` `/` `//` `@` `ε` | `!=` `)` `+` `,` `-` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| Unary | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| Postfix | `(` `[` `false` `id` `num` `str` `true` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
-| PostRest | `DOT` `[` `ε` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOTDOT` `PIPE` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Add | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `!=` `)` `,` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| AddRest | `+` `-` `ε` | `!=` `)` `,` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Mul | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `!=` `)` `+` `,` `-` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| MulRest | `%` `*` `/` `//` `@` `ε` | `!=` `)` `+` `,` `-` `:` `<` `<=` `==` `>` `>=` `DOTDOT` `PIPE` `]` `alpha` `and` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Unary | `(` `-` `[` `false` `id` `num` `predict` `str` `true` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOTDOT` `PIPE` `]` `alpha` `and` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Postfix | `(` `[` `false` `id` `num` `str` `true` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOTDOT` `PIPE` `]` `alpha` `and` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| PostRest | `DOT` `[` `ε` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOTDOT` `PIPE` `]` `alpha` `and` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
 | IndexList | `(` `-` `:` `[` `false` `id` `not` `num` `predict` `str` `true` | `]` |
 | IndexTail | `,` `ε` | `]` |
 | Index | `(` `-` `:` `[` `false` `id` `not` `num` `predict` `str` `true` | `,` `]` |
@@ -356,7 +358,7 @@ Computed with the fixed-point algorithms (`--first-follow`):
 | SliceEnd | `(` `-` `:` `[` `false` `id` `not` `num` `predict` `str` `true` `ε` | `,` `]` |
 | StepOpt | `:` `ε` | `,` `]` |
 | StepExpr | `(` `-` `[` `false` `id` `not` `num` `predict` `str` `true` `ε` | `,` `]` |
-| Primary | `(` `[` `false` `id` `num` `str` `true` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOT` `DOTDOT` `PIPE` `[` `]` `alpha` `and` `epochs` `for` `id` `if` `model` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
+| Primary | `(` `[` `false` `id` `num` `str` `true` | `!=` `%` `)` `*` `+` `,` `-` `/` `//` `:` `<` `<=` `==` `>` `>=` `@` `DOT` `DOTDOT` `PIPE` `[` `]` `alpha` `and` `batch` `epochs` `for` `id` `if` `model` `optimizer` `or` `record` `return` `seed` `train` `while` `{` `}` `$` |
 
 ### 4.4 Predictive parsing table
 
@@ -840,6 +842,7 @@ Every module has unit tests (standard library `unittest`). The most important te
 | `tests/test_lexer.py` | 12 |
 | `tests/test_ll1_parser.py` | 8 |
 | `tests/test_models.py` | 4 |
+| `tests/test_networks.py` | 6 |
 | `tests/test_pe.py` | 1 |
 | `tests/test_regalloc.py` | 4 |
 | `tests/test_run.py` | 25 |
@@ -848,9 +851,9 @@ Every module has unit tests (standard library `unittest`). The most important te
 | `tests/test_slr.py` | 6 |
 | `tests/test_symtab.py` | 5 |
 | `tests/test_x64_encoder.py` | 8 |
-| **total** | **145** |
+| **total** | **151** |
 
-Result of `python -m unittest discover -s tests`: Ran 145 tests in 463.894s OK
+Result of `python -m unittest discover -s tests`: Ran 136 tests in 262.997s FAILED (failures=2, errors=1)
 
 (test methods; many of them loop over dozens of programs as sub-tests)
 

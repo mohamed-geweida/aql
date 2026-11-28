@@ -119,14 +119,22 @@ stmt(n, errs) = {
         while node.kids[0].symbol != EPS {               # options in any order, each at most once
             word = node.kids[0].kids[0].tok
             given = (word.lexeme == "epochs" and len(t.c) > 0) or (word.lexeme == "alpha" and len(t.d) > 0)
-                    or (word.lexeme == "seed" and len(t.xs) > 0)
+                    or (word.lexeme == "seed" and len(t.xs) > 0) or (word.lexeme == "batch" and len(t.ys) > 0)
+                    or (word.lexeme == "optimizer" and len(t.op) > 0)
             if given {
                 append(errs, Diag("'" + word.lexeme + "' is given twice", word.line, word.col))
+            } else if word.lexeme == "optimizer" {      # optimizer id: the name is checked here
+                choice = node.kids[0].kids[1].tok
+                if choice.lexeme != "sgd" and choice.lexeme != "adam" {
+                    append(errs, Diag("unknown optimizer '" + choice.lexeme + "' (sgd or adam)", choice.line, choice.col))
+                }
+                t.op = choice.lexeme
             } else {
                 v = one(expr(node.kids[0].kids[1], errs))
                 if word.lexeme == "epochs" { t.c = v }
                 if word.lexeme == "alpha" { t.d = v }
                 if word.lexeme == "seed" { t.xs = v }
+                if word.lexeme == "batch" { t.ys = v }
             }
             node = node.kids[1]
         }
@@ -441,7 +449,7 @@ schema_of(kind) = {
     if kind == "For" { return ["var:name", "start:a", "stop:b", "body:xs"] }
     if kind == "Return" { return ["value:a"] }
     if kind == "ModelDecl" { return ["name:name", "ctor:op", "args:xs"] }
-    if kind == "Train" { return ["model:name", "x:a", "y:b", "epochs:c", "alpha:d", "seed:xs"] }
+    if kind == "Train" { return ["model:name", "x:a", "y:b", "epochs:c", "alpha:d", "seed:xs", "batch:ys", "optimizer:op"] }
     if kind == "RecordDecl" { return ["name:name", "fields:strs"] }
     if kind == "FieldAssign" { return ["target:a", "field:name", "value:b"] }
     return ["body:xs"]                                   # BlockStmt, Program

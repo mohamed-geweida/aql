@@ -22,7 +22,7 @@ from functools import cache
 from . import ast_nodes as A
 from .lexer import lex
 from .ll1_parser import parse
-from .semantic import DATA_BUILTINS, MATH_FUNCS, Analyzer, Spec, literal_int, model_kind
+from .semantic import DATA_BUILTINS, MATH_FUNCS, Analyzer, Spec, literal_int, model_kind, network_layers
 from .symtab import Scope
 from .types import ANY, BOOL, FLOAT, INT, NONE, STR, UNKNOWN, Type, has_any_size, is_array
 
@@ -243,6 +243,12 @@ class FuncGen:
             if self.gen.current.ret == FLOAT:
                 v = self.to_float(v, self.ty(s.value))
             self.emit("return", v)
+        elif isinstance(s, A.ModelDecl) and s.ctor == "network":
+            n, layers, _, _ = network_layers(s.args)
+            m = self.rt("__net_new", (n, INT), (len(layers), INT))
+            for j, (units, act) in enumerate(layers):
+                self.rt("__net_dense", (m, INT), (j, INT), (units, INT), (act, INT))
+            self.emit("=", m, None, s.name)
         elif isinstance(s, A.ModelDecl):
             args = [(literal_int(a), INT) for a in s.args]
             routine = {"linear": "__linear", "logistic": "__linear", "softmax": "__softmax_new", "knn": "__knn_new",
@@ -255,7 +261,13 @@ class FuncGen:
             m, x = self.var(s.model), self.expr(s.x)
             y = self.expr(s.y) if s.y is not None else None
             line = self.L(s.line)
-            if kind in ("linear", "logistic", "softmax"):
+            if kind == "network":
+                if has_any_size(self.ty(s.x)) or has_any_size(self.ty(s.y)):
+                    self.rt("__check_train", (m, INT), (x, INT), (y, INT), (line, INT))
+                batch = self.expr(s.batch) if s.batch is not None else 32
+                self.rt("__train_network", (m, INT), (x, INT), (y, INT), (self.expr(s.epochs), INT), (alpha, FLOAT),
+                        (seed, INT), (batch, INT), (1 if s.optimizer == "adam" else 0, INT), (line, INT))
+            elif kind in ("linear", "logistic", "softmax"):
                 if has_any_size(self.ty(s.x)) or has_any_size(self.ty(s.y)):
                     self.rt("__check_train", (m, INT), (x, INT), (y, INT), (line, INT))
                 routine = {"linear": "__train", "logistic": "__train_logistic", "softmax": "__train_softmax"}[kind]

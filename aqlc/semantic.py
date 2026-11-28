@@ -34,7 +34,12 @@ MATH_FUNCS = ("exp", "log", "tanh", "abs", "sqrt")
 MODEL_KINDS = {"linear": (("epochs", "alpha", "seed"), ("epochs", "alpha")),
                "logistic": (("epochs", "alpha", "seed"), ("epochs", "alpha")),
                "softmax": (("epochs", "alpha", "seed"), ("epochs", "alpha")),
-               "knn": ((), ()), "kmeans": (("epochs", "seed"), ()), "naive_bayes": ((), ()), "tree": ((), ())}
+               "knn": ((), ()), "kmeans": (("epochs", "seed"), ()), "naive_bayes": ((), ()), "tree": ((), ()),
+               "network": (("epochs", "alpha", "seed", "batch", "optimizer"), ("epochs", "alpha"))}
+# network layers (Phase 9d): an activation code per dense layer (0: none)
+NET_ACTS = ("", "relu", "sigmoid", "tanh", "softmax")
+NET_LAST = ("the last layer must be dense(1) (a number), dense(1), sigmoid (a 0/1 label) "
+            "or dense(c), softmax with c >= 2 (a class label)")
 
 
 def model_kind(t: Type) -> str:
@@ -147,6 +152,30 @@ def edit_distance(a: str, b: str) -> int:
             cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost))
         prev = cur
     return prev[len(b)]
+
+
+def network_layers(args: list[A.AST]) -> tuple[int, list[tuple[int, int]], A.AST | None, str]:
+    """network(input(n), dense(k), act, ...): (n, [(units, activation code)], None, "") or, when
+    the list is wrong, (0, [], the offending argument or None, the message)."""
+    if not args or not (isinstance(args[0], A.Call) and args[0].name == "input" and len(args[0].args) == 1
+                        and (literal_int(args[0].args[0]) or 0) >= 1):
+        return 0, [], args[0] if args else None, "a network starts with input(n): n >= 1 features (an int literal)"
+    layers: list[tuple[int, int]] = []
+    for a in args[1:]:
+        if isinstance(a, A.Call) and a.name == "dense" and len(a.args) == 1 and (literal_int(a.args[0]) or 0) >= 1:
+            layers.append((literal_int(a.args[0]), 0))
+        elif isinstance(a, A.Name) and a.name in NET_ACTS[1:]:
+            if not layers or layers[-1][1] != 0:
+                return 0, [], a, f"'{a.name}' must follow a dense(k) layer (one activation per layer)"
+            layers[-1] = (layers[-1][0], NET_ACTS.index(a.name))
+        else:
+            return 0, [], a, "a network layer is dense(k) with k >= 1, or relu, sigmoid, tanh, softmax"
+    if not layers:
+        return 0, [], None, "a network needs at least one dense(k) layer"
+    units, act = layers[-1]
+    if any(code == 4 for _, code in layers[:-1]) or (act == 4 and units < 2) or (act != 4 and units != 1):
+        return 0, [], None, NET_LAST
+    return literal_int(args[0].args[0]), layers, None, ""
 
 
 def literal_int(e: A.AST | None) -> int | None:
@@ -491,8 +520,16 @@ class Analyzer:
                 return
             ctx.seen.append(s.name)
         if s.ctor not in MODEL_KINDS:
-            self.error(ctx, s, f"unknown model type '{s.ctor}' (linear, logistic, softmax, knn, kmeans, naive_bayes, tree)")
+            self.error(ctx, s, f"unknown model type '{s.ctor}' (linear, logistic, softmax, knn, kmeans, naive_bayes, tree, network)")
             sym.type = sym.type or ERROR
+            return
+        if s.ctor == "network":
+            n, layers, where, message = network_layers(s.args)
+            if message:
+                self.error(ctx, where or s, message)
+                sym.type = sym.type or ERROR
+                return
+            self.set_type(ctx, sym, Type("model", (n, layers[-1][0]), rname="network"), s)
             return
         args = [literal_int(a) for a in s.args]
         ok = all(a is not None for a in args)
@@ -532,7 +569,8 @@ class Analyzer:
         m = self.read_name(ctx, A.Name(s.line, s.col, s.model))
         x = self.value(ctx, s.x)
         y = self.value(ctx, s.y) if s.y is not None else None
-        options = [(s.epochs, "epochs", (INT,)), (s.alpha, "alpha", (INT, FLOAT)), (s.seed, "seed", (INT,))]
+        options = [(s.epochs, "epochs", (INT,)), (s.alpha, "alpha", (INT, FLOAT)), (s.seed, "seed", (INT,)),
+                   (s.batch, "batch", (INT,))]
         for e, what, ok in options:
             if e is not None:
                 t = self.value(ctx, e)
@@ -548,6 +586,8 @@ class Analyzer:
         for e, what, _ in options:
             if e is not None and what not in allowed:
                 self.error(ctx, e, f"a {kind} model does not use '{what}'")
+        if s.optimizer is not None and "optimizer" not in allowed:
+            self.error(ctx, s, f"a {kind} model does not use 'optimizer'")
         for what in required:
             if getattr(s, what) is None:
                 self.error(ctx, s, f"training a {kind} model needs '{what}'")

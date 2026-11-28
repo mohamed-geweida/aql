@@ -1,0 +1,16 @@
+# A small neural network on Iris (data/README.md): 4 measurements -> 8 hidden units -> 3 species.
+data = shuffle(read_csv("data/iris.csv"), 3)
+features = data[0:120, 0:4]
+labels = data[0:120, 4]
+
+model net = network(input(4), dense(8), tanh, dense(3), softmax)
+train net on features, labels epochs 40 alpha 0.02 batch 16 optimizer adam seed 1
+print("network accuracy:", accuracy(predict net on data[120:, 0:4], data[120:, 4]))
+print("first 10 test flowers:", predict net on data[120:130, 0:4])
+print("their species:        ", data[120:130, 4])
+
+# XOR: not linearly separable, so it needs the hidden layer
+x = [[0, 0], [0, 1], [1, 0], [1, 1]]
+model xor = network(input(2), dense(4), tanh, dense(1), sigmoid)
+train xor on x, [0, 1, 1, 0] epochs 500 alpha 0.5 batch 4 seed 2
+print("xor:", predict xor on x)

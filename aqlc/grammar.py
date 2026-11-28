@@ -32,7 +32,7 @@ Model     -> model id = id ( ArgList )
 Train     -> train id on Expr TrainY TrainOpts
 TrainY    -> , Expr | ε
 TrainOpts -> TrainOpt TrainOpts | ε
-TrainOpt  -> epochs Expr | alpha Expr | seed Expr
+TrainOpt  -> epochs Expr | alpha Expr | seed Expr | batch Expr | optimizer id
 Record    -> record id ( ArgList )
 ArgList   -> Expr ArgTail | ε
 ArgTail   -> , Expr ArgTail | ε

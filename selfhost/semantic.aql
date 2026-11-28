@@ -26,15 +26,84 @@ BUILTINS = ["print", "sum", "mean", "std", "dot", "normalize", "minmax", "linear
             "read_csv", "rows", "cols", "exp", "log", "tanh", "abs", "sqrt", "argmax", "shuffle", "accuracy", "mse"]
 DATA_BUILTINS = ["read_csv", "rows", "cols", "exp", "log", "tanh", "abs", "sqrt", "argmax", "shuffle", "accuracy", "mse"]
 MATH_FUNCS = ["exp", "log", "tanh", "abs", "sqrt"]
-MODEL_KINDS = ["linear", "logistic", "softmax", "knn", "kmeans", "naive_bayes", "tree"]
+MODEL_KINDS = ["linear", "logistic", "softmax", "knn", "kmeans", "naive_bayes", "tree", "network"]
 
 # may a model of this kind use this train option? must it?
 option_allowed(kind, what) = {
-    if kind == "linear" or kind == "logistic" or kind == "softmax" { return true }
+    if kind == "network" { return true }
+    if kind == "linear" or kind == "logistic" or kind == "softmax" { return what == "epochs" or what == "alpha" or what == "seed" }
     return kind == "kmeans" and (what == "epochs" or what == "seed")
 }
 
-option_required(kind, what) = (kind == "linear" or kind == "logistic" or kind == "softmax") and (what == "epochs" or what == "alpha")
+option_required(kind, what) = (kind == "linear" or kind == "logistic" or kind == "softmax" or kind == "network")
+                              and (what == "epochs" or what == "alpha")
+
+# network layers (Phase 9d): an activation code per dense layer (0: none)
+NET_ACTS = ["", "relu", "sigmoid", "tanh", "softmax"]
+NET_LAST = "the last layer must be dense(1) (a number), dense(1), sigmoid (a 0/1 label) or dense(c), softmax with c >= 2 (a class label)"
+record NetSpec(n, units, acts, where, message)          # where: the offending argument (a list of 0 or 1)
+
+positive_literal(e) = {
+    if is_int_literal(e) { return int_literal(e) >= 1 }
+    return false
+}
+
+# network(input(n), dense(k), act, ...); on a mistake `message` says what is wrong
+network_layers(args) = {
+    nowhere = list()
+    if false { append(nowhere, mk("", 0, 0)) }
+    spec = NetSpec(0, empty_ints(), empty_ints(), nowhere, "")
+    starts = false
+    if len(args) > 0 {
+        if args[0].kind == "Call" and args[0].name == "input" and len(args[0].xs) == 1 { starts = positive_literal(args[0].xs[0]) }
+    }
+    if not starts {
+        if len(args) > 0 { spec.where = one(args[0]) }
+        spec.message = "a network starts with input(n): n >= 1 features (an int literal)"
+        return spec
+    }
+    units = spec.units
+    acts = spec.acts
+    for i in 1..len(args) {
+        a = args[i]
+        dense = false
+        if a.kind == "Call" and a.name == "dense" and len(a.xs) == 1 { dense = positive_literal(a.xs[0]) }
+        code = -1
+        if a.kind == "Name" { code = index_of(NET_ACTS, a.name) }
+        if dense {
+            append(units, int_literal(a.xs[0]))
+            append(acts, 0)
+        } else if code >= 1 {
+            if len(acts) == 0 {
+                spec.message = "'" + a.name + "' must follow a dense(k) layer (one activation per layer)"
+            } else if acts[len(acts) - 1] != 0 {
+                spec.message = "'" + a.name + "' must follow a dense(k) layer (one activation per layer)"
+            }
+            if len(spec.message) > 0 {
+                spec.where = one(a)
+                return spec
+            }
+            acts[len(acts) - 1] = code
+        } else {
+            spec.where = one(a)
+            spec.message = "a network layer is dense(k) with k >= 1, or relu, sigmoid, tanh, softmax"
+            return spec
+        }
+    }
+    if len(units) == 0 {
+        spec.message = "a network needs at least one dense(k) layer"
+        return spec
+    }
+    last = len(units) - 1
+    wrong = (acts[last] == 4 and units[last] < 2) or (acts[last] != 4 and units[last] != 1)
+    for i in 0..last { if acts[i] == 4 { wrong = true } }
+    if wrong {
+        spec.message = NET_LAST
+        return spec
+    }
+    spec.n = int_literal(args[0].xs[0])
+    return spec
+}
 LIST_BUILTINS = ["list", "append", "pop", "len"]
 STRING_BUILTINS = ["substr", "chr", "str", "shl", "shr", "band", "bor", "bxor", "read_file", "write_file",
                    "exit", "args", "file_exists"]
@@ -598,8 +667,18 @@ model_decl(an, ctx, s) = {
         append(seen, s.name)
     }
     if index_of(MODEL_KINDS, s.op) < 0 {
-        e = err(ctx, s, "unknown model type '" + s.op + "' (linear, logistic, softmax, knn, kmeans, naive_bayes, tree)")
+        e = err(ctx, s, "unknown model type '" + s.op + "' (linear, logistic, softmax, knn, kmeans, naive_bayes, tree, network)")
         if is_none_ty(here.type) { here.type = T_ERROR }
+        return 0
+    }
+    if s.op == "network" {
+        spec = network_layers(s.xs)
+        if len(spec.message) > 0 {
+            if len(spec.where) > 0 { e = err(ctx, spec.where[0], spec.message) } else { e = err(ctx, s, spec.message) }
+            if is_none_ty(here.type) { here.type = T_ERROR }
+            return 0
+        }
+        set_type(ctx, here, Ty("model", spec.n, spec.units[len(spec.units) - 1], list(), "network"), s)
         return 0
     }
     literals = true
@@ -664,6 +743,10 @@ check_train(an, ctx, s) = {
         t = value(an, ctx, s.xs[0])
         if not is_poison(t) and t.kind != "int" { e = err(ctx, s.xs[0], "'seed' must be int, found " + ty_str(t)) }
     }
+    if len(s.ys) > 0 {
+        t = value(an, ctx, s.ys[0])
+        if not is_poison(t) and t.kind != "int" { e = err(ctx, s.ys[0], "'batch' must be int, found " + ty_str(t)) }
+    }
     if is_poison(m) or is_poison(x) or is_poison(y) { return 0 }
     if m.kind != "model" {
         e = err(ctx, s, "'" + s.name + "' is " + ty_str(m) + ", not a model")
@@ -673,6 +756,8 @@ check_train(an, ctx, s) = {
     if len(s.c) > 0 and not option_allowed(kind, "epochs") { e = err(ctx, s.c[0], "a " + kind + " model does not use 'epochs'") }
     if len(s.d) > 0 and not option_allowed(kind, "alpha") { e = err(ctx, s.d[0], "a " + kind + " model does not use 'alpha'") }
     if len(s.xs) > 0 and not option_allowed(kind, "seed") { e = err(ctx, s.xs[0], "a " + kind + " model does not use 'seed'") }
+    if len(s.ys) > 0 and not option_allowed(kind, "batch") { e = err(ctx, s.ys[0], "a " + kind + " model does not use 'batch'") }
+    if len(s.op) > 0 and not option_allowed(kind, "optimizer") { e = err(ctx, s, "a " + kind + " model does not use 'optimizer'") }
     if len(s.c) == 0 and option_required(kind, "epochs") { e = err(ctx, s, "training a " + kind + " model needs 'epochs'") }
     if len(s.d) == 0 and option_required(kind, "alpha") { e = err(ctx, s, "training a " + kind + " model needs 'alpha'") }
     if kind == "kmeans" and len(s.b) > 0 {

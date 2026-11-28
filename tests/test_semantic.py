@@ -131,7 +131,7 @@ RULES = [
     # Phase 9c: model kinds and train options in any order
     ("model kinds", "model a = softmax(2, 3)\nmodel b = knn(3)\nmodel c = kmeans(2)\nmodel d = naive_bayes()\n"
      "model e = tree(4)\nmodel f = logistic(2)", "model a = svm(2)",
-     "unknown model type 'svm' (linear, logistic, softmax, knn, kmeans, naive_bayes, tree)"),
+     "unknown model type 'svm' (linear, logistic, softmax, knn, kmeans, naive_bayes, tree, network)"),
     ("model arguments", "model e = tree(12)", "model e = tree(13)", "tree(depth) needs one int literal from 1 to 12: the depth"),
     ("softmax arguments", "model a = softmax(4, 2)", "model a = softmax(4, 1)",
      "softmax(n, classes) needs two int literals: features >= 1 and classes >= 2"),
@@ -145,6 +145,19 @@ RULES = [
      "train needs y for a tree model: train d on x, y ..."),
     ("model fields", "model a = softmax(2, 3)\nw = a.w @ [1, 2, 3] + a.b[0:2]", "model b = knn(2)\nw = b.w",
      "a knn model has no '.w' (only linear, logistic and softmax models)"),
+    # Phase 9d: networks
+    ("network layers", "model n = network(input(4), dense(8), relu, dense(3), softmax)\nmodel r = network(input(2), dense(1))",
+     "model n = network(input(4), dense(8), relu, relu, dense(3), softmax)",
+     "'relu' must follow a dense(k) layer (one activation per layer)"),
+    ("network input", "model n = network(input(1), dense(1), sigmoid)", "model n = network(dense(8), dense(1))",
+     "a network starts with input(n): n >= 1 features (an int literal)"),
+    ("network output", "model n = network(input(2), dense(4), tanh, dense(1), tanh)",
+     "model n = network(input(2), dense(4), tanh, dense(2))",
+     "the last layer must be dense(1) (a number), dense(1), sigmoid (a 0/1 label) or dense(c), softmax with c >= 2 (a class label)"),
+    ("network options", "model n = network(input(1), dense(1))\ntrain n on [[1]], [2] epochs 2 alpha 0.1 batch 8 optimizer adam",
+     "model a = softmax(1, 2)\ntrain a on [[1]], [1] epochs 2 alpha 0.1 batch 8", "a softmax model does not use 'batch'"),
+    ("batch type", "model n = network(input(1), dense(1))\ntrain n on [[1]], [2] epochs 2 alpha 0.1 batch 1",
+     "model n = network(input(1), dense(1))\ntrain n on [[1]], [2] epochs 2 alpha 0.1 batch 0.5", "'batch' must be int, found float"),
     ("args and exit", "a = args()\nn = len(a)\nexit(n)", 'exit("x")', "'exit' needs int, found str"),
     ("record construction", "record P(x, y)\np = P(1, 2)", "record P(x, y)\np = P(1)",
      "record P has 2 field(s) (x, y), got 1 value(s)"),

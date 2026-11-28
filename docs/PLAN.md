@@ -293,8 +293,12 @@ Cut line if late: 9e (CNN) moves after 14 Dec.
       scikit-learn's; `examples/classify.aql`, `tests/test_models.py`; both compilers byte-identical
 
 ### 9d — Dense neural networks
-- [ ] `network(input(n), dense(k), relu, ..., softmax)`; backprop in the runtime; mini-batch SGD
-- [ ] Gradient check, XOR/spirals, Iris >= 0.95, digits >= 0.95
+- [x] `network(input(n), dense(k), relu, ..., softmax)` (no grammar change); `batch` and `optimizer sgd|adam`
+      train options (two keywords; still 48 non-terminals, 0 conflicts); backprop, mini-batch SGD and Adam in
+      `runtime.aql`; both compilers byte-identical
+- [x] Gradient check (plain-Python reference vs finite differences, then Aql == reference to 1e-9), XOR,
+      Iris 0.97, digits 0.96 (sgd) / 0.98 (adam) in 0.5 s; `examples/network.aql`, `tests/test_networks.py`
+      (two-spirals left out: XOR already needs the hidden layer)
 
 ### 9e — Convolutional networks
 - [ ] `input(h, w, c)`, `conv(f, k)`, `maxpool(2)`, `flatten`; im2col on the fast kernel; digits >= 0.97

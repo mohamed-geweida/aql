@@ -167,6 +167,13 @@ gen_stmt(g, s) = {
         v = copied(g, s.a[0])
         if g.tg.current[0].ret.kind == "float" { v = to_float(g, v, ty(g, s.a[0])) }
         emit(g, "return", v, "", "")
+    } else if k == "ModelDecl" and s.op == "network" {
+        spec = network_layers(s.xs)
+        m = rt(g, "__net_new", [lit(spec.n), lit(len(spec.units))], int_types(2))
+        for j in 0..len(spec.units) {
+            x = rt(g, "__net_dense", [m, lit(j), lit(spec.units[j]), lit(spec.acts[j])], int_types(4))
+        }
+        emit(g, "=", m, "", s.name)
     } else if k == "ModelDecl" {
         margs = empty_strs()
         for i in 0..len(s.xs) { append(margs, lit(int_literal(s.xs[i]))) }
@@ -188,7 +195,17 @@ gen_stmt(g, s) = {
         yv = ""
         if len(s.b) > 0 { yv = gen_expr(g, s.b[0]) }
         line = lit(real_line(s.line))
-        if kind == "linear" or kind == "logistic" or kind == "softmax" {
+        if kind == "network" {
+            if has_any_size(ty(g, s.a[0])) or has_any_size(ty(g, s.b[0])) {
+                x = rt(g, "__check_train", [m, xv, yv, line], int_types(4))
+            }
+            size_v = "32"
+            if len(s.ys) > 0 { size_v = gen_expr(g, s.ys[0]) }
+            adam_v = "0"
+            if s.op == "adam" { adam_v = "1" }
+            tvals = [m, xv, yv, gen_expr(g, s.c[0]), alpha_v, seed_v, size_v, adam_v, line]
+            x = rt(g, "__train_network", tvals, [T_INT, T_INT, T_INT, T_INT, T_FLOAT, T_INT, T_INT, T_INT, T_INT])
+        } else if kind == "linear" or kind == "logistic" or kind == "softmax" {
             if has_any_size(ty(g, s.a[0])) or has_any_size(ty(g, s.b[0])) {
                 x = rt(g, "__check_train", [m, xv, yv, line], int_types(4))
             }

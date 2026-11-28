@@ -160,6 +160,8 @@ class Train(AST):
     epochs: AST | None              # the options, in any order in the source (Phase 9c)
     alpha: AST | None
     seed: AST | None
+    batch: AST | None = None        # Phase 9d (networks)
+    optimizer: str | None = None    # "sgd" or "adam" (networks)
 
 
 @dataclass
@@ -232,11 +234,18 @@ class Converter:
                 word = opt.children[0].token
                 if word.lexeme in opts:
                     self.errors.append(Diagnostic("semantic", f"'{word.lexeme}' is given twice", word.line, word.col))
+                elif word.lexeme == "optimizer":           # optimizer id: the name is checked here
+                    name = opt.children[1].token
+                    if name.lexeme not in ("sgd", "adam"):
+                        self.errors.append(Diagnostic("semantic", f"unknown optimizer '{name.lexeme}' (sgd or adam)",
+                                                      name.line, name.col))
+                    opts["optimizer"] = name.lexeme
                 else:
                     opts[word.lexeme] = self.expr(opt.children[1])
                 node = node.children[1]
             return Train(k[1].token.line, k[1].token.col, k[1].token.lexeme, self.expr(k[3]), y,
-                         opts.get("epochs"), opts.get("alpha"), opts.get("seed"))
+                         opts.get("epochs"), opts.get("alpha"), opts.get("seed"), opts.get("batch"),
+                         opts.get("optimizer"))
         if s == "Record":                                  # record id ( ArgList )
             fields: list[str] = []
             for a in self.arg_list(k[3]):

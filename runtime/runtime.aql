@@ -1874,3 +1874,277 @@ __predict_tree(m, x) = {
     }
     return q
 }
+
+# ---------- neural networks (Phase 9d) ----------
+# network(input(n), dense(k), act, ...): m+0 n, m+1 L (the number of dense layers), m+2 a table of
+# 5 cells per layer: inputs, units, activation (0 none, 1 relu, 2 sigmoid, 3 tanh, 4 softmax),
+# W (matrix[inputs,units]), B (vector[units]). The last layer decides what predict gives:
+# softmax a class label, sigmoid a 0/1 label, otherwise the number itself.
+
+__net_new(n, layers) = {
+    m = __alloc(3)
+    __storei(m, n)
+    __storei(m + 1, layers)
+    __storei(m + 2, __alloc(5 * layers))
+    return m
+}
+
+__net_dense(m, j, units, act) = {
+    t = __loadi(m + 2) + 5 * j
+    if j == 0 { width = __loadi(m) } else { width = __loadi(t - 4) }
+    __storei(t, width)
+    __storei(t + 1, units)
+    __storei(t + 2, act)
+    __storei(t + 3, __new(width, units))
+    __storei(t + 4, __new(1, units))
+}
+
+# per layer 4 cells: A (outputs, rows x units); with full == 1 also D (deltas, rows x units),
+# G (weight gradient, inputs x units) and WT (W transposed, units x inputs)
+__net_bufs(m, rows, full) = {
+    count = __loadi(m + 1)
+    bufs = __alloc(4 * count)
+    for j in 0..count {
+        t = __loadi(m + 2) + 5 * j
+        __storei(bufs + 4 * j, __new(rows, __loadi(t + 1)))
+        if full == 1 {
+            __storei(bufs + 4 * j + 1, __new(rows, __loadi(t + 1)))
+            __storei(bufs + 4 * j + 2, __new(__loadi(t), __loadi(t + 1)))
+            __storei(bufs + 4 * j + 3, __new(__loadi(t + 1), __loadi(t)))
+        }
+    }
+    return bufs
+}
+
+# dst (c x r) = src (r x c) transposed, into an existing buffer
+__transpose_into(src, dst, r, c) = {
+    for i in 0..r {
+        for j in 0..c { __store(dst + 2 + j * r + i, __load(src + 2 + i * c + j)) }
+    }
+}
+
+# the first `rows` rows of xb through every layer; returns the last layer's outputs
+__net_forward(m, xb, rows, bufs) = {
+    inp = xb
+    for j in 0..__loadi(m + 1) {
+        t = __loadi(m + 2) + 5 * j
+        width = __loadi(t)
+        units = __loadi(t + 1)
+        act = __loadi(t + 2)
+        bias = __loadi(t + 4)
+        a = __loadi(bufs + 4 * j)
+        __mmk(inp, __loadi(t + 3), a, rows, width, units)
+        for r in 0..rows {
+            row = a + 2 + r * units
+            for c in 0..units {
+                v = __load(row + c) + __load(bias + 2 + c)
+                if act == 1 and v < 0.0 { v = 0.0 }
+                if act == 2 { v = __sigmoid(v) }
+                if act == 3 { v = __tanh(v) }
+                __store(row + c, v)
+            }
+            if act == 4 {                                   # probabilities: exp(v - largest) / total
+                top = __load(row)
+                for c in 1..units {
+                    if __load(row + c) > top { top = __load(row + c) }
+                }
+                total = 0.0
+                for c in 0..units {
+                    v = __exp(__load(row + c) - top)
+                    __store(row + c, v)
+                    total = total + v
+                }
+                for c in 0..units { __store(row + c, __load(row + c) / total) }
+            }
+        }
+        inp = a
+    }
+    return inp
+}
+
+# the slope of an activation, from its output a
+__net_slope(act, a) = {
+    if act == 1 {
+        if a > 0.0 { return 1.0 }
+        return 0.0
+    }
+    if act == 2 { return a * (1.0 - a) }
+    if act == 3 { return 1.0 - a * a }
+    return 1.0
+}
+
+# mini-batch gradient descent (opt 1: Adam) on the cross-entropy (softmax), the binary
+# cross-entropy (sigmoid) or half the squared error (otherwise); rows reshuffled every epoch
+__train_network(m, x, y, ep, step, sd, size, opt, line) = {
+    n = __loadi(m)
+    count = __loadi(m + 1)
+    table = __loadi(m + 2)
+    k = __loadi(x)
+    if size < 1 {
+        __fail(line)
+        __write("batch must be at least 1, found ")
+        __print_int(size)
+        __write("\n")
+        __exit(1)
+    }
+    if size > k { size = k }
+    top = table + 5 * (count - 1)
+    outs = __loadi(top + 1)
+    act = __loadi(top + 2)
+    labels = __alloc(k)
+    if act == 4 or act == 2 {
+        limit = outs
+        if act == 2 { limit = 2 }
+        for r in 0..k { __storei(labels + r, __label(y, r, limit, line)) }
+    }
+    s = sd % 2147483647                                 # the generator of shuffle
+    if s <= 0 { s = s + 2147483646 }
+    widest = n
+    for j in 0..count {                                  # Glorot uniform (He for relu), bias 0
+        t = table + 5 * j
+        width = __loadi(t)
+        units = __loadi(t + 1)
+        if width > widest { widest = width }
+        if units > widest { widest = units }
+        if __loadi(t + 2) == 1 { lim = __sqrt(6.0 / __float(width)) } else { lim = __sqrt(6.0 / __float(width + units)) }
+        w = __loadi(t + 3)
+        for i in 0..width * units {
+            s = s * 48271 % 2147483647
+            __store(w + 2 + i, (__float(s) / 2147483647.0 * 2.0 - 1.0) * lim)
+        }
+        for i in 0..units { __store(__loadi(t + 4) + 2 + i, 0.0) }
+    }
+    bufs = __net_bufs(m, size, 1)
+    xb = __new(size, n)
+    at = __new(widest, size)
+    moments = __alloc(4 * count)                          # Adam: mW, vW, mB, vB per layer
+    if opt == 1 {
+        for j in 0..count {
+            t = table + 5 * j
+            __storei(moments + 4 * j, __new(__loadi(t), __loadi(t + 1)))
+            __storei(moments + 4 * j + 1, __new(__loadi(t), __loadi(t + 1)))
+            __storei(moments + 4 * j + 2, __new(1, __loadi(t + 1)))
+            __storei(moments + 4 * j + 3, __new(1, __loadi(t + 1)))
+        }
+    }
+    gb = __new(1, widest)
+    order = __alloc(k)
+    for r in 0..k { __storei(order + r, r) }
+    p1 = 1.0                                             # Adam: 0.9^t and 0.999^t
+    p2 = 1.0
+    for e in 0..ep {
+        i = k - 1
+        while i >= 1 {                                   # Fisher-Yates, as in shuffle
+            s = s * 48271 % 2147483647
+            j = s % (i + 1)
+            held = __loadi(order + i)
+            __storei(order + i, __loadi(order + j))
+            __storei(order + j, held)
+            i = i - 1
+        }
+        first = 0
+        while first < k {
+            b = size
+            if k - first < b { b = k - first }
+            for i2 in 0..b {
+                r = __loadi(order + first + i2)
+                for f in 0..n { __store(xb + 2 + i2 * n + f, __load(x + 2 + r * n + f)) }
+            }
+            out = __net_forward(m, xb, b, bufs)
+            d = __loadi(bufs + 4 * (count - 1) + 1)
+            g = 1.0 / __float(b)
+            for i2 in 0..b {                              # the error at the outputs, / b
+                r = __loadi(order + first + i2)
+                for c in 0..outs {
+                    a = __load(out + 2 + i2 * outs + c)
+                    if act == 4 {
+                        if c == __loadi(labels + r) { v = a - 1.0 } else { v = a }
+                    } else if act == 2 {
+                        v = a - __float(__loadi(labels + r))
+                    } else {
+                        v = (a - __load(y + 2 + r)) * __net_slope(act, a)
+                    }
+                    __store(d + 2 + i2 * outs + c, v * g)
+                }
+            }
+            if opt == 1 {
+                p1 = p1 * 0.9
+                p2 = p2 * 0.999
+            }
+            j = count - 1
+            while j >= 0 {                               # backwards through the layers
+                t = table + 5 * j
+                width = __loadi(t)
+                units = __loadi(t + 1)
+                w = __loadi(t + 3)
+                bias = __loadi(t + 4)
+                d = __loadi(bufs + 4 * j + 1)
+                grad = __loadi(bufs + 4 * j + 2)
+                if j == 0 { inp = xb } else { inp = __loadi(bufs + 4 * (j - 1)) }
+                __transpose_into(inp, at, b, width)
+                __mmk(at, d, grad, width, b, units)       # G = inputs^T @ D
+                for c in 0..units {
+                    total = 0.0
+                    for i2 in 0..b { total = total + __load(d + 2 + i2 * units + c) }
+                    __store(gb + 2 + c, total)
+                }
+                if j > 0 {                                # D below = (D @ W^T) * slope
+                    wt = __loadi(bufs + 4 * j + 3)
+                    below = __loadi(bufs + 4 * (j - 1) + 1)
+                    __transpose_into(w, wt, width, units)
+                    __mmk(d, wt, below, b, units, width)
+                    under = __loadi(table + 5 * (j - 1) + 2)
+                    if under != 0 {
+                        for i2 in 0..b * width {
+                            __store(below + 2 + i2, __load(below + 2 + i2) * __net_slope(under, __load(inp + 2 + i2)))
+                        }
+                    }
+                }
+                if opt == 1 {
+                    __adam(w, grad, __loadi(moments + 4 * j), __loadi(moments + 4 * j + 1), width * units, step, p1, p2)
+                    __adam(bias, gb, __loadi(moments + 4 * j + 2), __loadi(moments + 4 * j + 3), units, step, p1, p2)
+                } else {
+                    for i2 in 0..width * units { __store(w + 2 + i2, __load(w + 2 + i2) - step * __load(grad + 2 + i2)) }
+                    for c in 0..units { __store(bias + 2 + c, __load(bias + 2 + c) - step * __load(gb + 2 + c)) }
+                }
+                j = j - 1
+            }
+            first = first + b
+        }
+    }
+}
+
+# one Adam step on `count` values at p (gradients at grad; moments mo, ve; p1 = 0.9^t, p2 = 0.999^t)
+__adam(p, grad, mo, ve, count, step, p1, p2) = {
+    for i in 0..count {
+        gi = __load(grad + 2 + i)
+        a = 0.9 * __load(mo + 2 + i) + 0.1 * gi
+        v = 0.999 * __load(ve + 2 + i) + 0.001 * gi * gi
+        __store(mo + 2 + i, a)
+        __store(ve + 2 + i, v)
+        __store(p + 2 + i, __load(p + 2 + i) - step * (a / (1.0 - p1)) / (__sqrt(v / (1.0 - p2)) + 0.00000001))
+    }
+}
+
+__predict_network(m, x) = {
+    k = __loadi(x)
+    top = __loadi(m + 2) + 5 * (__loadi(m + 1) - 1)
+    outs = __loadi(top + 1)
+    act = __loadi(top + 2)
+    out = __net_forward(m, x, k, __net_bufs(m, k, 0))
+    q = __new(1, k)
+    for r in 0..k {
+        if act == 4 {
+            best = 0
+            for c in 1..outs {
+                if __load(out + 2 + r * outs + c) > __load(out + 2 + r * outs + best) { best = c }
+            }
+            __store(q + 2 + r, __float(best))
+        } else if act == 2 {
+            if __load(out + 2 + r) >= 0.5 { __store(q + 2 + r, 1.0) }
+        } else {
+            __store(q + 2 + r, __load(out + 2 + r))
+        }
+    }
+    return q
+}

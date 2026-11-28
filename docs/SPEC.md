@@ -150,7 +150,7 @@ also the string, list, file, bit and data built-ins of §7a and §7b.
 - `#` comment to end of line.
 - Numbers: `digits` or `digits.digits` (`0..10` → `0 .. 10`; `m.T` → `m . T`).
 - Strings `"..."`, only valid as `print` arguments.
-- Keywords: `if else while for in return model train on epochs alpha seed predict and or not true false record import` (`record` since Phase 8c, `import` since 8e).
+- Keywords: `if else while for in return model train on epochs alpha seed batch optimizer predict and or not true false record import` (`record` since Phase 8c, `import` since 8e, `batch optimizer` since 9d).
 - Multi-char operators: `|>` (PIPE), `..` (DOTDOT), `//`, `==`, `!=`, `<=`, `>=`.
   Single: `= + - * / % @ < > ( ) [ ] { } , : .` (DOT). `::` = two `:` tokens.
 
@@ -178,7 +178,7 @@ Model     -> model id = id ( ArgList )
 Train     -> train id on Expr TrainY TrainOpts
 TrainY    -> , Expr | ε
 TrainOpts -> TrainOpt TrainOpts | ε
-TrainOpt  -> epochs Expr | alpha Expr | seed Expr
+TrainOpt  -> epochs Expr | alpha Expr | seed Expr | batch Expr | optimizer id
 Record    -> record id ( ArgList )
 ArgList   -> Expr ArgTail | ε
 ArgTail   -> , Expr ArgTail | ε
@@ -418,6 +418,36 @@ only special in a model declaration; `tree` etc. remain usable as names):
   ties), leaves predict the most common label (the smaller on ties). On Iris, knn, naive_bayes and
   tree make exactly the same predictions as scikit-learn (tested).
 - Training allocates its buffers once, so memory stays bounded without a garbage collector.
+
+**Phase 9d: dense neural networks** (agreed 28 Nov).
+`model net = network(input(n), dense(k), act, dense(k), act, ..., dense(c), softmax)`:
+
+- `input(n)` first (n >= 1 features), then `dense(k)` layers (k >= 1 units), each optionally followed by
+  one activation: `relu`, `sigmoid`, `tanh`, or `softmax` (last layer only). All are int literals or
+  plain names inside the declaration (no new keywords; the grammar is unchanged).
+- The last layer decides the task, the loss and what `predict` gives:
+
+  | Last layer | y | Loss | `predict` gives |
+  |---|---|---|---|
+  | `dense(c), softmax` (c >= 2) | labels 0..c-1 | cross-entropy | the class label (largest probability, first on ties) |
+  | `dense(1), sigmoid` | labels 0/1 | binary cross-entropy | 0 or 1 (probability >= 0.5) |
+  | `dense(1)` (optionally `relu`/`tanh`) | numbers | half the squared error | the number |
+
+  Anything else is a compile error. The type is `model[n, c]` (c = 1 for the last two rows); networks
+  have no `.w`/`.b` fields.
+- `train net on x, y epochs E alpha A` (both required), optional `seed S` (default 42), `batch B` (default
+  32; B > rows means the whole set; B < 1 is a runtime error) and `optimizer sgd|adam` (default sgd).
+  `batch` and `optimizer` are keywords since 9d and only networks accept them.
+- Training: weights start Glorot-uniform, `±sqrt(6 / (inputs + units))` (He-uniform `±sqrt(6 / inputs)` before
+  `relu`), drawn in order with the generator of `shuffle`; biases start at 0. Every epoch reshuffles the
+  rows (Fisher-Yates, same generator), then goes through them in batches (the last may be smaller). Per
+  batch: forward pass with the `@` kernel, output error divided by the batch size, backpropagation
+  (`G = inputsᵀ @ D`, `D_below = (D @ Wᵀ) * slope`, slopes from each layer's outputs), then
+  `w = w - alpha * g` (sgd) or Adam with beta1 0.9, beta2 0.999, eps 1e-8 and bias correction.
+- Transposes are copied into buffers allocated once per `train` (no transposed kernels needed); `predict`
+  allocates its outputs each call.
+- Exact like everything else: the interpreter and the .exe give the same bits; a plain-Python reference
+  (gradients checked against finite differences) gives the same predictions to 1e-9 (tested).
 
 ## 8. Feature map
 
