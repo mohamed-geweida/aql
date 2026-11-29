@@ -45,19 +45,20 @@ BUF_SIZE = 4096
 PATH_MAX = 512
 IOBUF = 65536
 CHUNK = 2097152
-DATA_NAMES = ["stdout", "heap_next", "depth", "buf_len", "exit_code", "written", "committed", "got", "cpu", "buf", "pathbuf", "iobuf"]
-DATA_SIZE = 70216                                       # 72 + BUF_SIZE + PATH_MAX + IOBUF
+DATA_NAMES = ["stdout", "heap_next", "depth", "buf_len", "exit_code", "written", "committed", "got", "cpu", "threads",
+              "buf", "pathbuf", "iobuf"]
+DATA_SIZE = 70224                                       # 80 + BUF_SIZE + PATH_MAX + IOBUF
 MSG_NAMES = ["msg_oom", "msg_overflow"]
 IMPORTS = ["GetStdHandle", "WriteFile", "ExitProcess", "VirtualAlloc", "CreateFileA", "ReadFile", "CloseHandle", "GetCommandLineA",
-           "CreateThread", "WaitForSingleObject"]
+           "CreateThread", "WaitForSingleObject", "GetSystemInfo"]
 IMAGE_BASE = 5368709120                                 # 0x140000000
 SECTION_ALIGN = 4096
 
 data_offset(k) = {                                      # offsets of the .data variables, like DATA
-    if k < 9 { return 8 * k }
-    if k == 9 { return 72 }
-    if k == 10 { return 72 + BUF_SIZE }
-    return 72 + BUF_SIZE + PATH_MAX
+    if k < 10 { return 8 * k }
+    if k == 10 { return 80 }
+    if k == 11 { return 80 + BUF_SIZE }
+    return 80 + BUF_SIZE + PATH_MAX
 }
 
 message(k) = {
@@ -1229,6 +1230,7 @@ startup(cg) = {
     x_mov_imm(a, RAX, HEAP_START)
     x_mov_mr(a, rip("heap_next"), RAX)
     detect_cpu(cg)
+    count_threads(cg)
     x_call(a, "fn:main")
     x_mov_imm(a, RCX, 0)
     x_call(a, "rt_exit")
@@ -1304,11 +1306,11 @@ EWK_Y = -40
 EWK_Q = -48
 EWK_N = -56
 EWK_KIND = -64
-EWK_THREADS = 8
+EWK_THREADS = 32                                        # at most; "threads" says how many
 EWK_MIN_WORK = 131072
 EWK_BLOCKS = 48                                         # rsp-relative: one 8-slot block per thread
-EWK_HANDLES = 560
-EWK_FRAME = 664
+EWK_HANDLES = 2096                                      # 48 + 64 * EWK_THREADS
+EWK_FRAME = 2392                                        # 48 + 72 * EWK_THREADS + 40
 
 # block slot `k` (at r8) = the local at rbp + off
 ewk_copy(a, off, k) = {
@@ -1337,7 +1339,7 @@ elementwise_kernel(cg) = {
     x_mov_imm(a, RBX, 1)                                # rbx = threads
     x_alu_imm(a, "cmp", R9, EWK_MIN_WORK)
     x_jcc(a, "l", "rt_ewk_one_thread")
-    x_mov_imm(a, RBX, EWK_THREADS)
+    x_mov_rm(a, RBX, rip("threads"))
     x_label(a, "rt_ewk_one_thread")
     x_mov_rr(a, RAX, R9)                                # rsi = slice = ceil(n / threads), a multiple of 4
     x_alu(a, "add", RAX, RBX)
@@ -1495,11 +1497,11 @@ MMK_COLS = -96
 MMK_R4 = -104
 MMK_CW = -112
 MMK_T = -120
-MMK_THREADS = 8
+MMK_THREADS = 32                                        # at most; "threads" says how many
 MMK_MIN_WORK = 2000000
 MMK_BLOCKS = 48                                         # rsp-relative: one 8-slot block per thread
-MMK_HANDLES = 560
-MMK_FRAME = 720
+MMK_HANDLES = 2096                                      # 48 + 64 * MMK_THREADS
+MMK_FRAME = 2448                                        # 48 + 72 * MMK_THREADS + 96
 PART_A = -56                                            # rt_mmk_part's locals (rbp-relative)
 PART_B = -64
 PART_C = -72
@@ -1509,7 +1511,12 @@ PART_CW = -96
 PART_I = -104
 PART_I1 = -112
 PART_J = -120
-PART_XMM = -224
+PART_JB = -128                                          # cache blocking (Phase 9f)
+PART_JE = -136
+PART_KL = -144
+PART_XMM = -256
+MMK_KC = 128                                            # t slice
+MMK_NC = 256                                            # column panel
 
 # the local behind slot k of a parameter block: a, b, q, k, c, cw (rt_mmk) [, first row, end row]
 mmk_slot(k) = {
@@ -1583,6 +1590,25 @@ detect_cpu(cg) = {
     x_label(a, "cpu_done")
 }
 
+# threads = the logical processors Windows reports (GetSystemInfo: dwNumberOfProcessors at offset
+# 32; its low byte, 0 meaning 256 or more), at most MMK_THREADS (like CodeGen.count_threads)
+count_threads(cg) = {
+    a = cg.a
+    x_alu_imm(a, "sub", RSP, 64)
+    x_lea(a, RCX, mem(RSP, 16))
+    x_call_mem(a, rip("GetSystemInfo"))
+    x_movzx8_m(a, RAX, mem(RSP, 48))
+    x_alu_imm(a, "add", RSP, 64)
+    x_alu_imm(a, "cmp", RAX, MMK_THREADS)
+    x_jcc(a, "g", "threads_most")
+    x_test(a, RAX, RAX)
+    x_jcc(a, "ne", "threads_store")
+    x_label(a, "threads_most")
+    x_mov_imm(a, RAX, MMK_THREADS)
+    x_label(a, "threads_store")
+    x_mov_mr(a, rip("threads"), RAX)
+}
+
 matmul_kernel(cg) = {
     a = cg.a
     x_label(a, "rt_mmk")
@@ -1623,14 +1649,23 @@ matmul_kernel(cg) = {
     x_imul(a, RAX, RCX)
     x_alu_imm(a, "cmp", RAX, MMK_MIN_WORK)
     x_jcc(a, "l", "rt_mmk_split")
+    x_cqo(a)                                            # r10 = work / MMK_MIN_WORK: no thread gets less
+    x_mov_imm(a, RCX, MMK_MIN_WORK)
+    x_idiv(a, RCX)
+    x_mov_rr(a, R10, RAX)
     x_mov_rm(a, RAX, mem(RBP, MMK_R4))                  # rbx = number of row blocks
     x_mov_imm(a, RCX, 4)
     x_cqo(a)
     x_idiv(a, RCX)
     x_mov_rr(a, RBX, RAX)
-    x_alu_imm(a, "cmp", RBX, MMK_THREADS)
+    x_mov_rm(a, RCX, rip("threads"))
+    x_alu(a, "cmp", RBX, RCX)
+    x_jcc(a, "le", "rt_mmk_few")
+    x_mov_rr(a, RBX, RCX)
+    x_label(a, "rt_mmk_few")
+    x_alu(a, "cmp", RBX, R10)
     x_jcc(a, "le", "rt_mmk_split")
-    x_mov_imm(a, RBX, MMK_THREADS)
+    x_mov_rr(a, RBX, R10)
     x_label(a, "rt_mmk_split")
     x_alu_imm(a, "cmp", RBX, 1)
     x_jcc(a, "ge", "rt_mmk_split_ok")
@@ -1833,29 +1868,81 @@ mmk_blocks(a, kind, width) = {
     vector = kind != "sse"
     lane = 16
     if vector { lane = 32 }                             # bytes per register
-    x_label(a, p + "i")
-    x_mov_rm(a, RAX, mem(RBP, PART_I))
-    x_mov_rm(a, RDX, mem(RBP, PART_I1))
+    x_mov_imm(a, RAX, 0)
+    x_mov_mr(a, mem(RBP, PART_JB), RAX)
+    x_label(a, p + "jb")                                # column panel jb..je
+    x_mov_rm(a, RAX, mem(RBP, PART_JB))
+    x_mov_rm(a, RDX, mem(RBP, PART_CW))
     x_alu(a, "cmp", RAX, RDX)
     x_jcc(a, "ge", p + "done")
-    x_mov_imm(a, RAX, 0)
+    x_alu_imm(a, "add", RAX, MMK_NC)
+    x_alu(a, "cmp", RAX, RDX)
+    x_jcc(a, "le", p + "je")
+    x_mov_rr(a, RAX, RDX)
+    x_label(a, p + "je")
+    x_mov_mr(a, mem(RBP, PART_JE), RAX)
+    x_mov_imm(a, RBX, 0)
+    x_label(a, p + "kb")                                # t slice rbx..rbx+kl (once when k = 0)
+    x_mov_rm(a, RAX, mem(RBP, PART_K))
+    x_alu(a, "cmp", RBX, RAX)
+    x_jcc(a, "l", p + "kl")
+    x_test(a, RBX, RBX)
+    x_jcc(a, "ne", p + "next_jb")
+    x_label(a, p + "kl")
+    x_alu(a, "sub", RAX, RBX)
+    x_alu_imm(a, "cmp", RAX, MMK_KC)
+    x_jcc(a, "le", p + "kl_ok")
+    x_mov_imm(a, RAX, MMK_KC)
+    x_label(a, p + "kl_ok")
+    x_mov_mr(a, mem(RBP, PART_KL), RAX)
+    x_mov_rm(a, R14, mem(RBP, PART_I))
+    x_label(a, p + "i")
+    x_mov_rm(a, RDX, mem(RBP, PART_I1))
+    x_alu(a, "cmp", R14, RDX)
+    x_jcc(a, "ge", p + "next_kb")
+    x_mov_rm(a, RAX, mem(RBP, PART_JB))
     x_mov_mr(a, mem(RBP, PART_J), RAX)
     x_label(a, p + "j")
     x_mov_rm(a, RAX, mem(RBP, PART_J))
-    x_mov_rm(a, RDX, mem(RBP, PART_CW))
+    x_mov_rm(a, RDX, mem(RBP, PART_JE))
     x_alu(a, "cmp", RAX, RDX)
     x_jcc(a, "ge", p + "next_i")
-    x_mov_rm(a, RSI, mem(RBP, PART_I))
+    x_mov_rr(a, RSI, R14)
     x_imul(a, RSI, R12)
     x_mov_rm(a, RAX, mem(RBP, PART_A))
-    x_alu(a, "add", RSI, RAX)                           # rsi = &a[i, 0]
-    x_mov_rm(a, RDX, mem(RBP, PART_J))
+    x_alu(a, "add", RSI, RAX)
+    x_lea(a, RSI, mem_x(RSI, 0, RBX, 8))                # rsi = &a[i, t0]
+    x_mov_rr(a, RDI, RBX)
+    x_imul(a, RDI, R11)
     x_mov_rm(a, RAX, mem(RBP, PART_B))
-    x_lea(a, RDI, mem_x(RAX, 0, RDX, 8))                # rdi = &b[0, j]
-    for acc in 0..8 {                                   # every sum starts at 0.0
+    x_alu(a, "add", RDI, RAX)
+    x_mov_rm(a, RAX, mem(RBP, PART_J))
+    x_lea(a, RDI, mem_x(RDI, 0, RAX, 8))                # rdi = &b[t0, j]
+    x_test(a, RBX, RBX)
+    x_jcc(a, "ne", p + "reload")
+    for acc in 0..8 {                                   # first slice: every sum starts at 0.0
         if vector { z = x_vop(a, "vxorpd", acc, acc, acc) } else { z = x_pd(a, "xorpd", acc, acc) }
     }
-    x_mov_rm(a, RCX, mem(RBP, PART_K))
+    x_jmp(a, p + "go")
+    x_label(a, p + "reload")                            # later slices: the partial sums so far
+    x_mov_rr(a, RDX, R14)
+    x_imul(a, RDX, R11)
+    x_mov_rm(a, RAX, mem(RBP, PART_C))
+    x_alu(a, "add", RDX, RAX)
+    x_mov_rm(a, RAX, mem(RBP, PART_J))
+    x_lea(a, RDX, mem_x(RDX, 0, RAX, 8))                # rdx = &q[i, j]
+    for row in 0..4 {
+        for half in 0..2 {
+            if vector {
+                z = x_vload(a, 2 * row + half, mem(RDX, lane * half))
+            } else {
+                x_movupd_load(a, 2 * row + half, mem(RDX, lane * half))
+            }
+        }
+        x_alu(a, "add", RDX, R11)
+    }
+    x_label(a, p + "go")
+    x_mov_rm(a, RCX, mem(RBP, PART_KL))
     x_test(a, RCX, RCX)
     x_jcc(a, "e", p + "store")
     x_label(a, p + "t")
@@ -1893,7 +1980,7 @@ mmk_blocks(a, kind, width) = {
     x_alu_imm(a, "sub", RCX, 1)
     x_jcc(a, "ne", p + "t")
     x_label(a, p + "store")
-    x_mov_rm(a, RDX, mem(RBP, PART_I))
+    x_mov_rr(a, RDX, R14)
     x_imul(a, RDX, R11)
     x_mov_rm(a, RAX, mem(RBP, PART_C))
     x_alu(a, "add", RDX, RAX)
@@ -1914,10 +2001,15 @@ mmk_blocks(a, kind, width) = {
     x_mov_mr(a, mem(RBP, PART_J), RAX)
     x_jmp(a, p + "j")
     x_label(a, p + "next_i")
-    x_mov_rm(a, RAX, mem(RBP, PART_I))
-    x_alu_imm(a, "add", RAX, 4)
-    x_mov_mr(a, mem(RBP, PART_I), RAX)
+    x_alu_imm(a, "add", R14, 4)
     x_jmp(a, p + "i")
+    x_label(a, p + "next_kb")
+    x_alu_imm(a, "add", RBX, MMK_KC)
+    x_jmp(a, p + "kb")
+    x_label(a, p + "next_jb")
+    x_mov_rm(a, RAX, mem(RBP, PART_JE))
+    x_mov_mr(a, mem(RBP, PART_JB), RAX)
+    x_jmp(a, p + "jb")
     x_label(a, p + "done")
 }
 

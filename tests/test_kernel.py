@@ -97,6 +97,11 @@ class TestKernel(unittest.TestCase):
         threads (r*k*c >= 2,000,000), on the native paths only."""
         self.check([(37, 41, 43), (64, 64, 64), (131, 129, 133), (128, 128, 128)], 3, interpret=False)
 
+    def test_cache_blocks_exe_only(self):
+        """Several t slices (MMK_KC = 256) and column panels (MMK_NC = 128), with leftover rows and
+        columns, also split over threads: still every element summed in t order from 0.0."""
+        self.check([(37, 300, 141), (9, 600, 270), (64, 520, 140), (5, 256, 128), (6, 257, 129)], 6, interpret=False)
+
 
 def elementwise_program(seed: int) -> str:
     """Every operator with arrays on both sides, an array and a number in both orders, and minus, on

@@ -258,9 +258,9 @@ bit-identical. `-Ofast` allows fused multiply-add (not bit-exact).
 
 | One `a @ b` | Aql (exact) | Aql `-Ofast` | NumPy |
 |---|---|---|---|
-| 200×200 | 0.45 ms | 0.39 ms | 0.36 ms |
-| 500×500 | 2.88 ms | 2.39 ms | 1.45 ms |
-| 1000×1000 | 16.3 ms | 13.0 ms | 7.2 ms |
+| 200×200 | 0.31 ms | **0.27 ms** | 0.28 ms |
+| 500×500 | 2.4 ms | 2.1 ms | 1.4 ms |
+| 1000×1000 | 9.5 ms | 7.6 ms | 7.3 ms |
 
 | Whole program: train on 1,300 digits, test on 497 | Aql `.exe` | Python + NumPy |
 |---|---|---|
@@ -273,7 +273,10 @@ bit-identical. `-Ofast` allows fused multiply-add (not bit-exact).
 | `a * 2.0` | **1.1 ms** | 1.8 ms |
 | `a * b + a - b` | **3.9 ms** (one fused loop) | 6.2 ms (three passes) |
 
-Honestly: NumPy's BLAS is about 2–2.5× faster on large matrix products. Element-wise operations are
+Honestly: on large matrix products NumPy's BLAS is still ahead in exact mode (about 1.3× at
+1000×1000) and `-Ofast` is about even with it. The products use cache blocking and as many threads as
+the machine has, and one exact thread already runs at the core's limit for separate multiply and add,
+which is what bit-identical results require (BLAS uses fused multiply-add). Element-wise operations are
 faster in Aql: a single one runs a native kernel (AVX, and 8 threads for big arrays), and a chain
 compiles to one loop with one result array. Both give exactly the interpreter's bits. Aql also wins
 whole programs of small and medium size, because it has no interpreter to start or library to import

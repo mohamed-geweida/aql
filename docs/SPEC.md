@@ -353,7 +353,9 @@ commits 16 MB chunks; the interpreter has the same 512-million-cell limit.
   and add (no FMA), and threads split rows. `-Ofast` (opt-in) allows FMA and reordering; its
   results are compared with a tolerance.
 - **CPU and OS.** AVX is used when CPUID/XGETBV report it; otherwise SSE2, with identical results.
-  kernel32 imports add `CreateThread` and `WaitForSingleObject` (still no other DLL, no C runtime).
+  kernel32 imports add `CreateThread` and `WaitForSingleObject` (still no other DLL, no C runtime),
+  and `GetSystemInfo` (agreed 29 Nov): kernels use as many threads as there are logical processors
+  (at most 32).
 - **Runtime sizes.** A dimension may be unknown until run time: `matrix[?, 4]`, `vector[?]`. Where
   a needed size is unknown, the compile-time shape check becomes a runtime check.
 - **Built-in models.** Models are built into the language and runtime (training loops allocate

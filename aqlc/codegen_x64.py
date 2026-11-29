@@ -31,30 +31,34 @@ PATH_MAX = 512                      # file names (bytes, zero-terminated)
 IOBUF = 65536                       # file read/write chunk
 CHUNK = 2 * 1024 * 1024             # heap cells committed at a time (16 MB)
 DATA = {"stdout": 0, "heap_next": 8, "depth": 16, "buf_len": 24, "exit_code": 32, "written": 40,
-        "committed": 48, "got": 56, "cpu": 64, "buf": 72, "pathbuf": 72 + BUF_SIZE, "iobuf": 72 + BUF_SIZE + PATH_MAX}
-DATA_SIZE = 72 + BUF_SIZE + PATH_MAX + IOBUF
+        "committed": 48, "got": 56, "cpu": 64, "threads": 72, "buf": 80, "pathbuf": 80 + BUF_SIZE,
+        "iobuf": 80 + BUF_SIZE + PATH_MAX}
+DATA_SIZE = 80 + BUF_SIZE + PATH_MAX + IOBUF
 CPU_AVX, CPU_FMA = 1, 2                 # bits of the "cpu" variable, set at start-up (Phase 9a)
 EW_SSE = ("addsd", "subsd", "mulsd", "divsd")     # rt_ewk: op 0 + 1 - 2 * 3 / (Phase 9f)
 EW_VEX = ("vaddpd", "vsubpd", "vmulpd", "vdivpd")
 # rt_ewk's locals (below its 3 saved registers) and arrays (above 48 bytes of call space): one 8-slot
 # block and one handle per thread
 EWK_X, EWK_Y, EWK_Q, EWK_N, EWK_KIND = range(-32, -72, -8)
-EWK_THREADS = 8
+EWK_THREADS = 32                        # at most; "threads" (set at start-up) says how many
 EWK_MIN_WORK = 131_072                  # elements; fewer: one thread (starting threads costs more)
 EWK_BLOCKS = 48
 EWK_HANDLES = EWK_BLOCKS + 64 * EWK_THREADS
-EWK_FRAME = 664                         # 48 + 512 blocks + 64 handles + 40 locals (rsp 16-aligned)
+EWK_FRAME = 48 + 72 * EWK_THREADS + 40  # call space, blocks, handles, locals (rsp 16-aligned)
 # rt_mmk's local variables, below its 6 saved registers (rbp-relative), and its arrays (rsp-relative,
 # above the 48 bytes of outgoing-call space): one 8-slot parameter block and one handle per thread
 MMK_A, MMK_B, MMK_C, MMK_R, MMK_K, MMK_COLS, MMK_R4, MMK_CW, MMK_T = range(-56, -128, -8)
-MMK_THREADS = 8
+MMK_THREADS = 32                        # at most; "threads" (set at start-up) says how many
 MMK_MIN_WORK = 2_000_000                # r*k*c below this: one thread (starting threads costs more)
 MMK_BLOCKS = 48
 MMK_HANDLES = MMK_BLOCKS + 64 * MMK_THREADS
-MMK_FRAME = 720                         # 48 call space + 512 blocks + 64 handles + locals, 16-aligned
+MMK_FRAME = 48 + 72 * MMK_THREADS + 96  # call space, blocks, handles, locals (16-aligned)
 # rt_mmk_part's local variables (rbp-relative) and xmm6..xmm11 save area (6 x 16 bytes)
 PART_A, PART_B, PART_C, PART_K, PART_COLS, PART_CW, PART_I, PART_I1, PART_J = range(-56, -128, -8)
-PART_XMM = -224
+PART_JB, PART_JE, PART_KL = -128, -136, -144     # cache blocking (Phase 9f): column panel, t-slice length
+PART_XMM = -256
+MMK_KC = 128                            # t slice: a 4-row piece of a (4 x 128 x 8 bytes) stays in L1
+MMK_NC = 256                            # column panel: b's 128 x 256 piece (256 KB) stays in L2
 MESSAGES = {"msg_oom": b"runtime error: out of memory\n", "msg_overflow": b"runtime error: stack overflow\n"}
 ICMP = {"i<": "l", "i<=": "le", "i>": "g", "i>=": "ge", "i==": "e", "i!=": "ne"}
 FARITH = {"f+": "addsd", "f-": "subsd", "f*": "mulsd", "f/": "divsd"}
@@ -461,6 +465,7 @@ class CodeGen:
         a.mov_imm(RAX, HEAP_START)
         a.mov(rip("heap_next"), RAX)
         self.detect_cpu()
+        self.count_threads()
         a.call("fn:main")
         a.mov_imm(RCX, 0)
         a.call("rt_exit")
@@ -521,6 +526,24 @@ class CodeGen:
         a.call("rt_exit")
         self.matmul_kernel()
         self.elementwise_kernel()
+
+    def count_threads(self) -> None:
+        """threads = the logical processors Windows reports (GetSystemInfo: SYSTEM_INFO's
+        dwNumberOfProcessors at offset 32; its low byte, 0 meaning 256 or more), at most MMK_THREADS."""
+        a = self.a
+        a.alu_imm("sub", RSP, 64)
+        a.lea(RCX, Mem(RSP, 16))
+        a.call_mem(rip("GetSystemInfo"))
+        a.movzx8(RAX, Mem(RSP, 48))
+        a.alu_imm("add", RSP, 64)
+        a.alu_imm("cmp", RAX, MMK_THREADS)
+        a.jcc("g", "threads_most")
+        a.test(RAX, RAX)
+        a.jcc("ne", "threads_store")
+        a.label("threads_most")
+        a.mov_imm(RAX, MMK_THREADS)
+        a.label("threads_store")
+        a.mov(rip("threads"), RAX)
 
     def detect_cpu(self) -> None:
         """cpu = AVX (1) if the CPU has AVX and the OS saves ymm registers (CPUID.1:ECX bits 27, 28;
@@ -597,14 +620,23 @@ class CodeGen:
         a.imul(RAX, RCX)
         a.alu_imm("cmp", RAX, MMK_MIN_WORK)
         a.jcc("l", "rt_mmk_split")
+        a.cqo()                                           # r10 = work / MMK_MIN_WORK: no thread gets less
+        a.mov_imm(RCX, MMK_MIN_WORK)
+        a.idiv(RCX)
+        a.mov(R10, RAX)
         a.mov(RAX, loc(MMK_R4))                           # rbx = number of row blocks
         a.mov_imm(RCX, 4)
         a.cqo()
         a.idiv(RCX)
         a.mov(RBX, RAX)
-        a.alu_imm("cmp", RBX, MMK_THREADS)
+        a.mov(RCX, rip("threads"))
+        a.alu("cmp", RBX, RCX)
+        a.jcc("le", "rt_mmk_few")
+        a.mov(RBX, RCX)
+        a.label("rt_mmk_few")
+        a.alu("cmp", RBX, R10)
         a.jcc("le", "rt_mmk_split")
-        a.mov_imm(RBX, MMK_THREADS)
+        a.mov(RBX, R10)
         a.label("rt_mmk_split")
         a.alu_imm("cmp", RBX, 1)
         a.jcc("ge", "rt_mmk_split_ok")
@@ -825,7 +857,7 @@ class CodeGen:
         a.mov_imm(RBX, 1)                                 # rbx = threads
         a.alu_imm("cmp", R9, EWK_MIN_WORK)
         a.jcc("l", "rt_ewk_one_thread")
-        a.mov_imm(RBX, EWK_THREADS)
+        a.mov(RBX, rip("threads"))
         a.label("rt_ewk_one_thread")
         a.mov(RAX, R9)                                    # rsi = slice = ceil(n / threads), a multiple of 4
         a.alu("add", RAX, RBX)
@@ -972,37 +1004,90 @@ class CodeGen:
 
     def mmk_blocks(self, kind: str, width: int) -> None:
         """Rows PART_I..PART_I1 in blocks of 4 rows x `width` columns: 8 accumulator registers
-        (2 per row), one pass over t. Uses rt_mmk_part's frame."""
+        (2 per row). Cache blocking (Phase 9f): columns in panels of MMK_NC and t in slices of MMK_KC,
+        so the part of b in use (MMK_KC x MMK_NC) stays in the core's L2 cache. The first slice starts
+        every sum at 0.0, later slices reload the partial sums from q and go on adding in t order: the
+        same additions as one pass, so the same bits. Uses rt_mmk_part's frame; rbx = first t of the
+        slice, r14 = i."""
         a = self.a
         loc = lambda off: Mem(RBP, off)                   # noqa: E731
         p = f"rt_mmk_{kind}_"
         vector = kind != "sse"
         lane = 32 if vector else 16                       # bytes per register
-        a.label(p + "i")
-        a.mov(RAX, loc(PART_I))
-        a.mov(RDX, loc(PART_I1))
+        a.mov_imm(RAX, 0)
+        a.mov(loc(PART_JB), RAX)
+        a.label(p + "jb")                                 # column panel jb..je
+        a.mov(RAX, loc(PART_JB))
+        a.mov(RDX, loc(PART_CW))
         a.alu("cmp", RAX, RDX)
         a.jcc("ge", p + "done")
-        a.mov_imm(RAX, 0)
+        a.alu_imm("add", RAX, MMK_NC)
+        a.alu("cmp", RAX, RDX)
+        a.jcc("le", p + "je")
+        a.mov(RAX, RDX)
+        a.label(p + "je")
+        a.mov(loc(PART_JE), RAX)
+        a.mov_imm(RBX, 0)
+        a.label(p + "kb")                                 # t slice rbx..rbx+kl (once when k = 0)
+        a.mov(RAX, loc(PART_K))
+        a.alu("cmp", RBX, RAX)
+        a.jcc("l", p + "kl")
+        a.test(RBX, RBX)
+        a.jcc("ne", p + "next_jb")
+        a.label(p + "kl")
+        a.alu("sub", RAX, RBX)
+        a.alu_imm("cmp", RAX, MMK_KC)
+        a.jcc("le", p + "kl_ok")
+        a.mov_imm(RAX, MMK_KC)
+        a.label(p + "kl_ok")
+        a.mov(loc(PART_KL), RAX)
+        a.mov(R14, loc(PART_I))
+        a.label(p + "i")
+        a.mov(RDX, loc(PART_I1))
+        a.alu("cmp", R14, RDX)
+        a.jcc("ge", p + "next_kb")
+        a.mov(RAX, loc(PART_JB))
         a.mov(loc(PART_J), RAX)
         a.label(p + "j")
         a.mov(RAX, loc(PART_J))
-        a.mov(RDX, loc(PART_CW))
+        a.mov(RDX, loc(PART_JE))
         a.alu("cmp", RAX, RDX)
         a.jcc("ge", p + "next_i")
-        a.mov(RSI, loc(PART_I))
+        a.mov(RSI, R14)
         a.imul(RSI, R12)
         a.mov(RAX, loc(PART_A))
-        a.alu("add", RSI, RAX)                            # rsi = &a[i, 0]
-        a.mov(RDX, loc(PART_J))
+        a.alu("add", RSI, RAX)
+        a.lea(RSI, Mem(RSI, 0, RBX, 8))                   # rsi = &a[i, t0]
+        a.mov(RDI, RBX)
+        a.imul(RDI, R11)
         a.mov(RAX, loc(PART_B))
-        a.lea(RDI, Mem(RAX, 0, RDX, 8))                   # rdi = &b[0, j]
-        for acc in range(8):                              # every sum starts at 0.0
+        a.alu("add", RDI, RAX)
+        a.mov(RAX, loc(PART_J))
+        a.lea(RDI, Mem(RDI, 0, RAX, 8))                   # rdi = &b[t0, j]
+        a.test(RBX, RBX)
+        a.jcc("ne", p + "reload")
+        for acc in range(8):                              # first slice: every sum starts at 0.0
             if vector:
                 a.vop("vxorpd", acc, acc, acc)
             else:
                 a.pd("xorpd", acc, acc)
-        a.mov(RCX, loc(PART_K))
+        a.jmp(p + "go")
+        a.label(p + "reload")                             # later slices: the partial sums so far
+        a.mov(RDX, R14)
+        a.imul(RDX, R11)
+        a.mov(RAX, loc(PART_C))
+        a.alu("add", RDX, RAX)
+        a.mov(RAX, loc(PART_J))
+        a.lea(RDX, Mem(RDX, 0, RAX, 8))                   # rdx = &q[i, j]
+        for row in range(4):
+            for half in range(2):
+                if vector:
+                    a.vload(2 * row + half, Mem(RDX, lane * half))
+                else:
+                    a.movupd_load(2 * row + half, Mem(RDX, lane * half))
+            a.alu("add", RDX, R11)
+        a.label(p + "go")
+        a.mov(RCX, loc(PART_KL))
         a.test(RCX, RCX)
         a.jcc("e", p + "store")
         a.label(p + "t")
@@ -1037,7 +1122,7 @@ class CodeGen:
         a.alu_imm("sub", RCX, 1)
         a.jcc("ne", p + "t")
         a.label(p + "store")
-        a.mov(RDX, loc(PART_I))
+        a.mov(RDX, R14)
         a.imul(RDX, R11)
         a.mov(RAX, loc(PART_C))
         a.alu("add", RDX, RAX)
@@ -1055,10 +1140,15 @@ class CodeGen:
         a.mov(loc(PART_J), RAX)
         a.jmp(p + "j")
         a.label(p + "next_i")
-        a.mov(RAX, loc(PART_I))
-        a.alu_imm("add", RAX, 4)
-        a.mov(loc(PART_I), RAX)
+        a.alu_imm("add", R14, 4)
         a.jmp(p + "i")
+        a.label(p + "next_kb")
+        a.alu_imm("add", RBX, MMK_KC)
+        a.jmp(p + "kb")
+        a.label(p + "next_jb")
+        a.mov(RAX, loc(PART_JE))
+        a.mov(loc(PART_JB), RAX)
+        a.jmp(p + "jb")
         a.label(p + "done")
 
     def heap_routines(self) -> None:

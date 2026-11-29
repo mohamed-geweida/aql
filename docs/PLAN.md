@@ -323,5 +323,13 @@ Cut line if late: 9e (CNN) moves after 14 Dec.
       1000x1000 `a * b`: 2.8 ms -> 1.4 ms (NumPy 1.9 ms); `a * 2.0` 1.1 ms (NumPy 1.8 ms).
       `tests/test_kernel.py` (interpreter == AVX == one-at-a-time, nan/inf, threads). Fused chains stay
       scalar single-threaded loops (about as fast as three kernel calls, a third of the memory)
+- [x] Faster `@` (both compilers): cache blocking (columns in panels of 256, t in slices of 128 so b's
+      piece stays in L2; partial sums reloaded and continued in t order: same bits) and as many threads
+      as logical processors (`GetSystemInfo`, up to 32; at least 2M multiply-adds per thread, so 200x200
+      uses 4). 1000x1000 exact: 17 ms -> 9.5 ms, `-Ofast` 13.5 ms -> 7.6 ms, NumPy 7.3 ms; 200x200
+      exact 0.31 ms, `-Ofast` 0.27 ms, NumPy 0.28 ms. Measured: one exact thread runs at the core's limit for separate multiply
+      and add, so exact mode cannot pass BLAS's fused multiply-add on this CPU; `-Ofast` ties it.
+      Tried and dropped (no gain here): 4x12 FMA blocks, packing b, dynamic row scheduling.
+      Not done: a persistent thread pool (needs kernel32 event functions; Aql starts its threads per product)
 - [x] README (machine learning, performance against NumPy, tests), demo steps for models, networks and the
       CNN (`tools/demo.ps1`)
