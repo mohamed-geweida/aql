@@ -1,0 +1,57 @@
+\begin{titlepage}
+\centering
+\vspace*{1.5cm}
+{\fontsize{54}{60}\selectfont\bfseries\color{aqlblue}Aql}\\[2mm]
+{\Large\textit{(Arabic: \textbf{``aql''}, ``mind'')}}\\[1.2cm]
+{\LARGE\bfseries A self-hosting compiler for a small numeric\\and machine-learning language}\\[1cm]
+{\Large Complete documentation}\\[0.4cm]
+{\large How it was built, step by step -- and how to use it}\\[1.5cm]
+
+\begin{tikzpicture}[node distance=5mm]
+  \node[box] (a) {source\\\texttt{.aql}};
+  \node[box,right=of a] (b) {lexer\\parser};
+  \node[box,right=of b] (c) {semantic\\analysis};
+  \node[box,right=of c] (d) {TAC +\\optimizer};
+  \node[boxg,right=of d] (e) {x86-64\\+ PE};
+  \node[boxg,right=of e] (f) {\texttt{.exe}};
+  \foreach \x/\y in {a/b,b/c,c/d,d/e,e/f} \draw[arr] (\x) -- (\y);
+\end{tikzpicture}
+
+\vfill
+{\large University Compiler Design course project\\
+Mohamed Geweida\\[2mm]
+Project state described: 12 December 2026 (due 14 December 2026)}\\[4mm]
+{\small Every listing of compiler and program output in this document was produced by the real tools
+(\texttt{docs/latex/gen\_outputs.py}). Benchmark figures are copied from \texttt{report/benchmark.md}.}
+\end{titlepage}
+
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+\aql{} is a small programming language for numeric and machine-learning style computation:
+integers, floats, vectors, matrices with shapes checked at compile time, CSV data, seven classic
+learning models, and dense and convolutional neural networks. Its compiler was written by hand,
+phase by phase, following the course textbook: a DFA lexer, FIRST/FOLLOW sets, an LL(1) predictive
+parser with panic-mode error recovery, SLR(1) tables, a hash-table symbol table with scopes,
+three-address code with basic blocks, an optimizer, an interpreter, and a native back end with
+\emph{its own x86-64 assembler and its own PE linker}. No existing compiler, assembler, linker,
+parser generator or C runtime is used.
+
+The compiler was first written in Python (``stage~0''), then rewritten in \aql{} itself. The
+rewritten compiler compiles itself into a byte-for-byte identical \texttt{.exe}.
+
+This document has two parts. \textbf{Part I} tells the story of the project in the order it
+happened: what each phase set out to do, the algorithms used, the problems met and how they were
+solved. \textbf{Part II} is a user manual: how to install, write programs, run them, read
+error messages, and use every example and test file that ships with the project.
+
+\chapter*{How to read this document}
+\addcontentsline{toc}{chapter}{How to read this document}
+\begin{itemize}
+  \item \textbf{You want to use the language:} go straight to Part II (Chapters~\ref{ch:install}--\ref{ch:tools}).
+  \item \textbf{You want to know how a compiler is built:} read Part I in order; each chapter
+        matches a chapter of the course textbook.
+  \item \textbf{You want to run the tests:} Chapter~\ref{ch:tests}.
+\end{itemize}
+Typographic conventions: \code{typewriter} is code or file names; boxes with a grey background
+are \aql{} source; boxes with a green bar on the left are output printed by the real tools; dark
+boxes are commands to type in PowerShell.

@@ -1,0 +1,96 @@
+\chapter{The test suite: how to use it}\label{ch:tests}
+The project's rule is \textbf{small, tested steps}: no module is finished until it has unit tests. This chapter explains every test file, how to run the whole
+suite or one file, how the golden files work, and how to add your own test.
+
+\section{Running the tests}
+All tests use Python's standard \code{unittest}. From the project folder:
+\begin{ps}
+python -m unittest discover -s tests -v
+\end{ps}
+\warn{The \emph{complete} suite takes about 13 minutes (811 s in the last recorded run; the README says about 10). Most of that is \code{test\_selfhost.py}, \code{test\_networks.py} and \code{test\_kernel.py}, which compile and run many programs. Run single files while developing.}
+\textbf{One test file} (fast ones finish in under a second):
+\begin{ps}
+python -m unittest discover -s tests -p "test_lexer.py" -v
+python -m unittest discover -s tests -p "test_slr.py" -v
+\end{ps}
+Real output of the first command:
+\outfile{test_test_lexer.txt}
+Each line is one test method; \code{ok} means it passed. The final \code{OK} means the whole run passed, and any failure shows the expected and actual values and the line.
+
+\textbf{One test method:}
+\begin{ps}
+python -m unittest tests.test_lexer.TestLexer.test_numbers_and_dots -v
+\end{ps}
+(The \code{tests} folder is also importable this way because the test files add their own folder to the path.)
+
+\section{Which test checks what}
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}p{3.4cm}rp{9.3cm}@{}}\toprule
+File & Tests & What it checks\\\midrule
+\code{test\_lexer.py} & 12 & every token kind and operator, longest match (\code{0..10}, \code{m.T}, \code{v[::2]}), strings and escapes, comments, CRLF, error positions, the DFA being explicit data\\
+\code{test\_grammar.py} & 6 & 48 non-terminals and 0 conflicts, FIRST and FOLLOW of key symbols, a non-LL(1) grammar is rejected \emph{with the offending cell}, left-recursion removal gives the real rules\\
+\code{test\_ll1\_parser.py} & 8 & all examples parse, the textbook tree and trace rows, \emph{all} syntax errors reported, recovery continues and always terminates\\
+\code{test\_slr.py} & 6 & augmented grammar, closure and goto, no conflicts, trace of \code{a + b * c}, bad input rejected, conflicts reported\\
+\code{test\_ast.py} & 10 & associativity, precedence, pipes, slices, statements, records, parameter-name rule, printing\\
+\code{test\_symtab.py} & 5 & fixed hash function, chaining, \emph{not a dict}, scopes walk outward, printing\\
+\code{test\_semantic.py} & 13 & a table with one passing and one failing program per rule (error text compared); look-ahead widening, shapes, slices, recursion, mutual recursion, one copy per type, typo warning\\
+\code{test\_run.py} & 25 & TAC of the textbook example, folding, propagation, copy merging, dead branches, basic blocks, exact integer and float arithmetic, interpreter and golden outputs at both levels\\
+\code{test\_x64\_encoder.py} & 8 & byte-exact encodings of moves, immediates, arithmetic, flags, SSE, stack and jumps, RIP relocation, listing\\
+\code{test\_pe.py} & 1 & PE headers, sections, import table\\
+\code{test\_regalloc.py} & 4 & live intervals, loops, spilling, excluded names\\
+\code{test\_both\_modes.py} & 4 & \textbf{interpreter output equals \code{.exe} output} for every example and edge-case program; golden files\\
+\code{test\_cli.py} & 7 & every command-line flag on every example; exit codes; \code{run}, \code{build}\\
+\code{test\_imports.py} & 5 & import once, errors name the imported file, run-time error lines, bad imports\\
+\code{test\_data.py} & 8 & \code{?} types, \code{read\_csv} and its errors, run-time shape checks, math accuracy, data built-ins\\
+\code{test\_models.py} & 4 & Iris accuracies, interpreter agrees, option errors, runtime errors\\
+\code{test\_networks.py} & 6 & gradients against finite differences, Aql equals the reference to $10^{-9}$, XOR, Iris and digits\\
+\code{test\_kernel.py} & 6 & AVX, SSE2 and threads equal the interpreter on awkward shapes; \code{-Ofast} within tolerance\\
+\code{test\_fusion.py} & 1 & fused element-wise chains equal separate operations, bit for bit\\
+\code{test\_selfhost.py} & 15 & Aql compiler equals the Python compiler at every phase, on every program and on its own source; bootstrap\\
+\bottomrule\end{tabular}
+\caption{The 20 test files, 154 test methods in total.}
+\end{table}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small,node distance=8mm]
+  \node[box] (u) {unit tests\\per module};
+  \node[box,right=of u] (g) {golden outputs\\\texttt{tests/golden}};
+  \node[box,right=of g] (b) {both modes:\\interpreter $=$ \texttt{.exe}};
+  \node[boxg,right=of b] (s) {Aql compiler $=$\\Python compiler};
+  \node[boxg,right=of s] (bo) {bootstrap:\\stage 2 $=$ stage 1};
+  \foreach \x/\y in {u/g,g/b,b/s,s/bo} \draw[arr] (\x)--(\y);
+  \node[font=\scriptsize,below=3mm of b] {each layer trusts the one before it};
+\end{tikzpicture}
+\caption{The layers of testing, from small to large.}
+\end{figure}
+
+\section{Golden files}
+\code{tests/golden/NAME.out} is the expected output of \code{examples/NAME.aql}. The tests run the program (interpreter, and the \code{.exe}) and compare byte for byte.
+To see what a test compares, just look at the file; for example \code{tests/golden/hello.out}:
+\outfile{exe_hello.txt}
+Golden files exist for all nine examples: \code{classify cnn fact hello iris linreg network phases vectors}.
+
+\textbf{If you change the compiler on purpose} (for example how something prints) the golden file must change too. Regenerate one by running the program and redirecting its output
+with \code{cmd /c "python aql.py run examples\textbackslash hello.aql > tests\textbackslash golden\textbackslash hello.out"}. Use \code{cmd /c}: PowerShell's own \code{>} would write a different encoding (it produced 35 bytes instead of 30 for \code{hello.out} when tried). Then \emph{read the diff in git} before accepting it: a golden file is only worth something if a human checked it.
+
+\section{The test programs}
+\code{tests/programs/} contains \code{lists.aql}, \code{records.aql}, \code{io.aql}, \code{fusion.aql}. They are not examples but \emph{test inputs}: the test suite runs them through the interpreter and the \code{.exe},
+and through the Python and Aql compilers, and requires identical results (see Chapter~\ref{ch:examples} for their output). Also, the edge cases for integers, floats, bools, loops, and functions are small program strings inside \code{test\_both\_modes.py}.
+
+\section{Adding your own test}
+\begin{enumerate}
+  \item \textbf{A new example with golden output:} put \code{myprog.aql} in \code{examples/}, run it once, check the output by hand, save it as \code{tests/golden/myprog.out}.
+        The tests that loop over \code{examples/} pick it up (\code{test\_run}, \code{test\_both\_modes}, \code{test\_cli}).
+  \item \textbf{A new error rule:} add one passing and one failing line to the rule table in \code{tests/test\_semantic.py}, with the expected message text.
+  \item \textbf{A new unit test:} add a method starting with \code{test\_} to a class that extends \code{unittest.TestCase}. Example shape:
+\end{enumerate}
+\begin{lstlisting}[language=Python,breaklines=true,basicstyle=\ttfamily\small,backgroundcolor=\color{aqlgrey},frame=single,rulecolor=\color{aqlblue!40}]
+class TestMine(unittest.TestCase):
+    def test_pipeline_runs(self):
+        out, code = execute("print(1 + 2)")   # helper in tests/test_run.py: (output, exit code)
+        self.assertEqual((out, code), ("3\n", 0))
+\end{lstlisting}
+
+\section{What a failure looks like}
+If you break something, \code{unittest} names the test, shows the expected and the actual value, and the last line says \code{FAILED (failures=N)} instead of \code{OK}.
+Fix the code, never the expected value, unless the design itself was deliberately changed and \code{docs/SPEC.md} was updated first (the project rule: never change a design decision silently).

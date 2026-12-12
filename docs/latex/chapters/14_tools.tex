@@ -1,0 +1,75 @@
+\chapter{Command reference, tools and troubleshooting}\label{ch:tools}
+
+\section{Command-line reference}
+\textbf{Official compiler} (\code{build\textbackslash aqlc.exe}):
+\begin{plain}
+aqlc build [-O0|-O1|-Ofast] prog.aql   compile to build\prog.exe (the build folder must exist);
+                                       -Ofast: fused multiply-add in @ (faster, not bit-exact)
+aqlc --tokens  prog.aql            token list
+aqlc --tree    prog.aql            LL(1) parse tree and all syntax errors
+aqlc --ast     prog.aql            abstract syntax tree
+aqlc --symbols prog.aql            every scope's hash buckets, then warnings and errors
+aqlc --tac     [-O0|-O1] prog.aql  three-address code in basic blocks (-O1 default)
+aqlc --asm     [-O0|-O1] prog.aql  machine-code listing: address, bytes, instruction
+\end{plain}
+\textbf{Python compiler} (\code{python aql.py}): the same, plus
+\begin{plain}
+python aql.py run prog.aql [args]   interpret the program (arguments go to args())
+python aql.py --grammar             grammar + left-recursion removal and left-factoring steps
+python aql.py --first-follow        FIRST and FOLLOW sets
+python aql.py --ll1-table           predictive parsing table and conflict report
+python aql.py --trace prog.aql      parser steps: stack | input | action
+python aql.py --slr [prog.aql]      LR(0) item sets, SLR(1) ACTION/GOTO tables
+\end{plain}
+
+\section{Seeing every phase for one program}
+This is the sequence used in the demo, on the running example. Each output is shown in Part~I.
+\begin{ps}
+build\aqlc.exe --tokens  examples\phases.aql    # Chapter 2: the DFA lexer
+build\aqlc.exe --tree    examples\phases.aql    # Chapter 2: LL(1) parse tree
+build\aqlc.exe --ast     examples\phases.aql    # Chapter 3: abstract syntax tree
+build\aqlc.exe --symbols examples\phases.aql    # Chapter 3: hash-table symbol table
+build\aqlc.exe --tac -O0 examples\phases.aql    # Chapter 4: three-address code
+build\aqlc.exe --tac     examples\phases.aql    # Chapter 4: optimized
+build\aqlc.exe --asm     examples\phases.aql    # Chapter 5: machine code
+python aql.py --trace    examples\phases.aql    # Chapter 2: LL(1) steps
+\end{ps}
+
+\section{Tools}
+\begin{center}\small\begin{tabular}{@{}lp{9.5cm}@{}}\toprule
+\code{tools\textbackslash bootstrap.ps1} & builds the official compiler and verifies stage 2 $=$ stage 1\\
+\code{tools\textbackslash demo.ps1 [-NoPause] [-RunBenchmark]} & the guided demo, about 20 steps\\
+\code{tools/benchmark.py} & Aql against Python and NumPy (about a minute); results are in \code{report/benchmark.md}\\
+\code{tools/bench\_models\_numpy.py} & the NumPy side of the digits-training benchmark\\
+\code{tools/make\_report.py} & regenerates the technical report \code{report/report.md} from real compiler output\\
+\code{docs/latex/gen\_outputs.py} & regenerates every listing of this document\\
+\code{docs/latex/build.ps1} & builds this PDF\\
+\bottomrule\end{tabular}\end{center}
+
+\section{Rebuilding this document}
+\begin{ps}
+python docs\latex\gen_outputs.py          # re-run the real compiler, refresh docs\latex\generated\*.txt
+powershell -File docs\latex\build.ps1       # pdflatex x3 -> docs\latex\aql_documentation.pdf
+\end{ps}
+LaTeX is provided by MiKTeX (installed with \code{winget install MiKTeX.MiKTeX}); \code{pdflatex} must be found by \code{build.ps1}, which also looks in the MiKTeX default folder.
+
+\section{Troubleshooting}
+\begin{center}\small\begin{tabular}{@{}p{5.2cm}p{9cm}@{}}\toprule
+Symptom & Cause and fix\\\midrule
+\code{aqlc.exe} not found & Run \code{tools\textbackslash bootstrap.ps1} first.\\
+\code{build} folder error when compiling & Create it: \code{mkdir build}. The compiler does not create it.\\
+Rebuilding \code{aqlc.exe} fails while it is running & A running \code{.exe} cannot be overwritten on Windows. The bootstrap script runs stage 1 from a copy for exactly this reason.\\
+\code{cannot read file "data/iris.csv"} & Run from the project folder: file names are relative to the current folder.\\
+Output differs between \code{run} and the \code{.exe} & \textbf{A bug.} Report it with the program; it must never happen in default mode (\code{-Ofast} may differ slightly, by design).\\
+\code{runtime error line N: out of memory} & The heap is 4~GB and never freed. Reduce the data or loop allocations.\\
+Antivirus warns about a new \code{.exe} & Possible: the files are unsigned and hand-built (not observed in this project). Allow the \code{build} folder if you trust it.\\
+Everything is slow in \code{aql run} & The interpreter is a Python program. Use \code{build}; the interpreter is for checking.\\
+\bottomrule\end{tabular}\end{center}
+
+\section{Design rules to remember}
+\begin{itemize}
+  \item No existing compiler, assembler or linker as a back end; no parser or lexer generators.
+  \item Python standard library only. The generated \code{.exe} imports only \code{kernel32.dll}; there is no C runtime.
+  \item The interpreter and the native \code{.exe} print identical output.
+  \item Windows paths and CRLF line endings both work.
+\end{itemize}

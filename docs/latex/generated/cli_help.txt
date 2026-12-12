@@ -1,0 +1,25 @@
+usage: aql [-h] [--tokens] [--grammar] [--first-follow] [--ll1-table] [--tree]
+           [--trace] [--slr] [--ast] [--symbols] [--tac] [--asm]
+           [-O {0,1,fast}]
+           [[run] file.aql ...]
+
+The Aql compiler.
+
+positional arguments:
+  [run] file.aql
+
+options:
+  -h, --help      show this help message and exit
+  --tokens
+  --grammar
+  --first-follow
+  --ll1-table
+  --tree
+  --trace
+  --slr
+  --ast
+  --symbols
+  --tac
+  --asm
+  -O {0,1,fast}   -O0, -O1 (default), or -Ofast (-O1 + fused multiply-add
+                  kernels: not bit-exact)

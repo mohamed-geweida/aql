@@ -1,0 +1,9 @@
+docs/latex/samples/lexical.aql:1:7: error: unexpected character '$'
+x = 5 $ 3
+      ^
+docs/latex/samples/lexical.aql:2:5: error: unterminated string
+s = "abc
+    ^
+docs/latex/samples/lexical.aql:1:9: error: unexpected '3'
+x = 5 $ 3
+        ^

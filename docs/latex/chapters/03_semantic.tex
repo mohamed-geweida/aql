@@ -1,0 +1,118 @@
+\chapter{Phase 2 -- Semantic analysis}\label{ch:sem}
+A program can be grammatical and still wrong: \code{z = true + 1} follows the grammar but adds a
+boolean to a number. Semantic analysis finds such errors \emph{before} the program runs. In \aql{}
+it has an extra job that most small languages do not: checking the \textbf{shapes} of vectors and
+matrices.
+
+\section{From parse tree to AST}
+The parse tree contains helper nodes (\code{StmtList}, \code{AddRest}, \dots) that exist only to make
+the grammar LL(1). \code{aqlc/ast\_nodes.py} converts it into a compact \textbf{abstract syntax tree},
+with one dataclass per language construct, each remembering its line and column. The shape of the
+tree encodes precedence and associativity: \code{a - b - c} becomes \code{(a - b) - c}.
+\aqlfile{examples/phases.aql}
+\outfile{ast.txt}
+\code{--ast} prints this tree. A small rule is enforced here: in a definition such as \code{f(x) = \ldots}
+the parameters must be plain names (so \code{f(1) = 2} is rejected).
+
+\section{The symbol table}
+\textbf{Goal.} Remember, for every name, what it is (variable, function, parameter, built-in,
+model) and what type it has.
+
+\textbf{How.} The table is written by hand (\code{aqlc/symtab.py}) as a \textbf{hash table with
+separate chaining}; no Python \code{dict} is used for it. The hash function is a plain loop,
+$h \leftarrow (31\,h + \mathrm{code}(c)) \bmod 13$, so a name lands in the same bucket on every run,
+and each bucket holds a chain of symbols (Figure~\ref{fig:hash}).
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small]
+  \foreach \i in {0,...,5} { \node[draw,minimum width=1.4cm,minimum height=6mm,fill=aqlgrey] (b\i) at (0,-\i*0.9) {\i}; }
+  \node[left=1mm of b0,font=\scriptsize] {buckets};
+  \node[box,right=12mm of b1,minimum height=6mm] (rate) {\texttt{rate}: float};
+  \node[box,right=12mm of b2,minimum height=6mm] (pos) {\texttt{position}: float};
+  \node[box,right=12mm of b3,minimum height=6mm] (ini) {\texttt{initial}: float};
+  \draw[arr] (b1) -- (rate); \draw[arr] (b2) -- (pos); \draw[arr] (b3) -- (ini);
+  \node[font=\scriptsize,align=left,right=14mm of pos] {global scope of\\\texttt{phases.aql}:\\3 symbols, 3 of 13 buckets used.\\Collisions would form a chain\\(\texttt{->}) inside one bucket.};
+\end{tikzpicture}
+\caption{The global scope of the running example (buckets 6--12 omitted). Real output below.}\label{fig:hash}
+\end{figure}
+
+\textbf{Scopes.} Scopes are nested: \emph{built-ins} $\rightarrow$ \emph{global} $\rightarrow$ one scope
+per function. Blocks (\code{if}, \code{while}, \code{for}) do \emph{not} create scopes. Lookup walks outward through the parents.
+Figure~\ref{fig:scopes} shows the chain for \code{fact.aql}.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small,node distance=9mm]
+  \node[box] (bi) {builtins\\37 symbols: \texttt{print}, \texttt{sum}, \texttt{read\_csv}\dots};
+  \node[box,right=of bi] (gl) {global\\\texttt{i}, \texttt{fact}, \texttt{total}};
+  \node[box,right=of gl] (fn) {\texttt{fact(int)}\\parameter \texttt{n}};
+  \draw[arr] (fn) -- node[lbl]{parent} (gl); \draw[arr] (gl) -- node[lbl]{parent} (bi);
+\end{tikzpicture}
+\caption{Scope chain for \texttt{examples/fact.aql}. A lookup in \texttt{fact(int)} that fails moves to \texttt{global}, then to \texttt{builtins}.}\label{fig:scopes}
+\end{figure}
+
+\aqlfile{examples/fact.aql}
+Output of \code{--symbols} (the 37 built-ins are printed first; only the interesting scopes are shown):
+\outfile{fact_symbols.txt}
+Notice the function's own scope is named \code{fact(int) -> int}: it is a \emph{specialized copy}
+(next sections).
+
+\section{Types and the look-ahead rule}
+\aql{} has no type annotations. Types are \textbf{inferred}: \code{int} (64-bit, wraps on
+overflow), \code{float} (64-bit double), \code{bool}, \code{vector[n]}, \code{matrix[r,c]},
+\code{model}, and since Phase~8 \code{str}, \code{list[T]} and records. A variable keeps one type
+for life, with one exception, the \textbf{look-ahead rule}: the analyzer collects \emph{all}
+assignments to a variable first, and if any is a float, the variable is a float everywhere.
+So \code{total = 0} followed later by \code{total = total + 1.5} stores \code{0.0}
+(visible in the TAC: \code{total = 0.0}). Number $\leftrightarrow$ vector, or a size change, is an error.
+
+Other rules decided in Phase 2 (all in \code{docs/SPEC.md}):
+\begin{itemize}
+  \item \code{/} always gives a float (\code{7 / 2} is \code{3.5}); \code{//} is integer division rounding toward
+        $-\infty$; \code{\%} follows Python's sign rule (\code{-7 \% 3} is \code{2}).
+  \item Conditions must be \code{bool}; bools are not numbers; \code{and}/\code{or} short-circuit.
+  \item Use before \emph{definite assignment} (assigned in only one \code{if} branch) is an error.
+  \item A function may read globals but never assign them; assigning inside a function creates a local.
+  \item A typo warning: a new name at edit distance 1 from an existing name prints
+        \code{'totl' is a new variable; did you mean 'total'?}
+\end{itemize}
+
+\section{Shape checking}
+Every vector/matrix operation is checked \emph{at compile time}. The rules:
+\begin{center}\small
+\begin{tabular}{@{}ll@{}}\toprule
+Expression & Result\\\midrule
+\code{matrix[r,k] @ matrix[k,c]} & \code{matrix[r,c]}\\
+\code{matrix[r,k] @ vector[k]} & \code{vector[r]}\\
+\code{vector[k] @ matrix[k,c]} & \code{vector[c]}\\
+\code{vector[k] @ vector[k]} & \code{float} (dot product)\\
+\code{a + b}, \code{a * b}, \dots (element-wise) & equal shapes required\\
+scalar with anything & broadcast\\
+\code{m.T} & \code{matrix[c,r]}\\
+\code{sum}, \code{mean}, \code{std} & vector $\to$ scalar; matrix $\to$ \code{vector[c]} (per column)\\
+\code{v[1:4]}, \code{v[::2]} & lengths computed from literal bounds\\
+\bottomrule\end{tabular}\end{center}
+Constant indexes are checked at compile time; variable indexes at run time.
+
+\section{Per-call specialization}
+Because functions have no type annotations, \code{double(v) = v * 2} must work on a \code{vector[3]}
+and a \code{matrix[2,2]}. The solution is \textbf{specialization} (monomorphization): each distinct
+tuple of argument types gets its own type-checked copy (at most 50 per function). Errors found in a
+copy are reported at the \emph{call site}, with the line inside the function, chained for nested calls. With this program (\code{docs/latex/samples/callsite.aql}):
+\aqlfile{docs/latex/samples/callsite.aql}
+the error is found inside the copy \code{product(matrix[1,2], vector[3])} but reported at the call on line 4, naming line 1 of the function:
+\outfile{err_call_site.txt}
+Recursion is allowed; the return type is inferred from the non-recursive \code{return}s. A bug in this area
+was found while writing the self-hosted compiler (Chapter~\ref{ch:self}): with long mutual recursion
+the code generator could use a stale provisional copy of a function. It was fixed in the Python
+compiler, and tests guard it (\code{test\_no\_stale\_function\_copies}, \code{test\_no\_value\_recursion\_leaves\_no\_stale\_copies}).
+
+\section{Semantic errors}
+Semantic analysis runs only if lexing and parsing found no errors. Every message has the format
+\code{file:line:col: error: message}, then the source line and a caret:
+\aqlfile{examples/errors/types.aql}
+\outfile{err_types.txt}
+
+\section{Phase 2 result}
+Acceptance (met): all valid examples pass checking, and each of \code{examples/errors/*.aql} gives its
+expected message. The test suite has one passing and one failing program per rule
+(\code{tests/test\_semantic.py}, 13 test methods, one of them a table of dozens of rules).

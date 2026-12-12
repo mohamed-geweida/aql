@@ -1,0 +1,2 @@
+wrote build\rt_index.exe
+runtime error line 3: index 5 is out of range for size 3

@@ -1,0 +1,41 @@
+                                                       Stack | Input                                    | Action
+                                                   $ Program | id = num id = num id = ...               | output Program -> StmtList
+                                                  $ StmtList | id = num id = num id = ...               | output StmtList -> Stmt StmtList
+                                             $ StmtList Stmt | id = num id = num id = ...               | output Stmt -> IdStmt
+                                           $ StmtList IdStmt | id = num id = num id = ...               | output IdStmt -> id IdRest
+                                        $ StmtList IdRest id | id = num id = num id = ...               | match id
+                                           $ StmtList IdRest | = num id = num id = id ...               | output IdRest -> = Expr
+                                           $ StmtList Expr = | = num id = num id = id ...               | match =
+                                             $ StmtList Expr | num id = num id = id + ...               | output Expr -> Or PipeRest
+                                      $ StmtList PipeRest Or | num id = num id = id + ...               | output Or -> And OrRest
+                              $ StmtList PipeRest OrRest And | num id = num id = id + ...               | output And -> Not AndRest
+                      $ StmtList PipeRest OrRest AndRest Not | num id = num id = id + ...               | output Not -> Cmp
+                      $ StmtList PipeRest OrRest AndRest Cmp | num id = num id = id + ...               | output Cmp -> Add CmpRest
+              $ StmtList PipeRest OrRest AndRest CmpRest Add | num id = num id = id + ...               | output Add -> Mul AddRest
+      $ StmtList PipeRest OrRest AndRest CmpRest AddRest Mul | num id = num id = id + ...               | output Mul -> Unary MulRest
+mtList PipeRest OrRest AndRest CmpRest AddRest MulRest Unary | num id = num id = id + ...               | output Unary -> Postfix
+List PipeRest OrRest AndRest CmpRest AddRest MulRest Postfix | num id = num id = id + ...               | output Postfix -> Primary PostRest
+Rest OrRest AndRest CmpRest AddRest MulRest PostRest Primary | num id = num id = id + ...               | output Primary -> num
+PipeRest OrRest AndRest CmpRest AddRest MulRest PostRest num | num id = num id = id + ...               | match num
+ist PipeRest OrRest AndRest CmpRest AddRest MulRest PostRest | id = num id = id + id ...                | output PostRest -> ε
+  $ StmtList PipeRest OrRest AndRest CmpRest AddRest MulRest | id = num id = id + id ...                | output MulRest -> ε
+          $ StmtList PipeRest OrRest AndRest CmpRest AddRest | id = num id = id + id ...                | output AddRest -> ε
+                  $ StmtList PipeRest OrRest AndRest CmpRest | id = num id = id + id ...                | output CmpRest -> ε
+                          $ StmtList PipeRest OrRest AndRest | id = num id = id + id ...                | output AndRest -> ε
+                                  $ StmtList PipeRest OrRest | id = num id = id + id ...                | output OrRest -> ε
+                                         $ StmtList PipeRest | id = num id = id + id ...                | output PipeRest -> ε
+                                                  $ StmtList | id = num id = id + id ...                | output StmtList -> Stmt StmtList
+                                             $ StmtList Stmt | id = num id = id + id ...                | output Stmt -> IdStmt
+                                           $ StmtList IdStmt | id = num id = id + id ...                | output IdStmt -> id IdRest
+                                        $ StmtList IdRest id | id = num id = id + id ...                | match id
+                                           $ StmtList IdRest | = num id = id + id * ...                 | output IdRest -> = Expr
+                                           $ StmtList Expr = | = num id = id + id * ...                 | match =
+                                             $ StmtList Expr | num id = id + id * num ...               | output Expr -> Or PipeRest
+                                      $ StmtList PipeRest Or | num id = id + id * num ...               | output Or -> And OrRest
+                              $ StmtList PipeRest OrRest And | num id = id + id * num ...               | output And -> Not AndRest
+                      $ StmtList PipeRest OrRest AndRest Not | num id = id + id * num ...               | output Not -> Cmp
+                      $ StmtList PipeRest OrRest AndRest Cmp | num id = id + id * num ...               | output Cmp -> Add CmpRest
+              $ StmtList PipeRest OrRest AndRest CmpRest Add | num id = id + id * num ...               | output Add -> Mul AddRest
+      $ StmtList PipeRest OrRest AndRest CmpRest AddRest Mul | num id = id + id * num ...               | output Mul -> Unary MulRest
+mtList PipeRest OrRest AndRest CmpRest AddRest MulRest Unary | num id = id + id * num ...               | output Unary -> Postfix
+... (83 more lines)

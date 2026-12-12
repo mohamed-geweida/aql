@@ -1,0 +1,41 @@
+function main
+  B1:
+    param 1
+    param 3
+    t1 = call __new, 2
+    t3 = t1 + 2
+    store(t3, 1.0)
+    t5 = t1 + 3
+    store(t5, 2.0)
+    t7 = t1 + 4
+    store(t7, 3.0)
+    w = t1
+    param 2
+    param 3
+    t8 = call __new, 2
+    param 1
+    param 3
+    t9 = call __new, 2
+    t11 = t9 + 2
+    store(t11, 1.0)
+    t13 = t9 + 3
+    store(t13, 2.0)
+    t15 = t9 + 4
+    store(t15, 3.0)
+    param t8
+    param 0
+    param 1
+    param 1
+    param 0
+    param 1
+    param 3
+    param t9
+    call __scatter, 8
+    param 1
+    param 3
+    t16 = call __new, 2
+    t18 = t16 + 2
+    store(t18, 4.0)
+    t20 = t16 + 3
+    store(t20, 5.0)
+... (151 more lines)

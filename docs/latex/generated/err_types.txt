@@ -1,0 +1,6 @@
+examples/errors/types.aql:3:4: error: 'if' condition must be bool, found int
+if x { print(x) }
+   ^
+examples/errors/types.aql:4:10: error: bool is not a number
+z = true + 1
+         ^

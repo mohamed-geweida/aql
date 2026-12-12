@@ -1,0 +1,56 @@
+\chapter{Understanding the compiler's messages}\label{ch:errors}
+Aql reports four kinds of problems. All use one format, defined in \code{aqlc/errors.py}:
+\begin{plain}
+file:line:col: error: message
+<the source line>
+<spaces>^
+\end{plain}
+The caret points at the column of the first character of the problem. Several errors in one file are all reported; the compiler then
+exits with code 1 without producing an \code{.exe}. (The Python compiler also prints a final count line such as \code{1 error(s)}; \code{aqlc.exe} does not.)
+
+\section{Lexical errors}
+Found by the lexer: an unexpected character or an unterminated string. The lexer continues, so all of them appear.
+\aqlfile{docs/latex/samples/lexical.aql}
+\outfile{sample_lexical.txt}
+(The third message is a consequence: after the bad character the parser sees \code{5 3}.)
+
+\section{Syntax errors}
+Found by the LL(1) parser with panic-mode recovery (Chapter~\ref{ch:front}).
+\aqlfile{examples/errors/many_syntax.aql}
+\outfile{err_many_syntax.txt}
+\code{aqlc --tree file.aql} prints the same errors after the partial parse tree.
+
+\section{Semantic errors}
+Found by type and shape analysis (Chapter~\ref{ch:sem}). Examples: wrong condition type, bool in arithmetic, shape mismatch, use before assignment.
+\aqlfile{examples/errors/shape_mismatch.aql}
+\outfile{err_shape_mismatch.txt}
+\aqlfile{examples/errors/types.aql}
+\outfile{err_types.txt}
+\aqlfile{docs/latex/samples/defassign.aql}
+\outfile{sample_defassign.txt}
+Note that \code{fact} is used before its definition and that is \emph{fine} (functions are collected first); only \code{y}, assigned in just one branch, is flagged.
+
+\section{Warnings}
+A warning does not stop compilation and does not change the exit code. The typo warning fires for a new name of at least four characters at edit distance 1 from a name already in scope:
+\aqlfile{docs/latex/samples/typo.aql}
+\outfile{sample_typo.txt}
+Names written in ALL\_CAPS (constants) never trigger it.
+
+\section{Run-time errors}
+Shown when the \emph{program} runs (interpreter or \code{.exe}): the message goes to standard output, buffered output is flushed, and the exit code is 1.
+\aqlfile{docs/latex/samples/rt_index.aql}
+\outfile{sample_rt_index.txt}
+\aqlfile{docs/latex/samples/rt_div.aql}
+\outfile{sample_rt_div.txt}
+Other run-time errors: out of memory, stack overflow (more than 100\,000 nested calls), a bad label in \code{train}, a missing file, \code{pop} on an empty list, and shapes that differ when sizes were \code{?}.
+Both back ends produce the same message and line.
+
+\section{Quick reference}
+\begin{center}\small\begin{tabular}{@{}p{2.2cm}p{5cm}p{5cm}@{}}\toprule
+Kind & Found by & Stops before running?\\\midrule
+lexical & DFA lexer & yes\\
+syntax & LL(1) parser (panic mode) & yes\\
+semantic & type and shape analysis & yes\\
+warning & semantic analysis & no\\
+runtime & the running program & exit code 1\\
+\bottomrule\end{tabular}\end{center}

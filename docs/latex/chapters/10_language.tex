@@ -1,0 +1,141 @@
+\chapter{The Aql language: a tutorial}\label{ch:lang}
+This chapter teaches the whole language by example. The complete rules are in \code{docs/SPEC.md}.
+Every snippet below is valid \aql{}. There are \textbf{no semicolons}; newlines are not significant; comments start with \code{\#}.
+
+\section{Values and variables}
+\begin{aqlsrc}
+age = 25                      # int (64-bit, wraps on overflow)
+price = 9.5                   # float (64-bit double)
+ok = age > 18 and price < 10  # bool
+w = [1, 2, 3]                 # vector[3], elements are floats
+m = [[1, 2, 3], [4, 5, 6]]    # matrix[2,3]
+\end{aqlsrc}
+A variable is created by its first assignment; there is no \code{let}. Types are inferred and never written.
+A variable keeps its type for life, with one exception (the look-ahead rule of Chapter~\ref{ch:sem}): if \emph{any} assignment to a
+variable is a float, it is a float everywhere, so \code{total = 0} followed later by \code{total = total + 0.5} stores \code{0.0}.
+
+\section{Operators}
+\begin{center}\small\begin{tabular}{@{}ll@{}}\toprule
+Operators & Meaning\\\midrule
+\code{+ - *} & add, subtract, multiply; \code{int} with \code{float} gives \code{float}\\
+\code{/} & always float division: \code{7 / 2} is \code{3.5}\\
+\code{//} & integer division, rounds toward $-\infty$ (\code{-7 // 2} is \code{-4})\\
+\code{\%} & remainder, Python sign rule (\code{-7 \% 3} is \code{2})\\
+\code{@} & matrix product / dot product\\
+\code{== != < > <= >=} & comparison, gives \code{bool} (no chaining: \code{a < b < c} is a syntax error)\\
+\code{and or not} & booleans, short-circuit; conditions \emph{must} be \code{bool}\\
+\code{|>} & pipeline: \code{x |> f} is \code{f(x)}; \code{x |> f(2)} is \code{f(x, 2)}\\
+\code{-} (unary) & negation; element-wise on vectors and matrices\\
+\bottomrule\end{tabular}\end{center}
+Precedence, lowest to highest: \code{|>}, \code{or}, \code{and}, \code{not}, comparison, \code{+ -}, \code{* / // \% @}, unary \code{-} and \code{predict}, then indexing/\code{.field}/calls.
+
+\section{Printing}
+\code{print(a, b, c)} writes its arguments separated by one space, then a newline. Floats always print with 6 decimals.
+\begin{aqlsrc}
+print(7 / 2, 7 // 2, -7 % 3)     # 3.500000 3 2
+print("total:", 5.0, true)       # total: 5.000000 true
+\end{aqlsrc}
+Vectors print as \code{[1.000000, 2.000000]}, matrices on one line as \code{[[1.000000, 2.000000], [3.000000, 4.000000]]}.
+
+\section{Control flow}
+\begin{aqlsrc}
+if n < 0 { print("negative") } else if n == 0 { print("zero") } else { print("positive") }
+while i < 10 and total < 100 { total = total + 1.5
+                               i = i + 1 }
+for i in 0..10 { print(i) }    # i takes 0, 1, ..., 9  (the upper bound is excluded)
+\end{aqlsrc}
+Blocks (\code{if}, \code{while}, \code{for}) do not create a new scope.
+
+\section{Functions}
+Math style for one expression, or a block with \code{return}:
+\begin{aqlsrc}
+double(v) = v * 2
+fact(n) = {
+    if n < 0 { return 0 } else if n <= 1 { return 1 }
+    return n * fact(n - 1)
+}
+standardize(v) = {
+    mu = mean(v)
+    return (v - mu) / std(v)
+}
+\end{aqlsrc}
+\begin{itemize}
+  \item No type annotations. The same function works on any argument types; each distinct tuple of types is checked separately (specialization).
+  \item Definitions are at top level only. A function may be called before its definition; mutual recursion works.
+  \item A function reads globals but cannot assign them (assignment creates a local).
+  \item A block function without \code{return} has no value and can only be called as a statement. If some paths return and others do not, it is an error.
+  \item Arrays are \emph{copied} when passed or assigned (a function never changes its caller's vector).
+\end{itemize}
+
+\section{Vectors and matrices}
+\aqlfile{examples/vectors.aql}
+Output (interpreter and \code{.exe} are identical):
+\outfile{run_vectors.txt}
+\begin{itemize}
+  \item \code{m @ w} is a vector, \code{w @ m} a vector, \code{v @ w} a float. A mismatch is a \emph{compile-time} error.
+  \item \code{m.T} transposes. \code{v.T} is an error (vectors are 1-D).
+  \item Indexing is 0-based; negative counts from the end: \code{w[-1]}. \code{m[i, j]} is an element, \code{m[i]} a row.
+  \item Slices (NumPy style): \code{m[:, 1]}, \code{w[1:]}, \code{w[::-1]}, \code{w[::2]}. Bounds and steps must be number literals; a slice is a copy.
+  \item Assign into: \code{v[0] = 5}, \code{m[1, 2] = 0}, \code{v[0:2] = [1, 2]}, \code{m[:, 0] = v}.
+  \item \code{sum}, \code{mean}, \code{std} reduce a vector to a number, or a matrix \emph{per column}. \code{std} is the population standard deviation (divide by $n$).
+  \item \code{normalize(v)} gives unit length; \code{minmax(v)} scales into $[0,1]$; \code{dot(a, b)}.
+\end{itemize}
+
+\section{Strings, lists and records (Phase 8)}
+\begin{aqlsrc}
+s = "hello"
+t = s + ", " + "world"            # concatenation
+print(len(t), t[0], substr(t, 0, 5), chr(65), str(3.5))
+
+xs = list()                       # growable list, element type inferred
+for i in 0..5 { append(xs, i * i) }
+print(len(xs), xs[-1], pop(xs))
+
+record Point(x, y)                # record with two fields
+p = Point(1, 2.5)
+p.y = 3
+print(p)                          # Point(x=1, y=3.000000)
+\end{aqlsrc}
+Running this (\code{docs/latex/samples/strings.aql}; \code{t[0]} is the byte 104) prints:
+\outfile{sample_strings.txt}
+Lists and records are \emph{shared references} like Python objects (\code{b = a} names the same list); vectors and matrices are copied.
+Real examples with their outputs are the files \code{tests/programs/lists.aql} and \code{records.aql} (Chapter~\ref{ch:tests}).
+
+\section{Files, arguments, bits}
+\code{read\_file(path)}, \code{write\_file(path, text)}, \code{file\_exists(path)}, \code{args()} (a \code{list[str]} of the command-line arguments), \code{exit(code)}, and the
+bit functions \code{shl shr band bor bxor}. See \code{tests/programs/io.aql}.
+
+\section{Modules}
+\begin{aqlsrc}
+import "lexer.aql"
+\end{aqlsrc}
+\code{import} must come before all other statements; the path is relative to the importing file; each file is included once; all top-level names share one space.
+Errors name the right file and line.
+
+\section{Machine learning}
+\begin{aqlsrc}
+model lr = linear(2)
+train lr on x, y epochs 500 alpha 0.01 seed 7     # options in any order
+p   = predict lr on x                             # vector[k]
+one = predict lr on [1, 2]                        # float
+print(lr.w, lr.b)                                 # fields of linear models
+\end{aqlsrc}
+\begin{center}\small\begin{tabular}{@{}p{7.2cm}p{8cm}@{}}\toprule
+Declaration & Use\\\midrule
+\code{linear(n)}, \code{logistic(n)} & regression, binary labels; need \code{epochs} and \code{alpha}\\
+\code{softmax(n, classes)} & multi-class; labels $0..$classes$-1$\\
+\code{knn(k)}, \code{naive\_bayes()}, \code{tree(depth)} & no training options\\
+\code{kmeans(k)} & \code{train m on x} (no labels); \code{predict} gives the group\\
+\code{network(input(n), dense(k), relu, \dots, softmax)} & dense net; options \code{batch B}, \code{optimizer sgd|adam}\\
+\code{network(input(h,w,c), conv(f,k), relu, maxpool(p), flatten, dense(c), softmax)} & convolutional net\\
+\bottomrule\end{tabular}\end{center}
+Data helpers: \code{read\_csv(path)} (a \code{matrix[?,?]}; a header line is skipped), \code{rows}, \code{cols}, \code{shuffle(x, seed)}, \code{accuracy(a, b)}, \code{mse(a, b)}, \code{argmax}, and
+\code{exp log tanh abs sqrt}. Splitting data is just slicing: \code{x[0:120, :]}.
+
+\section{Sizes known only at run time}
+A dimension written \code{?} is unknown until the program runs: \code{matrix[?,4]}. Operations on shapes that \emph{could} match are allowed
+and checked at run time; two \emph{known and different} sizes are a compile error.
+
+\section{Built-in names}
+The names \code{print sum mean std dot normalize minmax linear read\_csv rows cols exp log tanh abs sqrt argmax shuffle accuracy mse len append pop list substr chr str read\_file write\_file file\_exists args exit shl shr band bor bxor}
+are built in and cannot be used as variable or function names.

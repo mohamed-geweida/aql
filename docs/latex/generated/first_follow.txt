@@ -1,0 +1,71 @@
+Non-terminal  FIRST
+
+Program    { for id if model record return train while { ε }
+StmtList   { for id if model record return train while { ε }
+Stmt       { for id if model record return train while { }
+IdStmt     { id }
+IdRest     { ( = DOT [ }
+CallRest   { = ε }
+FnBody     { ( - [ false id not num predict str true { }
+Block      { { }
+If         { if }
+ElsePart   { else ε }
+ElseBody   { if { }
+While      { while }
+For        { for }
+Return     { return }
+Model      { model }
+Train      { train }
+TrainY     { , ε }
+TrainOpts  { alpha batch epochs optimizer seed ε }
+TrainOpt   { alpha batch epochs optimizer seed }
+Record     { record }
+ArgList    { ( - [ false id not num predict str true ε }
+ArgTail    { , ε }
+Expr       { ( - [ false id not num predict str true }
+PipeRest   { PIPE ε }
+CallOpt    { ( ε }
+Or         { ( - [ false id not num predict str true }
+OrRest     { or ε }
+And        { ( - [ false id not num predict str true }
+AndRest    { and ε }
+Not        { ( - [ false id not num predict str true }
+Cmp        { ( - [ false id num predict str true }
+CmpRest    { != < <= == > >= ε }
+RelOp      { != < <= == > >= }
+Add        { ( - [ false id num predict str true }
+AddRest    { + - ε }
+Mul        { ( - [ false id num predict str true }
+MulRest    { % * / // @ ε }
+Unary      { ( - [ false id num predict str true }
+Postfix    { ( [ false id num str true }
+PostRest   { DOT [ ε }
+IndexList  { ( - : [ false id not num predict str true }
+IndexTail  { , ε }
+Index      { ( - : [ false id not num predict str true }
+SliceRest  { : ε }
+SliceEnd   { ( - : [ false id not num predict str true ε }
+StepOpt    { : ε }
+StepExpr   { ( - [ false id not num predict str true ε }
+Primary    { ( [ false id num str true }
+
+Non-terminal  FOLLOW
+
+Program    { $ }
+StmtList   { } $ }
+Stmt       { for id if model record return train while { } $ }
+IdStmt     { for id if model record return train while { } $ }
+IdRest     { for id if model record return train while { } $ }
+CallRest   { for id if model record return train while { } $ }
+FnBody     { for id if model record return train while { } $ }
+Block      { else for id if model record return train while { } $ }
+If         { for id if model record return train while { } $ }
+ElsePart   { for id if model record return train while { } $ }
+ElseBody   { for id if model record return train while { } $ }
+While      { for id if model record return train while { } $ }
+For        { for id if model record return train while { } $ }
+Return     { for id if model record return train while { } $ }
+Model      { for id if model record return train while { } $ }
+Train      { for id if model record return train while { } $ }
+TrainY     { alpha batch epochs for id if model optimizer record return seed train while { } $ }
+... (31 more lines)

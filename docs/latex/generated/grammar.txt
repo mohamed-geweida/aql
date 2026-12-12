@@ -1,0 +1,35 @@
+Transformation steps:
+  remove left recursion: Expr -> Expr PIPE id CallOpt | Or
+   => Expr -> Or PipeRest
+      PipeRest -> PIPE id CallOpt PipeRest
+      PipeRest -> ε
+  remove left recursion: Or -> Or or And | And
+   => Or -> And OrRest
+      OrRest -> or And OrRest
+      OrRest -> ε
+  remove left recursion: And -> And and Not | Not
+   => And -> Not AndRest
+      AndRest -> and Not AndRest
+      AndRest -> ε
+  left factor: Cmp -> Add RelOp Add | Add
+   => Cmp -> Add CmpRest
+      CmpRest -> RelOp Add
+      CmpRest -> ε
+  remove left recursion: Add -> Add + Mul | Add - Mul | Mul
+   => Add -> Mul AddRest
+      AddRest -> + Mul AddRest
+      AddRest -> - Mul AddRest
+      AddRest -> ε
+  remove left recursion: Mul -> Mul * Unary | Mul / Unary | Mul // Unary | Mul % Unary | Mul @ Unary | Unary
+   => Mul -> Unary MulRest
+      MulRest -> * Unary MulRest
+      MulRest -> / Unary MulRest
+      MulRest -> // Unary MulRest
+      MulRest -> % Unary MulRest
+      MulRest -> @ Unary MulRest
+      MulRest -> ε
+  remove left recursion: Postfix -> Postfix [ IndexList ] | Postfix DOT id | Primary
+   => Postfix -> Primary PostRest
+      PostRest -> [ IndexList ] PostRest
+      PostRest -> DOT id PostRest
+      PostRest -> ε

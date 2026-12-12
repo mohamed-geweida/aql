@@ -1,0 +1,61 @@
+Program
+  StmtList
+    Stmt
+      IdStmt
+        id 'initial'
+        IdRest
+          =
+          Expr
+            Or
+              And
+                Not
+                  Cmp
+                    Add
+                      Mul
+                        Unary
+                          Postfix
+                            Primary
+                              num '10.0'
+                            PostRest
+                              ε
+                        MulRest
+                          ε
+                      AddRest
+                        ε
+                    CmpRest
+                      ε
+                AndRest
+                  ε
+              OrRest
+                ε
+            PipeRest
+              ε
+    StmtList
+      Stmt
+        IdStmt
+          id 'rate'
+          IdRest
+            =
+            Expr
+              Or
+                And
+                  Not
+                    Cmp
+                      Add
+                        Mul
+                          Unary
+                            Postfix
+                              Primary
+                                num '2.5'
+                              PostRest
+                                ε
+                          MulRest
+                            ε
+                        AddRest
+                          ε
+                      CmpRest
+                        ε
+                  AndRest
+                    ε
+                OrRest
+... (98 more lines)

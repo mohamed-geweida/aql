@@ -1,0 +1,85 @@
+\chapter{Phase 9 -- Fast numerics, data and machine learning}\label{ch:ml}
+Phase 9 turned \aql{} from a compiler demonstration into a language that can really do
+machine learning. Every feature was added to \emph{both} compilers (\code{aqlc/} and \code{selfhost/}), and after each
+step: interpreter $=$ \code{.exe} (bit for bit), Python compiler $=$ Aql compiler, stage~2 $=$ stage~1.
+
+\section{9a -- An exact, fast matrix kernel}
+\textbf{Measured first.} Start-up took 5~ms and each $200\times200$ product 22~ms: the product was everything.
+\textbf{Solution.} A native kernel \code{rt\_mmk} behind the intrinsic \code{\_\_mmk}, using AVX (found by CPUID/XGETBV, with an
+SSE2 fallback that gives identical results), vectorized \emph{across independent outputs} so that every sum keeps the
+interpreter's order, with separate multiply and add (no FMA). Result: 22~ms $\rightarrow$ 0.38~ms per product, still
+\textbf{bit-identical} to the interpreter. Threads (\code{CreateThread}, \code{WaitForSingleObject}) split block rows for big
+products. \code{-Ofast} is an opt-in mode that allows FMA and reordering; its results are compared with a tolerance.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small]
+  \node[box] (a) {$A$ ($r\times k$)};
+  \node[box,right=8mm of a] (b) {$B$ ($k\times c$)};
+  \node[boxg,right=8mm of b,minimum width=2.5cm] (c) {$C=AB$\\split into row blocks};
+  \foreach \i/\y in {1/0.9,2/0.3,3/-0.3,4/-0.9} { \node[boxo,right=14mm of c,minimum width=2.2cm,minimum height=5mm,yshift=\y cm] (t\i) {thread \i}; \draw[arr] (c) -- (t\i); }
+  \node[font=\scriptsize,below=12mm of c,align=center] {each thread: AVX, 4 outputs at once,\\sums in the same order as the interpreter};
+\end{tikzpicture}
+\caption{The matrix kernel: threads over row blocks, AVX across independent outputs.}
+\end{figure}
+
+\section{9b -- Run-time sizes, CSV data, math}
+Real data does not have sizes known at compile time. A dimension may now be unknown: \code{matrix[?, 4]} or \code{vector[?]}.
+Where a needed size is unknown, the compile-time shape check becomes a run-time check
+(\code{runtime error line N: cannot add matrix[3,2] + matrix[2,2] (shapes differ)}); programs with known sizes compile to
+exactly the same code as before. New built-ins: \code{read\_csv}, \code{rows}, \code{cols}, \code{len}, \code{exp log tanh abs sqrt},
+\code{argmax}, \code{shuffle}, \code{accuracy}, \code{mse}. Two datasets (both CC BY 4.0, attribution in \code{data/README.md}):
+\textbf{Iris} (150 flowers, 4 measurements, 3 species) and \textbf{optical digits} (1,797 images of $8\times8$ pixels).
+Math functions are written in \aql{} with only \code{+ - * /} and \code{sqrt}, so both back ends give the same bits, and they
+stay within 2 units in the last place of Python's \code{math}.
+
+\section{9c -- Classic models}
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}\toprule
+Declaration & Learns & \code{train} options\\\midrule
+\code{linear(n)} & regression, MSE gradient descent & \code{epochs}, \code{alpha} required; \code{seed}\\
+\code{logistic(n)} & labels 0/1, log-loss & same\\
+\code{softmax(n, classes)} & labels $0..$classes$-1$, cross-entropy & same\\
+\code{knn(k)} & remembers data; the $k$ nearest rows vote & none\\
+\code{kmeans(k)} & groups (Lloyd's algorithm), \emph{no labels} & \code{epochs}, \code{seed}\\
+\code{naive\_bayes()} & Gaussian naive Bayes & none\\
+\code{tree(depth)} & CART decision tree, Gini impurity & none\\
+\bottomrule\end{tabular}\end{center}
+The grammar got one change: \code{train m on x [, y]} followed by options in any order (still LL(1), 0 conflicts).
+On Iris, \code{knn}, \code{naive\_bayes} and \code{tree} make \emph{exactly} the same predictions as scikit-learn (checked in the tests).
+
+\section{9d -- Dense neural networks}
+\code{network(input(4), dense(8), tanh, dense(3), softmax)} builds a network from a list of layers, with no new keywords.
+The last layer decides the task: \code{dense(c), softmax} is classification, \code{dense(1), sigmoid} is binary,
+\code{dense(1)} is regression. Training is mini-batch SGD or \textbf{Adam} (\code{batch B optimizer adam}), with Glorot/He
+initial weights, per-epoch reshuffling, and back-propagation written in \code{runtime.aql} on top of the fast kernel.
+\textbf{How it was verified:} a plain-Python reference network whose gradients are checked against \emph{finite differences},
+and \aql{}'s trained network must equal that reference within $10^{-9}$.
+
+\section{9e -- Convolutional networks}
+The same \code{network(\dots)} list also takes images: \code{input(8, 8, 1)}, \code{conv(filters, size)} (valid, stride 1),
+\code{maxpool(size)}, \code{flatten}. Convolution is implemented with \textbf{im2col}: each window becomes a row, so the
+convolution is one matrix product on the fast kernel; the backward pass uses the transposed product and \textbf{col2im}.
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small,node distance=6mm]
+  \node[box] (in) {input\\$8\times8\times1$};
+  \node[box,right=of in] (c) {conv(4, 3)\\+ relu\\$6\times6\times4$};
+  \node[box,right=of c] (p) {maxpool(2)\\$3\times3\times4$};
+  \node[box,right=of p] (f) {flatten\\36};
+  \node[box,right=of f] (d) {dense(10)\\+ softmax};
+  \node[boxg,right=of d] (o) {10 class\\probabilities};
+  \foreach \x/\y in {in/c,c/p,p/f,f/d,d/o} \draw[arr] (\x)--(\y);
+\end{tikzpicture}
+\caption{The network of \texttt{examples/cnn.aql}.}
+\end{figure}
+A larger network on all 1,797 digits (\code{conv(16,3), relu, conv(16,3), relu, maxpool(2), flatten, dense(10), softmax}, Adam)
+reaches accuracy $0.99$ on 497 held-out images.
+
+\section{9f -- Benchmarks, fusion, faster kernels}
+After the benchmark against NumPy, three further optimizations were made (all keeping bit-identical results):
+\begin{itemize}
+  \item \textbf{Element-wise fusion:} a chain of two or more array operations such as \code{a * b + a - b} becomes \emph{one loop} in the TAC, with no temporaries.
+  \item \textbf{Element-wise kernel} \code{\_\_ewk}: a native AVX loop, and 8 threads for arrays above 131,072 elements.
+  \item \textbf{Faster \code{@}:} cache blocking (columns in panels of 256, inner dimension in slices of 128) and as many threads as the machine has logical processors (found with \code{GetSystemInfo}).
+\end{itemize}
+Things tried and dropped because they gave no gain on the test machine: $4\times12$ FMA blocks, packing $B$, dynamic row scheduling. Not done:
+a persistent thread pool. Results are in Chapter~\ref{ch:results}.

@@ -1,0 +1,24 @@
+fn:main:
+  140002B46  55                                push rbp
+  140002B47  48 89 E5                          mov rbp, rsp
+  140002B4A  48 81 EC 40 00 00 00              sub rsp, 64
+  140002B51  48 89 9D F8 FF FF FF              mov [rbp-8], rbx
+  140002B58  48 89 B5 F0 FF FF FF              mov [rbp-16], rsi
+  140002B5F  48 89 BD E8 FF FF FF              mov [rbp-24], rdi
+  140002B66  49 89 EE                          mov r14, rbp
+  140002B69  48 B8 00 00 00 00 00 00 24 40     mov rax, 4621819117588971520  ; 10.0
+  140002B73  48 89 C3                          mov rbx, rax
+  140002B76  48 B8 00 00 00 00 00 00 04 40     mov rax, 4612811918334230528  ; 2.5
+  140002B80  48 89 C6                          mov rsi, rax
+  140002B83  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504  ; 160.0
+  140002B8D  48 89 C7                          mov rdi, rax
+  140002B90  48 B8 00 00 00 00 00 00 64 40     mov rax, 4639833516098453504  ; 160.0
+  140002B9A  66 48 0F 6E C0                    movq xmm0, rax
+  140002B9F  E8 26 00 00 00                    call fn:__print_float
+  140002BA4  48 C7 C1 0A 00 00 00              mov rcx, 10
+  140002BAB  E8 EA EA FF FF                    call rt_putc
+  140002BB0  48 8B 9D F8 FF FF FF              mov rbx, [rbp-8]
+  140002BB7  48 8B B5 F0 FF FF FF              mov rsi, [rbp-16]
+  140002BBE  48 8B BD E8 FF FF FF              mov rdi, [rbp-24]
+  140002BC5  48 89 EC                          mov rsp, rbp
+  140002BC8  5D                                pop rbp

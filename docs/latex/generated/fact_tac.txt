@@ -1,0 +1,51 @@
+function main
+  B1:
+    i = 0
+    t1 = 6
+  B2:
+  L1:
+    t2 = i < t1
+    if_false t2 goto L2
+  B3:
+    param i
+    call __print_int, 1
+    putc(32)
+    param i
+    t3 = call fact(int), 1
+    param t3
+    call __print_int, 1
+    putc(10)
+    i = i + 1
+    goto L1
+  B4:
+  L2:
+    total = 0.0
+    i = 0
+  B5:
+  L3:
+    t5 = i < 10
+    if_false t5 goto L5
+  B6:
+    t5 = total < 100.0
+  B7:
+  L5:
+    if_false t5 goto L4
+  B8:
+    total = total + 1.5
+    i = i + 1
+    goto L3
+  B9:
+  L4:
+    putc(116)
+    putc(111)
+    putc(116)
+    putc(97)
+    putc(108)
+    putc(58)
+    putc(32)
+    param total
+    call __print_float, 1
+    putc(10)
+    return
+
+... (21 more lines)

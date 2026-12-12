@@ -1,0 +1,5 @@
+docs/latex/samples/typo.aql:2:1: warning: 'totl' is a new variable; did you mean 'total'?
+totl = total + 1
+^
+wrote build\typo.exe
+2

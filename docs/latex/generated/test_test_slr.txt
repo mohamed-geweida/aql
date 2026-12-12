@@ -1,0 +1,11 @@
+test_augmented_left_recursive_grammar (test_slr.TestSLR.test_augmented_left_recursive_grammar) ... ok
+test_closure_and_goto (test_slr.TestSLR.test_closure_and_goto) ... ok
+test_conflict_is_reported (test_slr.TestSLR.test_conflict_is_reported) ... ok
+test_no_conflicts (test_slr.TestSLR.test_no_conflicts) ... ok
+test_rejects_bad_expression (test_slr.TestSLR.test_rejects_bad_expression) ... ok
+test_trace_a_plus_b_times_c (test_slr.TestSLR.test_trace_a_plus_b_times_c) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.056s
+
+OK

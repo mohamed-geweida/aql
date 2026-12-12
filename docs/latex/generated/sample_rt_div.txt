@@ -1,0 +1,2 @@
+wrote build\rt_div.exe
+runtime error line 3: integer division or modulo by zero

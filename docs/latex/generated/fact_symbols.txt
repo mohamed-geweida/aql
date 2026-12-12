@@ -1,0 +1,7 @@
+scope global (parent: builtins): 3 symbols, 3/13 buckets used, longest chain 1
+  bucket  1: [i : variable int]
+  bucket  4: [fact : function ?]
+  bucket 12: [total : variable float]
+
+scope fact(int) -> int (parent: global): 1 symbols, 1/13 buckets used, longest chain 1
+  bucket  6: [n : parameter int]

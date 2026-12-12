@@ -1,0 +1,3 @@
+docs/latex/samples/callsite.aql:4:7: error: product(a, b), line 1: cannot multiply matrix[1,2] @ vector[3] (2 != 3)
+print(product(x, y))
+      ^

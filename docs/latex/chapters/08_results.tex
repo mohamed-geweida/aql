@@ -1,0 +1,92 @@
+\chapter{Results: testing, benchmarks, demo}\label{ch:results}
+
+\section{Testing strategy (Phase 6)}
+\begin{itemize}
+  \item \textbf{Unit tests} for every module (\code{unittest}, standard library only).
+  \item \textbf{Both-modes test} (\code{tests/test\_both\_modes.py}): every example and every edge-case program runs through the
+        interpreter \emph{and} as a native \code{.exe} (with and without register allocation, at \code{-O0} and \code{-O1});
+        output and exit code must be identical.
+  \item \textbf{Golden outputs} (\code{tests/golden/*.out}) for each example.
+  \item \textbf{Cross-compiler tests:} the Aql compiler must equal the Python compiler at every phase (\code{tests/test\_selfhost.py}).
+  \item \textbf{Reference tests:} models against scikit-learn's predictions; networks against a finite-difference-checked reference.
+\end{itemize}
+Latest full run recorded in the project (\code{build/alltests.log}):
+\begin{plain}
+Ran 154 tests in 811.920s
+
+OK
+\end{plain}
+Chapter~\ref{ch:tests} lists every test file and how to run it.
+
+\section{Benchmark (Phase 6 and 9f)}
+Method: wall-clock time of the \emph{whole process}, best of 3, on one Intel laptop, re-runnable with
+\code{python tools/benchmark.py}. Numbers vary about 15\% between runs.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lrrr@{}}\toprule
+Workload & Aql \code{.exe} & Python 3.11 & Speed-up\\\midrule
+Loops, 20 million iterations & 0.055 s & 1.491 s & 26$\times$\\
+Recursion, \code{fib(30)} & 0.014 s & 0.158 s & 10$\times$\\
+Matrix multiply $200\times200$, 10 times & 0.011 s & 6.090 s & 570$\times$\\
+\bottomrule\end{tabular}
+\caption{Aql against plain Python (\texttt{report/benchmark.md}).}
+\end{table}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lrrrr@{}}\toprule
+One \code{a @ b} & Aql exact & Aql \code{-Ofast} & NumPy & NumPy / Aql exact\\\midrule
+$200\times200$ & 0.32 ms & 0.32 ms & 0.26 ms & 0.80\\
+$500\times500$ & 2.61 ms & 2.24 ms & 1.30 ms & 0.50\\
+$1000\times1000$ & 11.60 ms & 9.21 ms & 7.98 ms & 0.69\\
+\bottomrule\end{tabular}
+\caption{Matrix-product kernel against NumPy, as recorded in \texttt{report/benchmark.md}. The README, written later, lists faster Aql figures after more tuning (exact: 0.31, 2.4, 9.5 ms).}
+\end{table}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lrrr@{}}\toprule
+Element-wise, $1000\times1000$ & Aql & NumPy & NumPy / Aql\\\midrule
+\code{a * b} & 1.51 ms & 1.92 ms & 1.27\\
+\code{a * 2.0} & 1.34 ms & 1.88 ms & 1.41\\
+\code{a * b + a - b} (one fused loop) & 3.88 ms & 6.10 ms & 1.57\\
+\bottomrule\end{tabular}
+\caption{Element-wise operations before the Phase 9f kernel work; the final README lists 1.4 / 1.1 / 3.9 ms.}
+\end{table}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lrrrr@{}}\toprule
+Training on 1,300 digits, test on 497 & Aql & accuracy & Python + NumPy & accuracy\\\midrule
+dense $64$-$32$-$10$, 30 epochs, Adam & 0.17 s & 0.972 & 0.40 s & 0.964\\
+CNN conv16-conv16-pool-dense10, 40 epochs & 2.48 s & 0.994 & 2.31 s & 0.986\\
+\bottomrule\end{tabular}
+\caption{Whole-process training. The two frameworks use different random numbers, so accuracies are close, not equal.}
+\end{table}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}
+  \def\sc{0.075}
+  \foreach \i/\n/\a/\b/\ta/\tb in {0/{loops}/{5.5}/{149.1}/{0.055 s}/{1.491 s}, 1/{fib(30)}/{1.4}/{15.8}/{0.014 s}/{0.158 s}, 2/{matmul 200 x10}/{1.1}/{609}/{0.011 s}/{6.090 s}} {
+    \node[anchor=east,font=\small] at (0,-\i*1.0) {\n};
+    \pgfmathsetmacro{\wa}{ln(\a+1)*0.9}\pgfmathsetmacro{\wb}{ln(\b+1)*0.9}
+    \node[font=\tiny,anchor=west] at (0.2+\wa,-\i*1.0+0.19) {\ta};
+    \node[font=\tiny,anchor=west] at (0.2+\wb,-\i*1.0-0.19) {\tb};
+    \fill[aqlgreen!70] (0.1,-\i*1.0+0.05) rectangle (0.1+\wa,-\i*1.0+0.33);
+    \fill[aqlred!60] (0.1,-\i*1.0-0.33) rectangle (0.1+\wb,-\i*1.0-0.05);
+  }
+  \node[font=\scriptsize,aqlgreen!60!black,anchor=west] at (5.8,0.2) {Aql .exe};
+  \node[font=\scriptsize,aqlred!80!black,anchor=west] at (5.8,-0.2) {Python};
+  \node[font=\scriptsize,gray,anchor=north] at (3,-2.6) {bar length $\propto \ln(\text{time in 10 ms units}+1)$ (logarithmic, so all three fit)};
+\end{tikzpicture}
+\caption{Wall-clock time, Aql against Python, on a logarithmic scale.}
+\end{figure}
+
+\textbf{Honest reading} (also stated in the project's README): the Aql \code{.exe} beats plain Python by one to two orders of
+magnitude, because it is machine code instead of an interpreter loop. Against NumPy's BLAS, large matrix products are still
+slower in exact mode (bit-identical results forbid fused multiply-add, which BLAS uses) and about even with \code{-Ofast};
+element-wise operations and small whole programs are faster in Aql, because there is no interpreter to start (an Aql
+\code{.exe} starts in about 5~ms, a NumPy script in about 0.3~s).
+
+\section{The demo (Phase 7)}
+\code{tools/demo.ps1} walks through the whole pipeline on one example, with a pause before each step for explanation:
+bootstrap; source; \code{--tokens}; \code{--tree}; \code{--symbols}; \code{--tac -O0}; \code{--tac} (optimized); interpreter; native build;
+run the \code{.exe}; machine code; linear regression both ways; models on Iris; a CNN on digits; a shape error; several syntax errors
+(panic mode); the benchmark. \code{-NoPause} runs straight through; \code{-RunBenchmark} re-measures live.

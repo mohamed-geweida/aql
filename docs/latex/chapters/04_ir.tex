@@ -1,0 +1,88 @@
+\chapter{Phase 3 -- Intermediate code, optimizer, runtime, interpreter}\label{ch:ir}
+
+\section{Three-address code}
+After the program is known to be correct, it is translated into \textbf{three-address code (TAC)}:
+a list of simple instructions with at most one operator, written as quadruples
+$(op,\ arg_1,\ arg_2,\ result)$. Temporaries are named \code{t1, t2, \dots}; control flow uses labels
+and \code{if\_false x goto L}; calls use \code{param} then \code{call f, n}. Vector and matrix
+operations are \emph{single instructions} that call runtime routines, so the TAC stays short.
+The classic example, with no optimization (\code{--tac -O0}):
+\outfile{tac_O0.txt}
+Notice \code{t1 = inttofloat(60)}: the semantic phase knew \code{rate} is a float, so the integer
+literal was converted; this is the textbook's \emph{inttofloat} step.
+
+\subsection{Basic blocks}
+The TAC of each function is cut into \textbf{basic blocks} at ``leaders'' (the first instruction, every
+label, every instruction after a jump). Inside a block, control enters at the top and leaves at the bottom.
+\code{--tac} prints them as \code{B1}, \code{B2}, \dots{} For \code{fact.aql}:
+\outfile[lastline=34]{fact_tac.txt}
+Figure~\ref{fig:cfg} shows the loop of this program as blocks.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small,node distance=8mm]
+  \node[box,text width=3.6cm] (b1) {\textbf{B1}\\\texttt{i = 0; t1 = 6}};
+  \node[box,text width=3.6cm,below=of b1] (b2) {\textbf{B2} (\texttt{L1})\\\texttt{t2 = i < t1}\\\texttt{if\_false t2 goto L2}};
+  \node[box,text width=3.6cm,below=of b2] (b3) {\textbf{B3}\\print \texttt{i}, \texttt{fact(i)}\\\texttt{i = i + 1; goto L1}};
+  \node[box,text width=3.6cm,right=22mm of b2] (b4) {\textbf{B4} (\texttt{L2})\\the \texttt{while} loop\dots};
+  \draw[arr] (b1)--(b2); \draw[arr] (b2)--(b3);
+  \draw[arr] (b3.west) -- ++(-9mm,0) |- (b2.west) node[lbl,pos=.2]{back edge};
+  \draw[arr] (b2)--node[lbl]{exit}(b4);
+\end{tikzpicture}
+\caption{Basic blocks and control flow of the \texttt{for} loop in \texttt{fact.aql}.}\label{fig:cfg}
+\end{figure}
+
+\section{The optimizer}
+\code{aqlc/optimize.py} works inside basic blocks and has three passes, selected with \code{-O0}
+(none) or \code{-O1} (default):
+\begin{enumerate}
+  \item \textbf{Constant folding} --- \code{2.5 * 60.0} is computed at compile time, with exactly the arithmetic
+        the CPU would use (shared module \code{aqlc/arith.py}, so the interpreter and the folder cannot disagree;
+        division by zero is deliberately \emph{not} folded).
+  \item \textbf{Constant propagation} --- later uses of a variable known to be constant are replaced.
+  \item \textbf{Dead-code elimination} --- unused temporaries, code after \code{return}, and branches of
+        \code{if false} disappear. Copy merging removes \code{t3 = ...; position = t3}.
+\end{enumerate}
+The same program at \code{-O1}; the whole computation collapsed into the constant \code{160.0}:
+\outfile{tac_O1.txt}
+\note{Float folding is \emph{exact}: constants print as the shortest decimal that reads back as the same
+number, tested against Python on thousands of values. The test \code{test\_run.py} also checks that optimized and
+unoptimized programs print identical output.}
+
+\section{The runtime library, written in Aql}
+Printing, matrix routines, random numbers and training are \emph{not} built into the back ends; they are written
+in \aql{} (\code{runtime/runtime.aql}, about 2,300 lines) and compiled by the same compiler, then linked into both
+the interpreter and every \code{.exe}. A handful of \textbf{intrinsics}, callable only from the runtime
+(names starting \code{\_\_}), give access to the machine: \code{\_\_alloc(n)}, \code{\_\_load}, \code{\_\_store},
+\code{\_\_putc}, \code{\_\_exit}, \code{\_\_sqrt}, \dots
+
+\begin{itemize}
+  \item \textbf{Memory model:} a vector or matrix is an \code{int} address into one flat heap of 8-byte
+        cells: \code{addr+0} rows (1 for a vector), \code{addr+1} columns, then the elements row-major.
+        Arrays have \emph{copy semantics}: \code{b = a} copies.
+  \item \textbf{Printing:} floats print with fixed 6 decimals, correctly rounded (Dekker's product for exactness),
+        like Python's \code{'\%.6f'}; \code{inf}, \code{-inf}, \code{nan}.
+  \item \textbf{Random numbers:} Park--Miller, $x \leftarrow 48271\,x \bmod (2^{31}-1)$, default seed 42.
+  \item \textbf{Runtime errors:} index out of range, division by zero, out of memory, stack overflow
+        print \code{runtime error line N: \dots}, flush output, and exit with code 1. Both back ends count call depth;
+        more than 100\,000 nested calls is a stack overflow.
+\end{itemize}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small]
+  \foreach \i/\t in {0/rows,1/cols,2/{$a_{00}$},3/{$a_{01}$},4/{$a_{02}$},5/{$a_{10}$},6/{$a_{11}$},7/{$a_{12}$}} {
+     \node[draw,minimum width=1.3cm,minimum height=7mm,fill=\ifnum\i<2 aqlorange!15\else aqlblue!8\fi] at (\i*1.3,0) {\t};
+     \node[font=\tiny,gray] at (\i*1.3,-6mm) {addr+\i}; }
+  \node[font=\scriptsize,above] at (4.2,5mm) {a \texttt{matrix[2,3]} stored as 8 cells of 8 bytes: header, then rows one after another};
+\end{tikzpicture}
+\caption{Memory layout of a matrix (Phase 5 runtime model).}
+\end{figure}
+
+\section{The interpreter}
+\code{aqlc/interpreter.py} executes the TAC (not the AST) on a tiny machine: a flat heap, an explicit stack
+of call frames, and output only through \code{putc}. It runs the \emph{compiled runtime too}, so print formatting
+is the same code in both back ends. \code{aql run examples/hello.aql} is the interpreted run.
+
+\section{Golden tests}
+The output of every example was saved to \code{tests/golden/name.out}. A test runs each example at \code{-O0} and
+\code{-O1} and compares with the golden file. \textbf{Milestone reached:} every example runs with \code{aql run} and
+matches its golden output; the end-to-end program works before any machine code exists.

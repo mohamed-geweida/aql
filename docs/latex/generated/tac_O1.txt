@@ -1,0 +1,11 @@
+function main
+  B1:
+    initial = 10.0
+    rate = 2.5
+    position = 160.0
+    param 160.0
+    call __print_float, 1
+    putc(10)
+    return
+
+runtime routines used: __div_zero, __emit, __fail, __fmt_big, __fmt_digits, __fmt_float, __fmt_frac, __fmt_int, __print_float, __print_int, __round6

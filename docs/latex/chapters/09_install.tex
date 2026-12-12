@@ -1,0 +1,45 @@
+\chapter{Installing and first steps}\label{ch:install}
+
+\section{Requirements}
+\begin{itemize}
+  \item Windows 10 or 11, 64-bit (the generated programs are Windows x64 executables).
+  \item Python 3.11 or newer. \textbf{No packages to install}: the compiler uses only the standard library.
+  \item Nothing else. There is no need for a C compiler, an assembler, or Visual Studio.
+\end{itemize}
+(NumPy is used \emph{only} by the benchmark script, and is optional.)
+
+\section{Get the official compiler}
+The official compiler is \code{build\textbackslash aqlc.exe}, written in \aql{} and built by itself. Build it once
+(about 25 seconds) from the project folder:
+\begin{ps}
+cd aql
+powershell -ExecutionPolicy Bypass -File tools\bootstrap.ps1
+\end{ps}
+The script builds stage~0 with Python, rebuilds with the result, and checks that the two executables are identical.
+
+\section{Your first program}
+\aqlfile{examples/hello.aql}
+\textbf{Compile and run natively} (this creates \code{build\textbackslash hello.exe}; the \code{build} folder must exist):
+\begin{ps}
+build\aqlc.exe build examples\hello.aql
+build\hello.exe
+\end{ps}
+\outfile{exe_hello.txt}
+\textbf{Or interpret} it without making an \code{.exe} (this uses the Python compiler, which holds the interpreter):
+\begin{ps}
+python aql.py run examples\hello.aql
+\end{ps}
+Both print the same text---that is the project's central rule.
+
+\section{The two compilers}
+\begin{center}\small
+\begin{tabular}{@{}p{4.7cm}p{5.6cm}p{5.2cm}@{}}\toprule
+ & \code{build\textbackslash aqlc.exe} (official) & \code{python aql.py} (stage 0)\\\midrule
+written in & Aql & Python\\
+\code{build file.aql} $\to$ \code{.exe} & yes & yes\\
+\code{run file.aql} (interpreter) & no & \textbf{yes}\\
+\code{--tokens --tree --ast --symbols --tac --asm} & yes & yes\\
+\code{--grammar --first-follow --ll1-table --trace --slr} & no & \textbf{yes}\\
+\code{-O0 -O1 -Ofast} & yes & yes\\
+\bottomrule\end{tabular}\end{center}
+If you only want to compile and run programs, the only thing you need Python for is the one-time bootstrap.

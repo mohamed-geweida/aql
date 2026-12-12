@@ -1,0 +1,91 @@
+Augmented grammar:
+  0  Expr' -> Expr
+  1  Expr -> Expr PIPE id CallOpt
+  2  Expr -> Or
+  3  Or -> Or or And
+  4  Or -> And
+  5  CallOpt -> ( ArgList )
+  6  CallOpt -> ε
+  7  ArgList -> Expr ArgTail
+  8  ArgList -> ε
+  9  ArgTail -> , Expr ArgTail
+ 10  ArgTail -> ε
+ 11  And -> And and Not
+ 12  And -> Not
+ 13  Not -> not Not
+ 14  Not -> Cmp
+ 15  Cmp -> Add RelOp Add
+ 16  Cmp -> Add
+ 17  Add -> Add + Mul
+ 18  Add -> Add - Mul
+ 19  Add -> Mul
+ 20  RelOp -> ==
+ 21  RelOp -> !=
+ 22  RelOp -> <
+ 23  RelOp -> >
+ 24  RelOp -> <=
+ 25  RelOp -> >=
+ 26  Mul -> Mul * Unary
+ 27  Mul -> Mul / Unary
+ 28  Mul -> Mul // Unary
+ 29  Mul -> Mul % Unary
+ 30  Mul -> Mul @ Unary
+ 31  Mul -> Unary
+ 32  Unary -> - Unary
+ 33  Unary -> predict id on Unary
+ 34  Unary -> Postfix
+ 35  Postfix -> Postfix [ IndexList ]
+ 36  Postfix -> Postfix DOT id
+ 37  Postfix -> Primary
+ 38  Primary -> num
+ 39  Primary -> str
+ 40  Primary -> true
+ 41  Primary -> false
+ 42  Primary -> id CallOpt
+ 43  Primary -> ( Expr )
+ 44  Primary -> [ ArgList ]
+ 45  IndexList -> Index IndexTail
+ 46  Index -> Expr SliceRest
+ 47  Index -> : SliceEnd
+ 48  IndexTail -> , Index
+ 49  IndexTail -> ε
+ 50  SliceRest -> : SliceEnd
+ 51  SliceRest -> ε
+ 52  SliceEnd -> Expr StepOpt
+ 53  SliceEnd -> : StepExpr
+ 54  SliceEnd -> ε
+ 55  StepOpt -> : StepExpr
+ 56  StepOpt -> ε
+ 57  StepExpr -> Expr
+ 58  StepExpr -> ε
+
+Canonical collection of LR(0) items: 90 states
+
+I0:
+  Expr' -> • Expr
+  Expr -> • Expr PIPE id CallOpt
+  Expr -> • Or
+  Or -> • Or or And
+  Or -> • And
+  And -> • And and Not
+  And -> • Not
+  Not -> • not Not
+  Not -> • Cmp
+  Cmp -> • Add RelOp Add
+  Cmp -> • Add
+  Add -> • Add + Mul
+  Add -> • Add - Mul
+  Add -> • Mul
+  Mul -> • Mul * Unary
+  Mul -> • Mul / Unary
+  Mul -> • Mul // Unary
+  Mul -> • Mul % Unary
+  Mul -> • Mul @ Unary
+  Mul -> • Unary
+  Unary -> • - Unary
+  Unary -> • predict id on Unary
+  Unary -> • Postfix
+  Postfix -> • Postfix [ IndexList ]
+  Postfix -> • Postfix DOT id
+  Postfix -> • Primary
+... (1024 more lines)

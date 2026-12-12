@@ -1,0 +1,36 @@
+\begin{figure}[H]\centering
+\begin{tikzpicture}[->,>=Stealth,font=\scriptsize,
+  st/.style={circle,draw=aqlblue,fill=aqlblue!6,minimum size=10mm,inner sep=1pt},
+  acc/.style={st,double,double distance=1.2pt}]
+  \node[st] (S) at (0,0) {START};
+  \node[acc] (ID) at (4.2,2.6) {ID};
+  \node[acc] (INT) at (4.2,0.4) {INT};
+  \node[st] (DOT) at (7.4,0.4) {INT\_DOT};
+  \node[acc] (FL) at (10.6,0.4) {FLOAT};
+  \node[acc] (OP) at (0,-2.4) {OP};
+  \node[st] (D1) at (3.4,-2.4) {DOT};
+  \node[acc] (DD) at (6.8,-2.4) {DOTDOT};
+  \node[st] (B) at (0,-5.0) {BAR};
+  \node[acc] (PI) at (3.4,-5.0) {PIPE};
+  \node[st] (STR) at (7.4,-5.0) {STR};
+  \node[acc] (SE) at (10.6,-5.0) {STR\_END};
+  \draw (-1.4,0) -- (S);
+  \draw (S) -- node[above,sloped] {letter, \_} (ID);
+  \draw (ID) edge[loop above] node {letter, digit, \_} (ID);
+  \draw (S) -- node[above] {digit} (INT);
+  \draw (INT) edge[loop below] node {digit} (INT);
+  \draw (INT) -- node[above] {\texttt{.}} (DOT);
+  \draw (DOT) -- node[above] {digit} (FL);
+  \draw (FL) edge[loop above] node {digit} (FL);
+  \draw (S) -- node[left] {\texttt{+ - * @ ( ) [ ] \{ \} , :}} (OP);
+  \draw (S) -- node[above,sloped,pos=.55] {\texttt{.}} (D1);
+  \draw (D1) -- node[above] {\texttt{.}} (DD);
+  \draw (S) to[bend right=35] node[left] {\texttt{|}} (B);
+  \draw (B) -- node[above] {\texttt{>}} (PI);
+  \draw (S) to[bend left=15] node[above,sloped,pos=.7] {\texttt{"}} (STR);
+  \draw (STR) edge[loop above] node[align=center] {other, or\\\texttt{\textbackslash} escape} (STR);
+  \draw (STR) -- node[above] {\texttt{"}} (SE);
+  \node[align=left,anchor=north west] at (3.4,-6.2) {double ring $=$ accepting state. Not drawn: \texttt{= == ! != < <= > >= / //}\\(each is one or two states like \texttt{BAR}), whitespace, and \texttt{\#} comments (skipped).};
+\end{tikzpicture}
+\caption{A simplified drawing of the lexer DFA. The complete automaton is in \texttt{report/dfa.svg}.}
+\end{figure}

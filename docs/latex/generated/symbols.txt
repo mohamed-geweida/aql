@@ -1,0 +1,19 @@
+scope builtins (parent: -): 37 symbols, 13/13 buckets used, longest chain 5
+  bucket  0: [len : builtin ?] -> [file_exists : builtin ?] -> [exp : builtin ?]
+  bucket  1: [mean : builtin ?] -> [substr : builtin ?] -> [append : builtin ?] -> [abs : builtin ?]
+  bucket  2: [chr : builtin ?]
+  bucket  3: [read_file : builtin ?] -> [exit : builtin ?] -> [rows : builtin ?] -> [tanh : builtin ?] -> [accuracy : builtin ?]
+  bucket  4: [log : builtin ?]
+  bucket  5: [write_file : builtin ?] -> [args : builtin ?] -> [shuffle : builtin ?]
+  bucket  6: [std : builtin ?] -> [normalize : builtin ?] -> [shl : builtin ?]
+  bucket  7: [sum : builtin ?] -> [str : builtin ?] -> [list : builtin ?] -> [bxor : builtin ?] -> [read_csv : builtin ?]
+  bucket  8: [linear : builtin ?] -> [argmax : builtin ?] -> [mse : builtin ?]
+  bucket  9: [pop : builtin ?]
+  bucket 10: [cols : builtin ?]
+  bucket 11: [minmax : builtin ?] -> [band : builtin ?] -> [sqrt : builtin ?]
+  bucket 12: [print : builtin ?] -> [dot : builtin ?] -> [shr : builtin ?] -> [bor : builtin ?]
+
+scope global (parent: builtins): 3 symbols, 3/13 buckets used, longest chain 1
+  bucket  1: [rate : variable float]
+  bucket  2: [position : variable float]
+  bucket  3: [initial : variable float]

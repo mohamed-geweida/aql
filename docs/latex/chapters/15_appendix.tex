@@ -1,0 +1,110 @@
+\chapter{The full grammar}\label{app:grammar}
+LL(1), 48 non-terminals, no conflicts (\code{docs/SPEC.md} section 5). \code{eps} is the empty string; \code{DOT} is the token \code{.}; \code{DOTDOT} is \code{..}; \code{PIPE} is \code{|>}.
+\begin{plain}
+Program   -> StmtList
+StmtList  -> Stmt StmtList | eps
+Stmt      -> IdStmt | If | While | For | Return | Model | Train | Record | Block
+IdStmt    -> id IdRest
+IdRest    -> = Expr | ( ArgList ) CallRest | [ IndexList ] = Expr | DOT id = Expr
+CallRest  -> = FnBody | eps
+FnBody    -> Expr | Block
+Block     -> { StmtList }
+If        -> if Expr Block ElsePart
+ElsePart  -> else ElseBody | eps
+ElseBody  -> Block | If
+While     -> while Expr Block
+For       -> for id in Expr DOTDOT Expr Block
+Return    -> return Expr
+Model     -> model id = id ( ArgList )
+Train     -> train id on Expr TrainY TrainOpts
+TrainY    -> , Expr | eps
+TrainOpts -> TrainOpt TrainOpts | eps
+TrainOpt  -> epochs Expr | alpha Expr | seed Expr | batch Expr | optimizer id
+Record    -> record id ( ArgList )
+ArgList   -> Expr ArgTail | eps
+ArgTail   -> , Expr ArgTail | eps
+Expr      -> Or PipeRest
+PipeRest  -> PIPE id CallOpt PipeRest | eps
+CallOpt   -> ( ArgList ) | eps
+Or        -> And OrRest
+OrRest    -> or And OrRest | eps
+And       -> Not AndRest
+AndRest   -> and Not AndRest | eps
+Not       -> not Not | Cmp
+Cmp       -> Add CmpRest
+CmpRest   -> RelOp Add | eps
+RelOp     -> == | != | < | > | <= | >=
+Add       -> Mul AddRest
+AddRest   -> + Mul AddRest | - Mul AddRest | eps
+Mul       -> Unary MulRest
+MulRest   -> * Unary MulRest | / Unary MulRest | // Unary MulRest
+           | % Unary MulRest | @ Unary MulRest | eps
+Unary     -> - Unary | predict id on Unary | Postfix
+Postfix   -> Primary PostRest
+PostRest  -> [ IndexList ] PostRest | DOT id PostRest | eps
+IndexList -> Index IndexTail
+IndexTail -> , Index | eps
+Index     -> Expr SliceRest | : SliceEnd
+SliceRest -> : SliceEnd | eps
+SliceEnd  -> Expr StepOpt | : StepExpr | eps
+StepOpt   -> : StepExpr | eps
+StepExpr  -> Expr | eps
+Primary   -> num | str | true | false | id CallOpt | ( Expr ) | [ ArgList ]
+\end{plain}
+Left to the semantic phase: definition parameters must be plain names; at most two indexes; slice bounds and steps must be number literals; \code{.} allows only \code{T}, \code{w}, \code{b} (and record fields); \code{|>} right side must be a function name.
+
+\chapter{Key design decisions}
+A selection from \code{docs/SPEC.md} (every decision there carries the date it was agreed, 26--29 November 2026).
+\begin{center}\small\begin{tabular}{@{}p{3.2cm}p{11.3cm}@{}}\toprule
+Area & Decision\\\midrule
+Back ends & Interpreter and native Windows x64 \code{.exe}, one front end and one IR; not a JIT.\\
+Terminators & None; newlines not significant. Safe because no statement starts with \code{( [ -} \code{not} or a literal.\\
+Variables & Python style, no \code{let}; typo warning.\\
+Functions & \code{f(x) = expr} or block; top level only; all names collected first (forward calls, mutual recursion).\\
+Generics & Per-call specialization, at most 50 copies per function.\\
+Types & \code{int} 64-bit, \code{float} 64-bit, \code{bool}, \code{vector[n]}, \code{matrix[r,c]}, \code{model}; later \code{str}, \code{list}, records, \code{?} sizes.\\
+Division & \code{/} always float; \code{//} floors; \code{\%} Python sign rule.\\
+Look-ahead & Any float assignment makes the variable float everywhere.\\
+Arrays & Copy semantics at run time; lists and records are shared references.\\
+Learning rate keyword & \code{alpha}, not \code{rate}, so the textbook line \code{position = initial + rate * 60} stays valid.\\
+Weights & Random in $[-0.1,0.1]$ via Park--Miller, seed 42 default.\\
+Floats printing & Fixed 6 decimals like Python \code{'\%.6f'}.\\
+Error recovery & Panic mode; sync tokens \code{if while for return model train \}}.\\
+Registers (v1) & Every value in a stack slot, fixed scratch registers; linear scan added in Phase 6.\\
+Official compiler & \code{build\textbackslash aqlc.exe}, written in Aql and built by itself.\\
+Exactness & Default builds are bit-identical to the interpreter; \code{-Ofast} (FMA) is opt-in.\\
+Heap & 4~GB reserved, committed in chunks; bump allocator, never frees.\\
+\bottomrule\end{tabular}\end{center}
+
+\chapter{Built-in functions}
+\begin{center}\small\begin{tabular}{@{}p{3.6cm}p{10.9cm}@{}}\toprule
+Group & Names\\\midrule
+Output & \code{print}\\
+Statistics & \code{sum mean std dot normalize minmax}\\
+Math & \code{exp log tanh abs sqrt}\\
+Data & \code{read\_csv rows cols len argmax shuffle accuracy mse}\\
+Strings & \code{len substr chr str}\\
+Lists & \code{list append pop len}\\
+Files and system & \code{read\_file write\_file file\_exists args exit}\\
+Bits & \code{shl shr band bor bxor}\\
+Models & \code{linear logistic softmax knn kmeans naive\_bayes tree network input dense conv maxpool flatten relu sigmoid tanh}\\
+Keywords & \code{if else while for in return model train on epochs alpha seed batch optimizer predict and or not true false record import}\\
+\bottomrule\end{tabular}\end{center}
+
+\chapter{Source file inventory}
+\begin{center}\small\begin{tabular}{@{}p{4.5cm}p{4.5cm}p{5.2cm}@{}}\toprule
+Phase & Python (\code{aqlc/}) & Aql (\code{selfhost/})\\\midrule
+Tokens, lexer & \code{tokens.py}, \code{lexer.py} & \code{lexer.aql}\\
+Grammar, parsing & \code{grammar.py}, \code{ll1\_parser.py}, \code{slr\_generator.py} & \code{parser.aql}\\
+Tree and AST & \code{ast\_nodes.py} & \code{ast.aql}\\
+Symbols, types & \code{symtab.py}, \code{types.py} & \code{symtab.aql}, \code{types.aql}\\
+Semantic & \code{semantic.py}, \code{errors.py} & \code{semantic.aql}\\
+Imports & \code{sources.py} & \code{sources.aql}\\
+IR & \code{ir.py} & \code{ir.aql}\\
+Optimizer & \code{optimize.py}, \code{arith.py} & \code{optimize.aql}, \code{floats.aql}\\
+Interpreter & \code{interpreter.py} & --- (Python only)\\
+Back end & \code{x64\_encoder.py}, \code{codegen\_x64.py}, \code{regalloc.py} & \code{x64.aql}\\
+Linker & \code{pe\_writer.py} & \code{pe.aql}\\
+Driver & \code{aql.py} & \code{aqlc.aql}\\
+Runtime & \multicolumn{2}{l}{\code{runtime/runtime.aql} (shared by both)}\\
+\bottomrule\end{tabular}\end{center}

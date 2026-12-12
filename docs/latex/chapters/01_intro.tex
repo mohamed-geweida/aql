@@ -1,0 +1,135 @@
+\chapter{Introduction}\label{ch:intro}
+
+\section{What is Aql?}
+\aql{} (Arabic \textit{aql}, ``mind'') is a language where a whole machine-learning experiment
+fits in a dozen lines, and where a mistake such as multiplying a $3\times4$ matrix by a
+$5\times2$ matrix is a \emph{compile-time} error with a line, a column and a caret, not a crash
+at run time:
+\outfile{err_shape_mismatch.txt}
+The compiler turns a \code{.aql} file into either of two things:
+\begin{itemize}
+  \item an \textbf{interpreter run} (\code{aql run}), which executes the intermediate code; or
+  \item a \textbf{native Windows program} (\code{aql build}), a real \code{.exe} whose
+        machine-code bytes and PE file layout were written by the compiler itself.
+\end{itemize}
+The two must print \emph{identical} output for every program. Any difference is a bug; the test
+suite checks this for every example.
+
+\section{Goals and hard constraints}
+The project is a university compiler-design assignment, so every phase had to use a classic,
+documented algorithm and be able to \emph{print its own work} (tokens, trees, tables, code) for the report.
+The constraints fixed on day one (and never broken) are:
+\begin{enumerate}
+  \item No gcc, clang, LLVM, NASM or any existing compiler, assembler or linker as a back end.
+  \item No parser generators or lexer libraries (no lex/yacc/ANTLR/PLY, no regular-expression
+        shortcuts in the main lexer). The lexer is a hand-written DFA.
+  \item Python 3.11+, \textbf{standard library only}, so that it runs on any Windows machine.
+  \item The native back end writes its own x86-64 machine code and its own PE \code{.exe},
+        importing only \code{kernel32.dll}. There is no C runtime.
+  \item The interpreter and the native \code{.exe} print identical output.
+  \item Long-term: rewrite the compiler in \aql{} itself (self-hosting).
+\end{enumerate}
+
+\section{The pipeline at a glance}
+Figure~\ref{fig:pipeline} shows every stage. The same front end and the same intermediate code
+feed both back ends.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=7mm and 6mm,every node/.style={font=\small}]
+  \node[box] (src) {\texttt{.aql} source\\+ \texttt{import}s};
+  \node[box,right=of src] (lex) {DFA lexer\\(tokens, line:col)};
+  \node[box,right=of lex] (par) {LL(1) parser\\panic mode};
+  \node[box,below=of par] (ast) {AST};
+  \node[box,left=of ast] (sem) {Semantic analysis\\types, shapes,\\symbol table};
+  \node[box,left=of sem] (tac) {Three-address\\code (TAC)};
+  \node[box,below=of tac] (opt) {Optimizer\\(\texttt{-O1})};
+  \node[boxo,right=of opt] (int) {Interpreter\\\texttt{aql run}};
+  \node[boxg,below=of opt] (cg) {x86-64 code\\generation};
+  \node[boxg,right=of cg] (asm) {Own assembler\\(encoder)};
+  \node[boxg,right=of asm] (pe) {Own PE32+\\linker};
+  \node[boxg,right=of pe] (exe) {\texttt{program.exe}};
+  \draw[arr] (src)--(lex); \draw[arr] (lex)--(par); \draw[arr] (par)--(ast);
+  \draw[arr] (ast)--(sem); \draw[arr] (sem)--(tac); \draw[arr] (tac)--(opt);
+  \draw[arr] (opt)--(int); \draw[arr] (opt)--(cg); \draw[arr] (cg)--(asm);
+  \draw[arr] (asm)--(pe); \draw[arr] (pe)--(exe);
+  \node[boxp,above=of src,xshift=22mm] (rt) {\texttt{runtime/runtime.aql} (written in \aql, goes through the same pipeline)};
+  \draw[arr,dashed,aqlpurple] (rt.south) -- ++(0,-3mm) -| (tac.north);
+\end{tikzpicture}
+\caption{The Aql compilation pipeline. The runtime library is itself an Aql program.}\label{fig:pipeline}
+\end{figure}
+
+\section{The project at a glance}
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Item & Size (measured with \texttt{wc -l})\\\midrule
+Python compiler (stage 0), \texttt{aqlc/} & about 6,200 lines in 20 modules\\
+Compiler rewritten in Aql, \texttt{selfhost/} & about 8,000 lines in 13 files\\
+Runtime library in Aql, \texttt{runtime/runtime.aql} & about 2,300 lines\\
+Unit-test files, \texttt{tests/} & 20 files, 154 test methods\\
+Example programs, \texttt{examples/} & 9 programs + 3 error programs\\
+Datasets, \texttt{data/} & Iris (150 rows), digits (1,797 rows)\\
+Git history & 33 commits, 27 November -- 29 November 2026\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Repository layout}
+\begin{figure}[H]
+\centering\small
+\begin{tabular}{@{}ll@{}}
+\texttt{aql.py} & command line of the Python compiler (stage 0)\\
+\texttt{aqlc/} & the Python compiler, one module per phase\\
+\texttt{selfhost/} & the compiler written in Aql (\texttt{aqlc.aql} is the driver)\\
+\texttt{runtime/runtime.aql} & the runtime library, written in Aql\\
+\texttt{examples/} & example programs (also test inputs); \texttt{errors/} shows diagnostics\\
+\texttt{data/} & \texttt{iris.csv}, \texttt{digits.csv}, \texttt{digits\_small.csv}\\
+\texttt{tests/} & unittest suites; \texttt{golden/} expected outputs; \texttt{programs/} test inputs\\
+\texttt{tools/} & \texttt{bootstrap.ps1}, \texttt{demo.ps1}, \texttt{benchmark.py}, \texttt{make\_report.py}\\
+\texttt{docs/} & \texttt{SPEC.md}, \texttt{PLAN.md}, and this document (\texttt{latex/})\\
+\texttt{report/} & technical report material (SVG diagrams, appendices)\\
+\texttt{build/} & generated \texttt{.exe} files (git-ignored)\\
+\end{tabular}
+\caption{Repository layout.}
+\end{figure}
+
+\section{How the work was organized}
+The work followed a written plan, \code{docs/PLAN.md}, split into phases that each end with
+acceptance checks, and a written specification, \code{docs/SPEC.md}, which records \emph{every}
+design decision with the date it was agreed. The rule was: \textbf{never change a design decision
+silently}; if something was missing or did not work, stop, ask, agree, and update the spec.
+Table~\ref{tab:phases} lists the phases; Part~I follows them in order.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}clll@{}}
+\toprule
+Phase & Goal & Chapter here & Status\\\midrule
+0 & Project setup & \ref{ch:intro} & done\\
+1 & Front end: lexer, grammar tools, LL(1) parser, panic mode, SLR(1) & \ref{ch:front} & done\\
+2 & Semantic analysis: AST, symbol table, types, shapes, specialization & \ref{ch:sem} & done\\
+3 & TAC, optimizer, runtime, interpreter & \ref{ch:ir} & done\\
+4--5 & Native back end: encoder, PE writer, code generation, vectors and models & \ref{ch:native} & done\\
+6--7 & Tests in both modes, benchmark, report, demo & \ref{ch:results} & done\\
+8 & Self-hosting: Aql compiles itself & \ref{ch:self} & done\\
+9 & Fast kernels, runtime sizes, datasets, ML models up to CNNs & \ref{ch:ml} & items ticked\\
+\bottomrule
+\end{tabular}
+\caption{The phases of the project (from \texttt{docs/PLAN.md}). Phase 9 is still marked ``in progress'' in the plan's header table, but every one of its checklist items is ticked.}\label{tab:phases}
+\end{table}
+
+The git history shows when the work really happened (the dates in the plan are the schedule; these are the commits):
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lp{12.2cm}@{}}
+\toprule
+Date (2026) & Commits (time of day in brackets)\\\midrule
+27 Nov & Project setup (17:15); Phase 1 front end (17:47); Phase 2 semantic analysis (18:07); Phase 3 TAC, optimizer, interpreter (18:35); Phases 4 and 5 native back end (18:48, 18:50); Phase 6 tests, benchmark, report (19:16); Phase 7 demo (19:28); Phase 8a--8d strings, lists, records, bits and files (19:42--20:14); Phase 8e lexer, parser, AST, semantic analysis, TAC, optimizer, x86-64 back end and \texttt{.exe} writer rewritten in Aql (20:20--23:38)\\
+28 Nov & Imports and bootstrap (16:06); \texttt{build\textbackslash aqlc.exe} becomes the official compiler (16:17); README (16:18); Phase 9a kernel, threads, \texttt{-Ofast} (18:29); 9b data and math (19:09); 9c models (20:48); 9d dense networks (21:18); 9e CNN (21:42); 9f benchmark (22:11); element-wise fusion (22:53)\\
+29 Nov & Element-wise kernel (00:15); faster matrix product with cache blocking and threads (06:29)\\
+\bottomrule
+\end{tabular}
+\caption{The 33 commits of the repository, grouped by day.}
+\end{table}
+

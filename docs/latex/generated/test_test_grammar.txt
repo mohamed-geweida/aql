@@ -1,0 +1,11 @@
+test_first_sets (test_grammar.TestGrammar.test_first_sets) ... ok
+test_follow_sets (test_grammar.TestGrammar.test_follow_sets) ... ok
+test_left_recursion_removal_gives_the_ll1_rules (test_grammar.TestGrammar.test_left_recursion_removal_gives_the_ll1_rules) ... ok
+test_non_ll1_grammar_is_rejected_with_cell (test_grammar.TestGrammar.test_non_ll1_grammar_is_rejected_with_cell) ... ok
+test_printing (test_grammar.TestGrammar.test_printing) ... ok
+test_size_and_no_conflicts (test_grammar.TestGrammar.test_size_and_no_conflicts) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.007s
+
+OK

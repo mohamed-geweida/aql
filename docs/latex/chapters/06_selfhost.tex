@@ -1,0 +1,71 @@
+\chapter{Phase 8 -- Self-hosting: the compiler compiles itself}\label{ch:self}
+\textbf{Goal.} The Python compiler is only ``stage 0''. The long-term goal from the first day was to rewrite the
+compiler \emph{in \aql{}} and use it to compile itself, so that Python is needed only once, to bootstrap.
+
+\section{What the language needed first}
+Writing a compiler needs data structures that \aql{} did not have. The design was agreed before any code was written
+(\code{docs/SPEC.md} section 7a), then added one step at a time, each with tests in both back ends:
+\begin{center}\small
+\begin{tabular}{@{}p{1.1cm}p{8.2cm}p{5.2cm}@{}}\toprule
+Step & Addition & Why a compiler needs it\\\midrule
+8a & real \code{str} type (bytes, \code{len}, \code{s[i]}, \code{substr}, \code{+}, \code{chr}, \code{str(x)}) & source text, token text\\
+8b & growable \code{list[T]} (\code{append}, \code{pop}, shared references) & token lists, symbol chains\\
+8c & \code{record Name(a, b)} with shared references & tree nodes, tokens, symbols\\
+8d & bit functions \code{shl shr band bor bxor}; \code{read\_file write\_file args exit}; 4~GB heap & machine code bytes, files, command line\\
+8e & \code{import "file.aql"} & the compiler is 13 files\\
+\bottomrule\end{tabular}\end{center}
+There is no dictionary type: hash tables are written in \aql{} (\code{selfhost/symtab.aql}).
+
+\section{The compiler in Aql, phase by phase}
+Each Python module was rewritten as an Aql file, \emph{in pipeline order}, and after each one the tests required the
+Aql version to print \textbf{exactly the same} as the Python version, on every example and on the compiler's own source.
+\begin{center}\small
+\begin{tabular}{@{}p{4.9cm}p{4.6cm}p{5.6cm}@{}}\toprule
+Python (stage 0) & Aql (\code{selfhost/}) & Must match byte for byte\\\midrule
+\code{lexer.py} & \code{lexer.aql} & \code{--tokens}\\
+\code{grammar.py}, \code{ll1\_parser.py} & \code{parser.aql} & \code{--tree} (and all syntax errors)\\
+\code{ast\_nodes.py} & \code{ast.aql} & \code{--ast}\\
+\code{symtab.py}, \code{types.py}, \code{semantic.py} & \code{symtab.aql}, \code{types.aql}, \code{semantic.aql} & \code{--symbols}, all semantic errors\\
+\code{ir.py} & \code{ir.aql} & \code{--tac -O0} (about 53,000 lines for the compiler itself)\\
+\code{optimize.py}, \code{arith.py} & \code{optimize.aql}, \code{floats.aql} & \code{--tac -O1}\\
+\code{x64\_encoder.py}, \code{regalloc.py}, \code{codegen\_x64.py} & \code{x64.aql} & \code{--asm} (about 190,000 lines)\\
+\code{pe\_writer.py} & \code{pe.aql} & the \code{.exe} bytes\\
+\code{sources.py} & \code{sources.aql} & imports with correct file/line in errors\\
+\bottomrule\end{tabular}\end{center}
+The SLR(1) generator and the interpreter stay in Python only.
+
+\textbf{Bugs found on the way.} Writing a big program in your own language is the best test of that language.
+Two real compiler bugs surfaced and were fixed in the Python compiler (not just worked around):
+(1) with long mutual recursion the TAC generator used a stale provisional copy of a function;
+(2) recursive functions with no \code{return} stayed provisional forever. A third, unrelated limit appeared in Phase 9a:
+the compiler building itself needed 4.0~GB of its 4~GB heap, so strings were repacked 8 bytes per cell, bringing it to 1.9~GB.
+
+\section{The bootstrap}
+\code{tools/bootstrap.ps1} performs the bootstrap in three steps (Figure~\ref{fig:boot}):
+\begin{enumerate}
+  \item \textbf{Stage 0:} the Python compiler builds \code{build\textbackslash aqlc.exe} from \code{selfhost/aqlc.aql} (and the 12 files it imports).
+  \item \textbf{Stage 1:} that \code{aqlc.exe} (run from a copy, because Windows will not let a running \code{.exe} overwrite itself) builds the same source again.
+  \item \textbf{Check:} the two files are compared by SHA-256; if they differ the script fails.
+\end{enumerate}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small,node distance=14mm]
+  \node[boxo] (py) {Python compiler\\(stage 0)};
+  \node[box,right=of py,xshift=4mm] (src) {\texttt{selfhost/}\\\texttt{aqlc.aql}\\+ 12 files};
+  \node[boxg,below=of src] (s1) {\texttt{aqlc.exe}\\(stage 1)};
+  \node[boxg,right=of s1,xshift=36mm] (s2) {\texttt{aqlc.exe}\\(stage 2)};
+  \node[boxp,right=of s2] (eq) {SHA-256\\identical?};
+  \draw[arr] (py) -- node[lbl,above]{builds} (src.west |- py);
+  \draw[arr] (src) -- node[lbl,right]{compiled by Python} (s1);
+  \draw[arr] (s1) -- node[lbl,above]{builds the same source} (s2);
+  \draw[arr] (s2) -- (eq);
+  \draw[arr] (s1.south) -- ++(0,-8mm) -| node[lbl,pos=.2,below]{compare} (eq.south);
+  \node[font=\scriptsize,below=14mm of s2,align=center] {identical $\Rightarrow$ the compiler reproduces itself exactly.\\\texttt{build\textbackslash aqlc.exe} is now the official compiler.};
+\end{tikzpicture}
+\caption{The bootstrap. Stage 2 equals stage 1, byte for byte.}\label{fig:boot}
+\end{figure}
+
+On success the script prints \code{identical (SHA-256 ...): build\textbackslash aqlc.exe compiled itself}. A unit test
+repeats the check. From then on, \textbf{the official compiler is \code{build\textbackslash aqlc.exe}}, written in \aql{} and
+built by itself. Python is still needed to build it the first time, and for the interpreter (\code{run}) and the
+grammar-table listings (\code{--grammar}, \code{--first-follow}, \code{--ll1-table}, \code{--trace}, \code{--slr}).

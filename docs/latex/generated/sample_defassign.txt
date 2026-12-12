@@ -1,0 +1,3 @@
+docs/latex/samples/defassign.aql:6:7: error: 'y' may be used before it is assigned
+print(y)
+      ^

@@ -1,0 +1,145 @@
+\chapter{Phase 1 -- The front end}\label{ch:front}
+The front end reads text and decides whether it is a valid program. It has four parts: the lexer
+(Section~\ref{sec:lexer}), the grammar tools (\ref{sec:grammar}), the predictive parser with error
+recovery (\ref{sec:parser}) and an SLR(1) generator (\ref{sec:slr}). Everything here corresponds
+to textbook chapters on lexical analysis, grammars, and predictive and LR parsing.
+
+\section{The lexer: a hand-written DFA}\label{sec:lexer}
+\textbf{Goal.} Turn characters into tokens (\code{id}, \code{num}, \code{str}, keywords,
+operators), each with its line and column.
+
+\textbf{How.} The lexer is a \emph{deterministic finite automaton}: a table of states and a
+transition function written out by hand in \code{aqlc/lexer.py} (no \code{re} module). It uses
+the \textbf{longest-match rule}: run the automaton as far as it can go, remember the last state
+that was accepting, and cut the token there. Two consequences matter in \aql{}:
+\begin{itemize}
+  \item \code{0..10} becomes \code{0}, \code{..}, \code{10}: after \code{0.} a digit is required for a
+        float, so the automaton backs up to the integer.
+  \item \code{m.T} becomes \code{m}, \code{.}, \code{T}, and \code{v[::2]} contains two separate \code{:}
+        tokens (there is no \code{::} token).
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lll@{}}\toprule
+Token kind & Pattern & Example\\\midrule
+\code{id} & \code{[A-Za-z\_][A-Za-z0-9\_]*}, not a keyword & \code{position}\\
+keywords & the identifier pattern checked against the keyword table & \code{if}, \code{train}\\
+\code{num} & \code{[0-9]+} or \code{[0-9]+\textbackslash.[0-9]+} & \code{60}, \code{2.5}\\
+\code{str} & \code{"} (any char but \code{"} \code{\textbackslash} newline, or \code{\textbackslash"} \code{\textbackslash\textbackslash} \code{\textbackslash n})* \code{"} & \code{"total:"}\\
+operators & \code{|> .. // == != <= >= = + - * / \% @ < > ( ) [ ] \{ \} , : .} & \code{|>}\\
+skipped & whitespace, comments \code{\#...} to end of line & \\
+\bottomrule\end{tabular}
+\caption{Token classes of Aql.}
+\end{table}
+
+\input{chapters/fig_dfa}
+
+\textbf{Errors.} A bad character or an unterminated string is reported and the lexer \emph{keeps
+going}, so all lexical errors of a file appear in one run.
+
+\textbf{Result for the running example.} The classic textbook line \code{position = initial + rate * 60}
+is used by every phase in this document. Its program is:
+\aqlfile{examples/phases.aql}
+and \code{aqlc --tokens} prints:
+\outfile{tokens.txt}
+
+\section{The grammar and its transformations}\label{sec:grammar}
+The \aql{} grammar is stored \emph{as data} in \code{aqlc/grammar.py}, in one place only. It is
+LL(1): 48 non-terminals and zero conflicts (it had 45 at first; records and train options added
+three, and the check was repeated each time). The statement part is:
+\begin{plain}
+Program   -> StmtList
+StmtList  -> Stmt StmtList | eps
+Stmt      -> IdStmt | If | While | For | Return | Model | Train | Record | Block
+IdStmt    -> id IdRest
+IdRest    -> = Expr | ( ArgList ) CallRest | [ IndexList ] = Expr | DOT id = Expr
+If        -> if Expr Block ElsePart
+For       -> for id in Expr DOTDOT Expr Block
+Train     -> train id on Expr TrainY TrainOpts
+\end{plain}
+The full grammar is in Appendix~\ref{app:grammar}.
+
+\subsection{Removing left recursion and left factoring}
+An LL(1) parser cannot use \code{Add -> Add + Mul}: it would expand \code{Add} forever. The rule
+$A \rightarrow A\alpha \mid \beta$ is rewritten as $A\rightarrow\beta A'$,
+$A'\rightarrow\alpha A' \mid \varepsilon$. The compiler performs these steps itself, starting
+from the natural expression grammar, prints each step (\code{--grammar}), and a unit test checks that
+the result is \emph{exactly} the grammar the parser uses. A part of that output:
+\outfile{grammar.txt}
+
+Operator precedence, lowest to highest, is built into the rule layers:
+\begin{center}\code{|>} $<$ \code{or} $<$ \code{and} $<$ \code{not} $<$ comparison $<$
+\code{+ -} $<$ \code{* / // \% @} $<$ unary \code{-} and \code{predict} $<$ indexing, \code{.field}, call.\end{center}
+
+\subsection{FIRST and FOLLOW}
+\code{FIRST(X)} is the set of terminals that can start a string derived from $X$;
+\code{FOLLOW(A)} is the set of terminals that can come right after $A$. Both are computed by the
+textbook fixed-point algorithm (repeat until nothing changes) in \code{grammar.py} and printed by
+\code{--first-follow}:
+\outfile[lastline=40]{first_follow.txt}
+
+\subsection{The predictive parsing table}
+For each production $A\rightarrow\alpha$, put it in cell $M[A,a]$ for every $a$ in
+$\mathrm{FIRST}(\alpha)$, and (if $\alpha$ can vanish) for every $a$ in $\mathrm{FOLLOW}(A)$. If any cell
+receives two productions the grammar is not LL(1); the tool reports the cell. A test feeds it a
+deliberately ambiguous grammar to prove it notices. For \aql{}'s grammar the conflict report is empty.
+\outfile[lastline=14]{ll1_table.txt}
+
+\section{The LL(1) parser and panic-mode recovery}\label{sec:parser}
+The parser (\code{aqlc/ll1\_parser.py}) is \emph{table-driven with an explicit stack}, not
+recursive descent. Algorithm: push \code{\$} and the start symbol; repeat---if the top is a
+terminal, it must match the next token; if it is a non-terminal, look up $M[A,a]$ and replace $A$
+on the stack by the right-hand side. Figure~\ref{fig:ll1} shows the machine.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small]
+  \node[box,minimum width=3cm] (inp) {input: \texttt{id = num id = num\ldots\ \$}};
+  \node[box,below=10mm of inp,minimum width=3cm,minimum height=2.2cm,align=center] (stk) {stack\\[1mm]\texttt{StmtList}\\\texttt{IdRest}\\\texttt{id}};
+  \node[boxp,right=18mm of stk] (drv) {predictive\\parser\\driver};
+  \node[boxo,right=18mm of drv] (tab) {table $M[A,a]$};
+  \node[boxg,below=10mm of drv] (out) {output: productions\\= parse tree};
+  \draw[arr] (inp.east) -| (drv.north);
+  \draw[arr] (stk) -- node[lbl]{top} (drv);
+  \draw[arr] (drv) -- node[lbl]{look up} (tab);
+  \draw[arr] (drv) -- (out);
+\end{tikzpicture}
+\caption{The table-driven predictive parser.}\label{fig:ll1}
+\end{figure}
+
+The \code{--trace} flag prints every step as \emph{stack | input | action}, exactly the format of
+the textbook's worked examples (first lines for the running example):
+\outfile[lastline=18]{trace.txt}
+The result is a parse tree (\code{--tree}). Because the expression grammar has one layer per
+precedence level, a single number such as \code{10.0} goes through ten levels
+(\code{Expr, Or, And, Not, Cmp, Add, Mul, Unary, Postfix, Primary}):
+\outfile[lastline=26]{tree.txt}
+
+\subsection{Panic mode}
+When the parser meets a token that fits nothing, it does not stop. \textbf{Panic-mode recovery}:
+report the error, then skip input tokens up to a \emph{synchronizing token}
+(\code{if while for return model train \}} or end of file), pop the stack until a state that can
+continue, and carry on. The result is that \emph{every} syntax error in a file is reported, not only the first.
+\aqlfile{examples/errors/many_syntax.aql}
+\outfile{err_many_syntax.txt}
+A unit test also checks that recovery always terminates, even on garbage input.
+
+\section{SLR(1): the bottom-up alternative}\label{sec:slr}
+For comparison with LL(1), \code{aqlc/slr\_generator.py} builds an \textbf{SLR(1)} parser for the
+\emph{naturally left-recursive} expression grammar (no rewriting needed in bottom-up parsing):
+\begin{enumerate}
+  \item add an augmented start rule $E'\rightarrow E$;
+  \item compute the LR(0) item sets with \textbf{closure} and \textbf{goto};
+  \item fill the ACTION/GOTO tables, using FOLLOW sets to decide reductions;
+  \item run a shift-reduce driver and print its trace.
+\end{enumerate}
+\code{python aql.py --slr} prints the item sets and tables (the full listing is in
+\code{report/appendix\_slr.txt}); the beginning is:
+\outfile[lastline=14]{slr.txt}
+The unit tests check there are no shift/reduce or reduce/reduce conflicts, and that parsing
+\code{a + b * c} reduces \code{b * c} first (precedence), and that a conflicting grammar is
+reported.
+
+\section{Phase 1 result}
+Acceptance (all met): \code{--tokens}, \code{--tree}, \code{--first-follow}, \code{--ll1-table} and
+\code{--slr} work on every example; a file with several errors reports all of them with correct
+line and column; the Phase 1 tests pass (lexer 12, grammar 6, LL(1) 8, SLR 6 test methods).

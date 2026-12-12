@@ -1,0 +1,8 @@
+2 ["first", "second"]
+1024 -4 8 14 6 1 2
+P(name="q\"t", xs=["a", "b\\c"]) [P(name="q\"t", xs=["a", "b\\c"]), P(name="z", xs=[])]
+[2.500000] [[true]] [3.000000, 7.000000]
+14 line2
+true
+true false
+runtime error line 22: cannot read file "build/no_such_file.txt"

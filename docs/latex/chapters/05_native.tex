@@ -1,0 +1,101 @@
+\chapter{Phases 4--5 -- The native back end}\label{ch:native}
+This is where \aql{} stops being ``a program that reads programs'' and becomes a real compiler:
+it writes a Windows executable \emph{byte by byte}, with no assembler or linker from anyone else.
+The work was split in three: an encoder (the assembler), a PE writer (the linker), and a code
+generator that connects the TAC to them.
+
+\section{The x86-64 encoder (our assembler)}
+\code{aqlc/x64\_encoder.py} turns instructions such as \code{mov rax, rbx} into bytes. An x86-64
+instruction is built from optional parts (Figure~\ref{fig:enc}); the encoder emits each by hand.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small]
+  \foreach \x/\w/\t/\c in {0/1.6/{REX\\prefix}/aqlorange, 1.7/1.6/{opcode}/aqlblue, 3.4/1.6/{ModRM}/aqlgreen, 5.1/1.6/{SIB\\(optional)}/aqlpurple, 6.8/2.0/{displacement\\(0/1/4 bytes)}/aqlred, 8.9/2.0/{immediate\\(0/1/4/8 bytes)}/gray}
+    { \node[draw=\c,fill=\c!10,minimum width=\w cm-1mm,minimum height=10mm,align=center,anchor=west] at (\x,0) {\t}; }
+\end{tikzpicture}
+\caption{Anatomy of an x86-64 instruction, as emitted by the encoder.}\label{fig:enc}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Integer instructions:} \code{mov lea add sub imul idiv cqo neg cmp test setcc movzx jmp jcc call ret push pop}.
+  \item \textbf{SSE2 for floats:} \code{addsd subsd mulsd divsd sqrtsd cvtsi2sd cvttsd2si ucomisd}. Floats travel
+        as bit patterns with \code{movq}; negation flips the sign bit with an integer \code{xor}.
+  \item \textbf{Labels and fix-ups:} a forward jump emits a placeholder that is patched once the label is known;
+        \textbf{RIP-relative} addressing reaches data sections and the import table.
+  \item \textbf{AVX/VEX} and packed SSE2 encodings were added in Phase 9 for the matrix kernel.
+\end{itemize}
+\textbf{How it was tested:} \code{tests/test\_x64\_encoder.py} checks byte-exact encodings against reference bytes
+(for example \code{mov rax, rbx} must be \code{48 89 D8}).
+
+\section{The PE writer (our linker)}
+\code{aqlc/pe\_writer.py} writes a \textbf{PE32+} file, the format Windows loads. Figure~\ref{fig:pe}
+shows the layout the writer produces.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small]
+  \def\w{11}
+  \foreach \y/\h/\t/\c in {0/0.7/{DOS header + stub (``MZ'')}/gray,
+        -0.8/0.5/{PE signature ``PE\textbackslash0\textbackslash0''}/gray,
+        -1.4/0.6/{COFF header (machine = x86-64, 4 sections)}/aqlorange,
+        -2.1/0.9/{Optional header PE32+ (entry point, image base, alignment 0x1000/0x200, data directories)}/aqlorange,
+        -3.2/0.6/{Section table}/aqlorange,
+        -4.1/1.2/{\textbf{.text} -- machine code (compiled program + runtime)}/aqlblue,
+        -5.5/0.8/{\textbf{.rdata} -- constants (strings, float constants)}/aqlgreen,
+        -6.5/0.8/{\textbf{.data} -- writable globals}/aqlpurple,
+        -7.5/1.0/{\textbf{.idata} -- import table: kernel32.dll}/aqlred}
+    { \node[draw=\c,fill=\c!12,minimum width=\w cm,minimum height=\h cm,text width=\w cm-4mm,align=center,anchor=north west] at (0,\y) {\t}; }
+  \node[right,font=\scriptsize,align=left] at (0,-9.3) {imports: \texttt{GetStdHandle}, \texttt{WriteFile}, \texttt{ExitProcess},\\
+    \texttt{VirtualAlloc} (+ \texttt{CreateFileA}, \texttt{ReadFile}, \texttt{CloseHandle},\\\texttt{GetCommandLineA}, \texttt{CreateThread}, \dots\ later)};
+\end{tikzpicture}
+\caption{Layout of an Aql-generated \texttt{.exe}. File alignment 0x200, section alignment 0x1000.}\label{fig:pe}
+\end{figure}
+
+The loader fills in the real addresses of the \code{kernel32.dll} functions at start-up; the program then calls them
+through the import table. There is no C runtime: the only operating-system services used are writing to the console
+(\code{WriteFile}), allocating memory (\code{VirtualAlloc}), reading and writing files, threads, and exiting.
+\textbf{First milestone:} a hand-built \code{.exe} that prints ``hello'' and exits with code 0 --- run on real Windows.
+\code{tests/test\_pe.py} checks headers, sections and imports.
+
+\section{The code generator}
+\code{aqlc/codegen\_x64.py} translates each TAC function to machine code following the \textbf{Windows x64
+calling convention} (Figure~\ref{fig:frame}):
+\begin{itemize}
+  \item first four integer arguments in \code{RCX, RDX, R8, R9}; floats in \code{XMM0--XMM3}; results in \code{RAX}/\code{XMM0};
+  \item the caller reserves 32 bytes of \emph{shadow space}; the stack is 16-byte aligned at every \code{call};
+  \item \code{R15} holds the heap base and \code{R14} the frame of \code{main}, where globals live.
+\end{itemize}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\small]
+  \foreach \y/\t/\c in {0/{return address}/gray, -0.7/{saved \texttt{rbp}}/gray, -1.4/{saved \texttt{rbx}, \texttt{rsi}, \texttt{rdi}}/aqlpurple,
+                         -2.1/{locals and temporaries (8 bytes each)}/aqlblue, -2.8/{outgoing arguments 5+}/aqlorange,
+                         -3.5/{shadow space (32 bytes)}/aqlred}
+    { \node[draw=\c,fill=\c!12,minimum width=7cm,minimum height=6mm,anchor=north west] at (0,\y) {\t}; }
+  \draw[arr] (-0.7,0) -- node[left,font=\scriptsize,rotate=90,above]{stack grows down} (-0.7,-3.9);
+  \node[font=\scriptsize,anchor=west] at (7.3,-0.4) {\texttt{rbp} points here};
+  \node[font=\scriptsize,anchor=west] at (7.3,-3.8) {\texttt{rsp} (16-byte aligned)};
+\end{tikzpicture}
+\caption{A stack frame (the prologue is visible in the listing below: \texttt{push rbp; mov rbp, rsp; sub rsp, 64}).}\label{fig:frame}
+\end{figure}
+
+\textbf{Register allocation.} The first version put every variable and temporary in a stack slot and used fixed scratch
+registers (\code{RAX RCX RDX R8}, \code{XMM0 XMM1}) for each instruction---simple and correct. In Phase 6
+\textbf{linear-scan register allocation} (\code{aqlc/regalloc.py}) was added: it computes each variable's
+live interval, then assigns the busiest ones to the callee-saved registers \code{RBX RSI RDI R12 R13},
+spilling the rest. The measured speed-up was \emph{nothing worth having} (the report states this honestly,
+Chapter~\ref{ch:results}), but it is correct and tested (4 tests in \code{test\_regalloc.py}).
+
+The machine code that the compiler generates for \code{main} of the running example
+(\code{--asm}: address, bytes, instruction). The three \code{rbx/rsi/rdi} moves are the register allocator at work:
+\outfile{asm_main.txt}
+
+\section{Native vectors, matrices, models (Phase 5)}
+Phase 5 made the \emph{runtime} compile natively as well: a bump allocator behind \code{VirtualAlloc}, bounds-check calls
+that carry line numbers, matrix routines, slicing, reductions, \code{train} and \code{predict}. Runtime errors are
+printed to standard output followed by \code{ExitProcess(1)}.
+
+\textbf{The rule that kept everything honest:} after every change, every example is run through the interpreter and as an
+\code{.exe}, and the outputs must match \emph{exactly}. This found real bugs on both sides.
+For \code{examples/linreg.aql} the interpreter and the \code{.exe} both print:
+\outfile{exe_linreg.txt}
+(The full outputs for every example are in Chapter~\ref{ch:examples}.)

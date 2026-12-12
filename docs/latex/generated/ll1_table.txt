@@ -1,0 +1,31 @@
+LL(1) predictive parsing table M[A, a] (numbers = productions listed below)
+
+Program    for:0  id:0  if:0  model:0  record:0  return:0  train:0  while:0  {:0  $:0
+StmtList   for:1  id:1  if:1  model:1  record:1  return:1  train:1  while:1  {:1  }:2  $:2
+Stmt       for:6  id:3  if:4  model:8  record:10  return:7  train:9  while:5  {:11
+IdStmt     id:12
+IdRest     (:14  =:13  DOT:16  [:15
+CallRest   =:17  for:18  id:18  if:18  model:18  record:18  return:18  train:18  while:18  {:18  }:18  $:18
+FnBody     (:19  -:19  [:19  false:19  id:19  not:19  num:19  predict:19  str:19  true:19  {:20
+Block      {:21
+If         if:22
+ElsePart   else:23  for:24  id:24  if:24  model:24  record:24  return:24  train:24  while:24  {:24  }:24  $:24
+ElseBody   if:26  {:25
+While      while:27
+For        for:28
+Return     return:29
+Model      model:30
+Train      train:31
+TrainY     ,:32  alpha:33  batch:33  epochs:33  for:33  id:33  if:33  model:33  optimizer:33  record:33  return:33  seed:33  train:33  while:33  {:33  }:33  $:33
+TrainOpts  alpha:34  batch:34  epochs:34  for:35  id:35  if:35  model:35  optimizer:34  record:35  return:35  seed:34  train:35  while:35  {:35  }:35  $:35
+TrainOpt   alpha:37  batch:39  epochs:36  optimizer:40  seed:38
+Record     record:41
+ArgList    (:42  ):43  -:42  [:42  ]:43  false:42  id:42  not:42  num:42  predict:42  str:42  true:42
+ArgTail    ):45  ,:44  ]:45
+Expr       (:46  -:46  [:46  false:46  id:46  not:46  num:46  predict:46  str:46  true:46
+PipeRest   ):48  ,:48  ::48  DOTDOT:48  PIPE:47  ]:48  alpha:48  batch:48  epochs:48  for:48  id:48  if:48  model:48  optimizer:48  record:48  return:48  seed:48  train:48  while:48  {:48  }:48  $:48
+CallOpt    !=:50  %:50  (:49  ):50  *:50  +:50  ,:50  -:50  /:50  //:50  ::50  <:50  <=:50  ==:50  >:50  >=:50  @:50  DOT:50  DOTDOT:50  PIPE:50  [:50  ]:50  alpha:50  and:50  batch:50  epochs:50  for:50  id:50  if:50  model:50  optimizer:50  or:50  record:50  return:50  seed:50  train:50  while:50  {:50  }:50  $:50
+Or         (:51  -:51  [:51  false:51  id:51  not:51  num:51  predict:51  str:51  true:51
+OrRest     ):53  ,:53  ::53  DOTDOT:53  PIPE:53  ]:53  alpha:53  batch:53  epochs:53  for:53  id:53  if:53  model:53  optimizer:53  or:52  record:53  return:53  seed:53  train:53  while:53  {:53  }:53  $:53
+And        (:54  -:54  [:54  false:54  id:54  not:54  num:54  predict:54  str:54  true:54
+... (132 more lines)

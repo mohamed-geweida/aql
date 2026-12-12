@@ -1,0 +1,167 @@
+\chapter{The example programs}\label{ch:examples}
+
+The \code{examples/} folder holds nine programs. They are used three ways: to learn the language, as inputs of the test suite, and in the demo.
+For each one this chapter shows the source, the exact command lines, and the output. \textbf{The output of \code{aql run} (interpreter) and of the \code{.exe} was captured separately and compared by the script that generated this document}; the files shown here are the \code{.exe} output, and they equal the interpreter's output (and \code{tests/golden/NAME.out}).
+
+\note{Run every command from the project folder. The \code{build} folder must exist (the bootstrap script creates it). Paths such as \code{data/iris.csv} inside programs are relative to the folder you run from.}
+
+\section{\texttt{hello.aql}}
+
+\textbf{What it shows.} Smallest program: text and numbers. \textbf{Features:} Printing, \code{/} and \code{//} and \code{\%}.
+
+\aqlfile{examples/hello.aql}
+
+\begin{ps}
+python aql.py run examples\hello.aql          # interpreter
+build\aqlc.exe build examples\hello.aql      # makes build\hello.exe
+build\hello.exe                                # native
+\end{ps}
+
+\outfile{exe_hello.txt}
+
+\section{\texttt{phases.aql}}
+
+\textbf{What it shows.} The textbook example \code{position = initial + rate * 60}. \textbf{Features:} Constant folding: the optimizer replaces the computation by \code{160.0}.
+
+\aqlfile{examples/phases.aql}
+
+\begin{ps}
+python aql.py run examples\phases.aql          # interpreter
+build\aqlc.exe build examples\phases.aql      # makes build\phases.exe
+build\phases.exe                                # native
+\end{ps}
+
+\outfile{exe_phases.txt}
+
+\section{\texttt{fact.aql}}
+
+\textbf{What it shows.} Recursion, \code{else if}, \code{while}, \code{for}. \textbf{Features:} Specialization, definite assignment, short-circuit \code{and}.
+
+\aqlfile{examples/fact.aql}
+
+\begin{ps}
+python aql.py run examples\fact.aql          # interpreter
+build\aqlc.exe build examples\fact.aql      # makes build\fact.exe
+build\fact.exe                                # native
+\end{ps}
+
+\outfile{exe_fact.txt}
+
+\section{\texttt{vectors.aql}}
+
+\textbf{What it shows.} Vectors, matrices, slicing, pipeline. \textbf{Features:} \code{@}, \code{.T}, indexing, slice assignment, \code{|>}.
+
+\aqlfile{examples/vectors.aql}
+
+\begin{ps}
+python aql.py run examples\vectors.aql          # interpreter
+build\aqlc.exe build examples\vectors.aql      # makes build\vectors.exe
+build\vectors.exe                                # native
+\end{ps}
+
+\outfile{exe_vectors.txt}
+
+\section{\texttt{linreg.aql}}
+
+\textbf{What it shows.} Linear regression $y = 2x_1 + 3x_2 + 1$ by gradient descent. \textbf{Features:} \code{model}, \code{train}, \code{predict}, \code{m.w}, \code{m.b}.
+
+\aqlfile{examples/linreg.aql}
+
+\begin{ps}
+python aql.py run examples\linreg.aql          # interpreter
+build\aqlc.exe build examples\linreg.aql      # makes build\linreg.exe
+build\linreg.exe                                # native
+\end{ps}
+
+\outfile{exe_linreg.txt}
+
+\section{\texttt{iris.aql}}
+
+\textbf{What it shows.} A real dataset with sizes known at run time. \textbf{Features:} \code{read\_csv}, \code{matrix[?,4]}, \code{rows}, \code{cols}, \code{shuffle}, \code{mse}, \code{log}.
+
+\aqlfile{examples/iris.aql}
+
+\begin{ps}
+python aql.py run examples\iris.aql          # interpreter
+build\aqlc.exe build examples\iris.aql      # makes build\iris.exe
+build\iris.exe                                # native
+\end{ps}
+
+\outfile{exe_iris.txt}
+
+\section{\texttt{classify.aql}}
+
+\textbf{What it shows.} Four classifiers and k-means on Iris. \textbf{Features:} \code{softmax}, \code{knn}, \code{naive\_bayes}, \code{tree}, \code{kmeans}, \code{accuracy}.
+
+\aqlfile{examples/classify.aql}
+
+\begin{ps}
+python aql.py run examples\classify.aql          # interpreter
+build\aqlc.exe build examples\classify.aql      # makes build\classify.exe
+build\classify.exe                                # native
+\end{ps}
+
+\outfile{exe_classify.txt}
+
+\section{\texttt{network.aql}}
+
+\textbf{What it shows.} A dense neural network on Iris, and XOR. \textbf{Features:} \code{network(input, dense, tanh, softmax)}, \code{batch}, \code{optimizer adam}.
+
+\aqlfile{examples/network.aql}
+
+\begin{ps}
+python aql.py run examples\network.aql          # interpreter
+build\aqlc.exe build examples\network.aql      # makes build\network.exe
+build\network.exe                                # native
+\end{ps}
+
+\outfile{exe_network.txt}
+
+\section{\texttt{cnn.aql}}
+
+\textbf{What it shows.} A small convolutional network on handwritten digits. \textbf{Features:} \code{input(8,8,1)}, \code{conv}, \code{maxpool}, \code{flatten}.
+
+\aqlfile{examples/cnn.aql}
+
+\begin{ps}
+python aql.py run examples\cnn.aql          # interpreter
+build\aqlc.exe build examples\cnn.aql      # makes build\cnn.exe
+build\cnn.exe                                # native
+\end{ps}
+
+\outfile{exe_cnn.txt}
+
+\section{Checking that interpreter and \texttt{.exe} agree}
+To compare for yourself on any example (use \code{cmd /c} for the redirections and \code{fc.exe}: in PowerShell, \code{>} changes the file encoding and \code{fc} is an alias of \code{Format-Custom}, not the file-compare tool):
+\begin{ps}
+cmd /c "python aql.py run examples\iris.aql > build\a.txt"
+build\aqlc.exe build examples\iris.aql
+cmd /c "build\iris.exe > build\b.txt"
+fc.exe build\a.txt build\b.txt
+\end{ps}
+\code{fc.exe} reports ``no differences encountered''. The automated version of this check is \code{tests/test\_both\_modes.py}
+(Chapter~\ref{ch:tests}).
+
+\section{The programs in \texttt{tests/programs/}}
+Four more programs exercise the self-hosting features. They are test inputs, not tutorials, but they show the language features of Phases 8 and 9f well.
+\subsection{\texttt{lists.aql}}
+\aqlfile{tests/programs/lists.aql}
+\begin{ps}
+python aql.py run tests\programs\lists.aql
+\end{ps}
+\outfile{prog_lists.txt}
+\subsection{\texttt{records.aql}}
+\aqlfile{tests/programs/records.aql}
+\outfile{prog_records.txt}
+\subsection{\texttt{fusion.aql}}
+Element-wise chains that become one loop each; the last line \emph{fails on purpose} (exit code 1) to test the run-time shape check. Long lines are cut in the listing.
+\aqlfile{tests/programs/fusion.aql}
+\outfile{prog_fusion.txt}
+\subsection{\texttt{io.aql}}
+Needs the \code{build} folder; run it from the project folder. It also fails on purpose at the end (reading a missing file).
+\aqlfile{tests/programs/io.aql}
+\begin{ps}
+python aql.py run tests\programs\io.aql first second
+\end{ps}
+\outfile{prog_io.txt}
+

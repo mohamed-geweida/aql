@@ -1,0 +1,7 @@
+softmax     accuracy: 1.000000
+knn         accuracy: 1.000000
+naive_bayes accuracy: 0.966667
+tree        accuracy: 0.933333
+one flower: [6.100000, 3.000000, 4.600000, 1.400000] species 1.000000 tree says 1.000000
+k-means groups of the first 8 flowers: [0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 1.000000, 1.000000]
+their species:                        [1.000000, 1.000000, 2.000000, 2.000000, 1.000000, 2.000000, 0.000000, 0.000000]

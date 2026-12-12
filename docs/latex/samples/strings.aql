@@ -1,0 +1,12 @@
+s = "hello"
+t = s + ", " + "world"
+print(len(t), t[0], substr(t, 0, 5), chr(65), str(3.5))
+xs = list()
+for i in 0..5 { append(xs, i * i) }
+print(len(xs), xs[-1], pop(xs))
+record Point(x, y)
+p = Point(1, 2.5)
+p.y = 3
+print(p)
+print(7 / 2, 7 // 2, -7 % 3)
+print("total:", 5.0, true)

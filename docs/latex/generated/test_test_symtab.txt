@@ -1,0 +1,10 @@
+test_chaining (test_symtab.TestSymtab.test_chaining) ... ok
+test_format (test_symtab.TestSymtab.test_format) ... ok
+test_hash_is_fixed_and_in_range (test_symtab.TestSymtab.test_hash_is_fixed_and_in_range) ... ok
+test_not_a_dict (test_symtab.TestSymtab.test_not_a_dict) ... ok
+test_scopes_walk_outward (test_symtab.TestSymtab.test_scopes_walk_outward) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.001s
+
+OK

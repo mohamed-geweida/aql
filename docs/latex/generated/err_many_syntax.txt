@@ -1,0 +1,9 @@
+examples/errors/many_syntax.aql:3:1: error: expected an expression, found 'if'
+if x > { print(x) }
+^
+examples/errors/many_syntax.aql:3:8: error: expected an expression, found '{'
+if x > { print(x) }
+       ^
+examples/errors/many_syntax.aql:5:1: error: expected ')', found 'print'
+print(y)
+^
