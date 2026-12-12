@@ -1,0 +1,10 @@
+% The Arabic name of the language, set with XeLaTeX (pdflatex cannot shape Arabic).
+% build.ps1 turns this into arabic.pdf, which the title page includes as a picture.
+\documentclass[border=2pt]{standalone}
+\usepackage{fontspec}
+\usepackage{xcolor}
+\definecolor{aqlblue}{HTML}{1F4E79}
+\newfontfamily\arabicfont[Script=Arabic,Scale=1]{Arial}
+\begin{document}
+{\arabicfont\color{aqlblue}\fontsize{60}{70}\selectfont\TeXXeTstate=1 \beginR عقل\endR}
+\end{document}
