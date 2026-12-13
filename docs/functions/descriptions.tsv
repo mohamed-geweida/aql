@@ -1,0 +1,1219 @@
+docs/presentation/build_deck.js	rd	Reads a text file, normalising line endings and trimming trailing newlines.
+docs/presentation/build_deck.js	gen	Reads one generated tool-output file for the slides.
+docs/presentation/build_deck.js	ex	Reads one example program for the slides.
+docs/presentation/build_deck.js	content	Adds a new content slide with title, tag and speaker notes.
+docs/presentation/build_deck.js	lines	Counts the lines in a text.
+docs/presentation/build_deck.js	code	Draws a rounded box holding a code listing on a slide.
+docs/presentation/build_deck.js	out	Same as code, but with the dark style used for program output.
+docs/presentation/build_deck.js	label	Adds a small bold caption to a slide.
+docs/presentation/build_deck.js	body	Adds a bulleted text block to a slide.
+docs/presentation/build_deck.js	box	Draws a labelled rounded box (diagram node).
+docs/presentation/build_deck.js	arrow	Draws a line or arrow between two points.
+docs/presentation/build_deck.js	stat	Shows a big number with a small caption.
+docs/presentation/build_deck.js	table	Draws a table on a slide.
+docs/presentation/build_deck.js	st	Draws one numbered or named circle (state) in a diagram.
+docs/presentation/build_deck.js	lab	Adds a small centred label in a diagram.
+docs/presentation/build_deck.js	parse	Parses "name { items }" lines into a lookup object for a slide.
+docs/presentation/build_deck.js	cut	Keeps only the first few columns of a text line.
+aql.py	assignment_exprs	Collects the right-hand expressions of assignment statements, in source order.
+aql.py	main	Command-line entry point: reads the options and runs the requested compiler step (run, build or a phase printout).
+aqlc/arith.py	wrap	Wraps an integer into signed 64-bit range (overflow behaviour).
+aqlc/arith.py	fdiv	Float division that returns inf or nan for division by zero, like the hardware.
+aqlc/arith.py	ftoi	Converts float to int; out of range or nan gives the minimum integer.
+aqlc/arith.py	fsqrt	Square root that returns nan for negative input.
+aqlc/ast_nodes.py	Converter.__init__	Creates the parse-tree-to-AST converter with an empty error list.
+aqlc/ast_nodes.py	Converter.program	Builds the root Program node.
+aqlc/ast_nodes.py	Converter.stmt_list	Turns the recursive statement-list tree into a flat list.
+aqlc/ast_nodes.py	Converter.block	Converts a { ... } block into its statement list.
+aqlc/ast_nodes.py	Converter.stmt	Converts one statement node by its kind (if, while, assignment and so on).
+aqlc/ast_nodes.py	Converter.id_stmt	Converts statements that start with a name (assignment, call, index or field change).
+aqlc/ast_nodes.py	Converter.if_stmt	Converts if / else / else-if into an If node.
+aqlc/ast_nodes.py	Converter.arg_list	Collects the arguments of a call.
+aqlc/ast_nodes.py	Converter.expr	Builds expression nodes, handling operator precedence levels and pipes.
+aqlc/ast_nodes.py	Converter.primary	Converts the basic values: number, string, boolean, name, bracket list, parentheses.
+aqlc/ast_nodes.py	Converter.call_opt	Returns the argument list if a name is followed by parentheses.
+aqlc/ast_nodes.py	Converter.index_list	Collects the one or two indices inside [ ].
+aqlc/ast_nodes.py	Converter.index	Converts one index: a single value or a slice.
+aqlc/ast_nodes.py	Converter.slice_end	Reads the stop and step part of a slice.
+aqlc/ast_nodes.py	Converter.step_expr	Reads the optional step of a slice.
+aqlc/ast_nodes.py	build_ast	Entry point: turns an error-free parse tree into an AST.
+aqlc/ast_nodes.py	format_ast	Prints the AST as an indented tree.
+aqlc/codegen_x64.py	float_bits	Gives the 64-bit pattern of a float, so it can be loaded as a constant.
+aqlc/codegen_x64.py	FunctionGen.__init__	Prepares code generation for one function: stack slots, registers, frame size.
+aqlc/codegen_x64.py	FunctionGen.names_in	Lists the variables an instruction mentions, so they get slots.
+aqlc/codegen_x64.py	FunctionGen.slot	Gives a variable an 8-byte stack slot if it has no register.
+aqlc/codegen_x64.py	FunctionGen.load	Emits code that puts a constant, global or local into a register.
+aqlc/codegen_x64.py	FunctionGen.store	Emits code that saves a register into a variable.
+aqlc/codegen_x64.py	FunctionGen.local	Makes a label unique to this function.
+aqlc/codegen_x64.py	FunctionGen.fresh	Creates a new internal label.
+aqlc/codegen_x64.py	FunctionGen.generate	Emits one function: prologue, parameter saving, recursion-depth check, then the body.
+aqlc/codegen_x64.py	FunctionGen.epilogue	Emits the function exit: restore registers and return.
+aqlc/codegen_x64.py	FunctionGen.instr	Translates one three-address instruction into x86-64.
+aqlc/codegen_x64.py	FunctionGen.load_floats	Loads both operands into XMM registers.
+aqlc/codegen_x64.py	FunctionGen.float_compare	Emits a float comparison that treats nan correctly.
+aqlc/codegen_x64.py	FunctionGen.floor_divide	Emits // and % rounding toward minus infinity.
+aqlc/codegen_x64.py	FunctionGen.call	Emits a function call following the Windows x64 calling convention.
+aqlc/codegen_x64.py	CodeGen.__init__	Prepares whole-program code generation and its options.
+aqlc/codegen_x64.py	CodeGen.generate	Emits the whole program: startup, runtime routines and every function.
+aqlc/codegen_x64.py	CodeGen.startup	Emits the program start: get stdout, set up heap and globals, call main.
+aqlc/codegen_x64.py	CodeGen.support_routines	Emits the hand-written machine routines (output, exit, errors, heap, files).
+aqlc/codegen_x64.py	CodeGen.count_threads	Emits code that asks Windows for the number of processors.
+aqlc/codegen_x64.py	CodeGen.detect_cpu	Emits code that checks whether the CPU supports AVX and FMA.
+aqlc/codegen_x64.py	CodeGen.matmul_kernel	Emits the fast native matrix-multiply routine rt_mmk.
+aqlc/codegen_x64.py	CodeGen.elementwise_kernel	Emits the fast native element-wise routine rt_ewk.
+aqlc/codegen_x64.py	CodeGen.mmk_blocks	Emits the cache-blocked inner loops of matrix multiply.
+aqlc/codegen_x64.py	CodeGen.heap_routines	Emits the memory allocator that commits heap memory as needed.
+aqlc/codegen_x64.py	CodeGen.stack_arg	Emits code that places a constant argument on the stack.
+aqlc/codegen_x64.py	CodeGen.file_routines	Emits the file reading, writing and command-line routines using kernel32.
+aqlc/codegen_x64.py	build_exe	Generates machine code, writes the .exe and returns the assembly listing.
+aqlc/errors.py	Diagnostic.format	Formats an error as file:line:col, the source line and a caret.
+aqlc/grammar.py	parse_rules	Reads grammar rules written as text into a rule table.
+aqlc/grammar.py	Grammar.__post_init__	Computes FIRST and FOLLOW right after the grammar is created.
+aqlc/grammar.py	Grammar.nonterminals	Lists the non-terminals.
+aqlc/grammar.py	Grammar.productions	Lists every production as (left side, right side).
+aqlc/grammar.py	Grammar.terminals	Lists the terminals, ending with $.
+aqlc/grammar.py	Grammar.first_of	FIRST set of a sequence of symbols.
+aqlc/grammar.py	Grammar._compute_first	Computes all FIRST sets by repeating until nothing changes.
+aqlc/grammar.py	Grammar._compute_follow	Computes all FOLLOW sets the same way.
+aqlc/grammar.py	Grammar.ll1_table	Builds the predictive parsing table M[A, a].
+aqlc/grammar.py	Grammar.conflicts	Lists table cells with more than one production (not LL(1)).
+aqlc/grammar.py	show	Writes one production as text.
+aqlc/grammar.py	aql_grammar	Returns the Aql grammar.
+aqlc/grammar.py	aql_table	Returns the LL(1) table, checking it has no conflicts.
+aqlc/grammar.py	reachable	Finds the non-terminals reachable from the start symbol.
+aqlc/grammar.py	original_expression_grammar	Gives the left-recursive expression grammar used as the starting point.
+aqlc/grammar.py	remove_left_recursion_and_factor	Removes left recursion and left factors the grammar, logging each step.
+aqlc/grammar.py	format_grammar	Prints the numbered productions and counts.
+aqlc/grammar.py	format_transformation	Prints the grammar before and after the transformation.
+aqlc/grammar.py	_fmt_set	Formats a set as { ... } for printing.
+aqlc/grammar.py	format_first_follow	Prints the FIRST and FOLLOW tables.
+aqlc/grammar.py	format_ll1_table	Prints the LL(1) table with a production legend.
+aqlc/interpreter.py	Frame.__init__	Holds the state of one function call in the interpreter.
+aqlc/interpreter.py	check_operands	Test-only check that each operand has the right type.
+aqlc/interpreter.py	heap_bytes	Reads an Aql string from the heap as Python bytes.
+aqlc/interpreter.py	string_cells	Turns bytes into the heap cells of a new string.
+aqlc/interpreter.py	matmul_kernel	Interpreter version of the matrix-multiply kernel.
+aqlc/interpreter.py	elementwise_kernel	Interpreter version of the element-wise kernel.
+aqlc/interpreter.py	run	Executes the three-address code and returns the printed output and exit code.
+aqlc/ir.py	Instr.__str__	Prints one instruction in readable three-address form.
+aqlc/ir.py	show	Formats an operand for printing.
+aqlc/ir.py	load_runtime	Reads and parses runtime.aql.
+aqlc/ir.py	FuncGen.__init__	Prepares intermediate code generation for one function.
+aqlc/ir.py	FuncGen.L	Gives the real line number for runtime error messages.
+aqlc/ir.py	FuncGen.emit	Appends one instruction.
+aqlc/ir.py	FuncGen.temp	Creates a new temporary name (t1, t2, ...).
+aqlc/ir.py	FuncGen.label	Creates a new label (L1, L2, ...).
+aqlc/ir.py	FuncGen.op3	Emits result = a op b and returns the new temporary.
+aqlc/ir.py	FuncGen.to_float	Adds an int-to-float conversion when needed.
+aqlc/ir.py	FuncGen.rt	Calls a runtime.aql routine.
+aqlc/ir.py	FuncGen.call_spec	Emits param instructions and the call.
+aqlc/ir.py	FuncGen.var	Returns a variable's name, marking global reads with @.
+aqlc/ir.py	FuncGen.var_type	Looks up a variable's type.
+aqlc/ir.py	FuncGen.stmts	Generates code for a list of statements.
+aqlc/ir.py	FuncGen.stmt	Generates code for one statement (assign, if, while, for, train, ...).
+aqlc/ir.py	FuncGen.index_assign	Code for assigning into a list, vector or matrix element or slice.
+aqlc/ir.py	FuncGen.ty	Looks up the type of an expression.
+aqlc/ir.py	FuncGen.copied	Evaluates a value and copies arrays so they are not shared.
+aqlc/ir.py	FuncGen.expr	Generates code for an expression and returns where the result is.
+aqlc/ir.py	FuncGen.binary	Code for two-operand operators, including short-circuit and / or.
+aqlc/ir.py	FuncGen.call	Code for calls: print, built-ins, records and user functions.
+aqlc/ir.py	FuncGen.data_call	Code for data built-ins (read_csv, argmax, mse and others).
+aqlc/ir.py	FuncGen.elementwise	Tests whether an expression is an element-wise array operation.
+aqlc/ir.py	FuncGen.fusible	Tests whether a chain of operations is worth merging into one loop.
+aqlc/ir.py	FuncGen.fused	Generates one loop for a whole chain of element-wise operations.
+aqlc/ir.py	FuncGen.ew_operands	Evaluates the inputs of an element-wise expression tree.
+aqlc/ir.py	FuncGen.ew_array	Finds an array giving the shape of the result.
+aqlc/ir.py	FuncGen.ew_has_array	Tests whether a subtree contains an array.
+aqlc/ir.py	FuncGen.ew_bases	Computes the start address of each input array before the loop.
+aqlc/ir.py	FuncGen.ew_element	Generates the computation of element i inside the fused loop.
+aqlc/ir.py	FuncGen.size	Gets an array size: constant if known, else read at run time.
+aqlc/ir.py	FuncGen.store_field	Stores a value into a record field, converting to float if needed.
+aqlc/ir.py	FuncGen.write	Emits code that prints a fixed text.
+aqlc/ir.py	FuncGen.is_element	Tests whether an index picks a single element (no slices).
+aqlc/ir.py	FuncGen.part	Works out start, step and count for one dimension of a slice.
+aqlc/ir.py	FuncGen.block_parts	Works out both dimensions of a matrix or vector block.
+aqlc/ir.py	FuncGen.index	Code for reading an element or slice.
+aqlc/ir.py	FuncGen.vector_lit	Code for a literal like [1, 2, 3] (vector, matrix or list).
+aqlc/ir.py	TacGen.__init__	Prepares intermediate code generation for the whole program.
+aqlc/ir.py	TacGen.current_is_runtime	Tells whether a runtime function is being generated.
+aqlc/ir.py	TacGen.name_of	Gives each type-specialised copy of a function a unique name.
+aqlc/ir.py	TacGen.printer_for	Creates a function that prints a list or record type.
+aqlc/ir.py	TacGen.show_value	Generates printing of one value inside a list or record.
+aqlc/ir.py	TacGen.generate	Generates main and every function that is needed.
+aqlc/ir.py	generate	Entry point: AST plus types to three-address code.
+aqlc/ir.py	basic_blocks	Splits code into basic blocks at leaders.
+aqlc/ir.py	format_tac	Prints the whole three-address program.
+aqlc/lexer.py	char_class	Puts a character into a group (letter, digit, space, ...) for the DFA.
+aqlc/lexer.py	_build_transitions	Builds the DFA transition table.
+aqlc/lexer.py	move	Takes one DFA step using the table.
+aqlc/lexer.py	_token_kind	Decides the token kind: keyword, name, number, string or symbol.
+aqlc/lexer.py	_unescape	Converts escape sequences inside a string.
+aqlc/lexer.py	lex	Main lexer loop: returns all tokens and lexical errors (longest match).
+aqlc/ll1_parser.py	Node.leaves	Returns the tokens under a parse-tree node.
+aqlc/ll1_parser.py	Node.format	Prints the parse tree indented.
+aqlc/ll1_parser.py	_describe	Names a token for an error message.
+aqlc/ll1_parser.py	_expected	Says what the parser expected, for an error message.
+aqlc/ll1_parser.py	parse	Table-driven predictive parser with panic-mode error recovery.
+aqlc/ll1_parser.py	parse.error	Records a syntax error, one per token.
+aqlc/ll1_parser.py	parse.recover	Panic mode: skips tokens to a safe point and trims the stack.
+aqlc/ll1_parser.py	parse.act	Appends the action to the parsing trace.
+aqlc/optimize.py	is_const	Tests whether an operand is a constant number.
+aqlc/optimize.py	reads	Lists the operands an instruction reads.
+aqlc/optimize.py	fold_and_propagate	Constant folding and constant propagation inside each basic block.
+aqlc/optimize.py	remove_unreachable	Deletes code that can never run.
+aqlc/optimize.py	use_counts	Counts how often each name is read.
+aqlc/optimize.py	remove_dead_temps	Deletes temporaries whose values are never used.
+aqlc/optimize.py	merge_copies	Merges "t = a op b; x = t" into "x = a op b".
+aqlc/optimize.py	optimize_function	Repeats the optimisations on a function until nothing changes.
+aqlc/optimize.py	optimize	Optimises every function (-O1).
+aqlc/pe_writer.py	align	Rounds a number up to a multiple of a.
+aqlc/pe_writer.py	build_idata	Builds the .exe import table for the kernel32 functions.
+aqlc/pe_writer.py	write_pe	Writes the Windows .exe file and patches addresses (our linker).
+aqlc/regalloc.py	uses_defs	Returns the variables an instruction reads and writes.
+aqlc/regalloc.py	live_intervals	Computes where each variable is alive.
+aqlc/regalloc.py	live_intervals.mark	Widens a variable's live range to include a position.
+aqlc/regalloc.py	allocate	Linear-scan register allocation.
+aqlc/semantic.py	model_kind	Returns the kind name of a model (linear by default).
+aqlc/semantic.py	Spec.runtime	Tells whether this is a runtime function.
+aqlc/semantic.py	Spec.label	Readable name of a function specialisation.
+aqlc/semantic.py	Ctx.__init__	Holds the context of the type-checking pass (scope, errors, assigned names).
+aqlc/semantic.py	assigned_names	Collects the statements that create variables.
+aqlc/semantic.py	contains_return	Tests whether statements contain a return.
+aqlc/semantic.py	edit_distance	Levenshtein distance, used for "did you mean" warnings.
+aqlc/semantic.py	int_args	Reads literal positive int arguments of a call.
+aqlc/semantic.py	network_layers	Checks the layer list of network(...).
+aqlc/semantic.py	literal_int	Returns the value of an integer literal, else None.
+aqlc/semantic.py	Analyzer.__init__	Sets up the semantic analyser with built-ins and runtime.
+aqlc/semantic.py	Analyzer.run	Runs the whole semantic analysis.
+aqlc/semantic.py	Analyzer.is_callable	Tests whether a name is a built-in, function or record.
+aqlc/semantic.py	Analyzer.funcs_for	Returns the functions visible in this context.
+aqlc/semantic.py	Analyzer.declare	Puts a scope's variables into the symbol table.
+aqlc/semantic.py	Analyzer.specialize	Type-checks a function for one combination of argument types.
+aqlc/semantic.py	Analyzer.error	Records a semantic error.
+aqlc/semantic.py	Analyzer.warn	Records a warning.
+aqlc/semantic.py	Analyzer.set_type	Merges an assigned type into the variable's type.
+aqlc/semantic.py	Analyzer.typo_check	Warns when a new name looks like a typo.
+aqlc/semantic.py	Analyzer.block	Checks statements and tracks what is surely assigned and returned.
+aqlc/semantic.py	Analyzer.stmt	Type-checks one statement.
+aqlc/semantic.py	Analyzer.condition	Checks that an if or while condition is bool.
+aqlc/semantic.py	Analyzer.index_assign	Checks assignment into an element or slice.
+aqlc/semantic.py	Analyzer.model_decl	Checks a model declaration.
+aqlc/semantic.py	Analyzer.train	Checks a train statement.
+aqlc/semantic.py	Analyzer.value	Type of an expression that must produce a value.
+aqlc/semantic.py	Analyzer.expr	Types an expression and remembers the result.
+aqlc/semantic.py	Analyzer.expr_type	Works out the type of each kind of expression.
+aqlc/semantic.py	Analyzer.read_name	Checks a variable is defined and assigned before use.
+aqlc/semantic.py	Analyzer.call	Type-checks a call to a built-in, record or function.
+aqlc/semantic.py	Analyzer.intrinsic	Checks an internal runtime-only operation.
+aqlc/semantic.py	Analyzer.builtin	Checks a built-in function call.
+aqlc/semantic.py	Analyzer.data_builtin	Checks data built-ins (read_csv, argmax, mse and others).
+aqlc/semantic.py	Analyzer.refine	Records a list's element type once it is learned.
+aqlc/semantic.py	Analyzer.holds_model	Tests whether a type contains a model.
+aqlc/semantic.py	Analyzer.field_index	Finds a record field's position or reports an error.
+aqlc/semantic.py	Analyzer.set_field	Merges a stored value's type into the field type.
+aqlc/semantic.py	Analyzer.construct	Checks building a record.
+aqlc/semantic.py	Analyzer.field_assign	Checks r.f = v.
+aqlc/semantic.py	Analyzer.element	Returns a list's element type or reports it unknown.
+aqlc/semantic.py	Analyzer.list_builtin	Checks list(), append, pop and len.
+aqlc/semantic.py	Analyzer.string_builtin	Checks len, substr, chr and str.
+aqlc/semantic.py	Analyzer.binary	Type and shape rules for binary operators.
+aqlc/semantic.py	Analyzer.matmul	Checks the shapes for @ (matrix multiply).
+aqlc/semantic.py	Analyzer.index	Type and shape of indexing and slicing.
+aqlc/semantic.py	Analyzer.slice_len	Computes the length of a slice.
+aqlc/semantic.py	Analyzer.vector_lit	Types a literal like [..] as vector, matrix or list.
+aqlc/semantic.py	Analyzer.current	Returns the latest copy of a function specialisation.
+aqlc/semantic.py	Analyzer.runtime_spec	Returns the checked runtime function for the given types.
+aqlc/semantic.py	unique_sorted	Sorts errors and removes duplicates.
+aqlc/semantic.py	check	Entry point of semantic analysis.
+aqlc/slr_generator.py	augmented_grammar	Adds the start production Expr' -> Expr.
+aqlc/slr_generator.py	closure	LR(0) closure of an item set.
+aqlc/slr_generator.py	goto	LR(0) goto of an item set on a symbol.
+aqlc/slr_generator.py	build	Builds the item sets and the SLR(1) ACTION and GOTO tables.
+aqlc/slr_generator.py	build.put	Fills one table cell and records conflicts.
+aqlc/slr_generator.py	parse	Shift-reduce parser driven by the SLR tables.
+aqlc/slr_generator.py	format_tables	Prints the item sets and SLR tables.
+aqlc/sources.py	SourceMap.__init__	Creates an empty map of source files.
+aqlc/sources.py	SourceMap.locate	Turns a virtual line number into file and real line.
+aqlc/sources.py	SourceMap.where	Describes a location for messages.
+aqlc/sources.py	SourceMap.real_line	Returns only the real line number.
+aqlc/sources.py	SourceMap.format	Formats an error against the correct file.
+aqlc/sources.py	count_lines	Counts lines in a text.
+aqlc/sources.py	load_program	Lexes the main file and all its imports.
+aqlc/sources.py	load_program.load	Loads one file once, following its imports.
+aqlc/sources.py	single_source	Makes a source map for a single file.
+aqlc/symtab.py	hash_name	Hash function for symbol names.
+aqlc/symtab.py	HashTable.__init__	Creates the empty buckets of the hash table.
+aqlc/symtab.py	HashTable.lookup	Finds a symbol in its chain.
+aqlc/symtab.py	HashTable.insert	Adds a symbol unless the name already exists.
+aqlc/symtab.py	HashTable.symbols	Lists all symbols in the table.
+aqlc/symtab.py	Scope.__init__	Creates a scope with its parent and table.
+aqlc/symtab.py	Scope.insert	Adds a symbol to this scope.
+aqlc/symtab.py	Scope.lookup_local	Searches only this scope.
+aqlc/symtab.py	Scope.lookup	Searches this scope and its parents.
+aqlc/symtab.py	Scope.format	Prints the scope and hash table statistics.
+aqlc/tokens.py	Token.__str__	Prints a token with line, column, kind and text.
+aqlc/types.py	Type.__str__	Prints a type, such as matrix[3,4].
+aqlc/types.py	dim_str	Prints a size, or ? if unknown.
+aqlc/types.py	vector	Makes a vector type.
+aqlc/types.py	matrix	Makes a matrix type.
+aqlc/types.py	model	Makes a model type.
+aqlc/types.py	list_of	Makes a list type.
+aqlc/types.py	record_type	Makes a record type.
+aqlc/types.py	has_unknown	Tests whether a type is not fully inferred.
+aqlc/types.py	unify	Fills unknown list element types from two types.
+aqlc/types.py	is_poison	Tests for unknown or error type.
+aqlc/types.py	is_number	Tests for int or float.
+aqlc/types.py	is_array	Tests for vector or matrix.
+aqlc/types.py	has_any_size	Tests for an array with an unknown size.
+aqlc/types.py	compatible	Tests whether two array shapes can match.
+aqlc/types.py	meet	Shape after a run-time check made two arrays equal.
+aqlc/types.py	join	Shape covering both arrays; differing sizes become ?.
+aqlc/types.py	merge	Combines the types of two assignments to one variable.
+aqlc/types.py	can_assign	Tests whether a value may be stored in a variable.
+aqlc/types.py	slice_length	Number of elements in a slice.
+aqlc/x64_encoder.py	Mem.__str__	Prints a memory operand for the listing.
+aqlc/x64_encoder.py	rip	Makes a memory operand relative to the instruction pointer.
+aqlc/x64_encoder.py	fits32	Tests whether a number fits in 32 bits.
+aqlc/x64_encoder.py	Asm.__init__	Creates an empty code buffer with labels and fixups.
+aqlc/x64_encoder.py	Asm.emit	Appends instruction bytes and a listing line.
+aqlc/x64_encoder.py	Asm.label	Marks the current position with a name.
+aqlc/x64_encoder.py	Asm.rex	Builds the REX prefix byte.
+aqlc/x64_encoder.py	Asm.rm	Encodes an instruction with a ModRM byte.
+aqlc/x64_encoder.py	Asm.modrm	Builds the ModRM, SIB and displacement bytes.
+aqlc/x64_encoder.py	Asm.rel32	Emits a jump or call with a 4-byte offset to patch later.
+aqlc/x64_encoder.py	Asm.finish	Fills in all label offsets.
+aqlc/x64_encoder.py	Asm.mov	Encodes mov between registers or memory.
+aqlc/x64_encoder.py	Asm.mov_imm	Encodes loading a constant into a register.
+aqlc/x64_encoder.py	Asm.alu	Encodes register arithmetic (add, sub, and, or, xor, cmp).
+aqlc/x64_encoder.py	Asm.alu_imm	Encodes arithmetic with a constant.
+aqlc/x64_encoder.py	Asm.test	Encodes test (sets flags).
+aqlc/x64_encoder.py	Asm.imul	Encodes integer multiply.
+aqlc/x64_encoder.py	Asm.cqo	Encodes sign-extend RAX into RDX before dividing.
+aqlc/x64_encoder.py	Asm.idiv	Encodes signed division.
+aqlc/x64_encoder.py	Asm.shift_cl	Encodes a shift by the amount in CL.
+aqlc/x64_encoder.py	Asm.neg	Encodes integer negation.
+aqlc/x64_encoder.py	Asm.lea	Encodes load effective address.
+aqlc/x64_encoder.py	Asm.lea_label	Loads the address of a code label.
+aqlc/x64_encoder.py	Asm.setcc	Sets a byte to 0 or 1 from the flags.
+aqlc/x64_encoder.py	Asm.and8	Encodes 8-bit and.
+aqlc/x64_encoder.py	Asm.or8	Encodes 8-bit or.
+aqlc/x64_encoder.py	Asm.movzx8	Loads a byte and zero-extends it.
+aqlc/x64_encoder.py	Asm.store8	Stores one byte to memory.
+aqlc/x64_encoder.py	Asm.push	Encodes push.
+aqlc/x64_encoder.py	Asm.pop	Encodes pop.
+aqlc/x64_encoder.py	Asm.ret	Encodes return.
+aqlc/x64_encoder.py	Asm.jmp	Encodes unconditional jump.
+aqlc/x64_encoder.py	Asm.jcc	Encodes conditional jump.
+aqlc/x64_encoder.py	Asm.call	Encodes call to a label.
+aqlc/x64_encoder.py	Asm.call_mem	Encodes call through a memory address (Windows imports).
+aqlc/x64_encoder.py	Asm.movq_to_xmm	Moves 64 bits from an integer register to XMM.
+aqlc/x64_encoder.py	Asm.movq_from_xmm	Moves 64 bits from XMM to an integer register.
+aqlc/x64_encoder.py	Asm.sse	Encodes scalar float arithmetic.
+aqlc/x64_encoder.py	Asm.cvtsi2sd	Encodes int to float conversion.
+aqlc/x64_encoder.py	Asm.cvttsd2si	Encodes float to int conversion (truncating).
+aqlc/x64_encoder.py	Asm.ucomisd	Encodes float comparison.
+aqlc/x64_encoder.py	Asm.movsd_load	Loads one double into XMM.
+aqlc/x64_encoder.py	Asm.movsd_store	Stores one double from XMM.
+aqlc/x64_encoder.py	Asm.pd	Encodes packed (two doubles at once) arithmetic.
+aqlc/x64_encoder.py	Asm.movupd_load	Loads two doubles.
+aqlc/x64_encoder.py	Asm.movupd_store	Stores two doubles.
+aqlc/x64_encoder.py	Asm.cpuid	Encodes cpuid (asks CPU features).
+aqlc/x64_encoder.py	Asm.xgetbv	Encodes xgetbv (asks whether the OS saves AVX registers).
+aqlc/x64_encoder.py	Asm.vzeroupper	Encodes vzeroupper (cleans up after AVX).
+aqlc/x64_encoder.py	Asm.vex	Encodes a 256-bit AVX instruction with a VEX prefix.
+aqlc/x64_encoder.py	Asm.vop	Encodes AVX arithmetic on four doubles.
+aqlc/x64_encoder.py	Asm.vload	Loads four doubles.
+aqlc/x64_encoder.py	Asm.vstore	Stores four doubles.
+aqlc/x64_encoder.py	Asm.vbroadcast	Copies one double into all four lanes.
+aqlc/x64_encoder.py	Asm.format_listing	Prints address, bytes and instruction (--asm).
+aqlc/x64_encoder.py	name	Gives the printable name of a register or memory operand.
+docs/latex/gen_outputs.py	run	Runs a command and captures its output for the documentation.
+docs/latex/gen_outputs.py	save	Saves captured output to a file, shortening it if long.
+docs/latex/samples/callsite.aql	product	Sample that shows a shape error at a call site (matrix product).
+docs/latex/samples/defassign.aql	fact	Sample recursive factorial used in the documentation.
+examples/fact.aql	fact	Recursive factorial example.
+examples/vectors.aql	double	Example that doubles every element of a vector.
+runtime/runtime.aql	__new	Allocates a matrix or vector with its size header.
+runtime/runtime.aql	__size	Returns the number of elements.
+runtime/runtime.aql	__copy	Makes a copy of an array.
+runtime/runtime.aql	__fail	Prints the start of a runtime error message with the line number.
+runtime/runtime.aql	__index	Checks an index is in range (negative counts from the end).
+runtime/runtime.aql	__div_zero	Stops with a division-by-zero error.
+runtime/runtime.aql	__buf_new	Creates a growable text buffer.
+runtime/runtime.aql	__emit	Writes one character to the screen or to a buffer.
+runtime/runtime.aql	__buf_str	Turns a buffer into a string.
+runtime/runtime.aql	__fmt_digits	Writes the decimal digits of a number.
+runtime/runtime.aql	__fmt_int	Formats an integer, including the sign.
+runtime/runtime.aql	__fmt_bool	Formats true or false.
+runtime/runtime.aql	__fmt_frac	Writes six digits after the decimal point.
+runtime/runtime.aql	__fmt_big	Writes the integer part of a very large float.
+runtime/runtime.aql	__round6	Rounds to six decimals exactly, like Python's %.6f.
+runtime/runtime.aql	__fmt_float	Formats a float, including nan and inf.
+runtime/runtime.aql	__print_int	Prints an int.
+runtime/runtime.aql	__print_bool	Prints a bool.
+runtime/runtime.aql	__print_float	Prints a float.
+runtime/runtime.aql	__print_vector	Prints a vector as [..].
+runtime/runtime.aql	__print_matrix	Prints a matrix as [[..], ..].
+runtime/runtime.aql	__str_new	Allocates a new string of n bytes.
+runtime/runtime.aql	__sb	Reads byte i of a string.
+runtime/runtime.aql	__print_str	Prints a string.
+runtime/runtime.aql	__str_get	Gets one character with a bounds check.
+runtime/runtime.aql	__str_cat	Joins two strings.
+runtime/runtime.aql	__str_cmp	Compares two strings (-1, 0 or 1).
+runtime/runtime.aql	__substr	Cuts part of a string with a range check.
+runtime/runtime.aql	__chr	Makes a one-character string from a byte value.
+runtime/runtime.aql	__str_int	Converts an int to a string.
+runtime/runtime.aql	__str_float	Converts a float to a string.
+runtime/runtime.aql	__str_bool	Converts a bool to a string.
+runtime/runtime.aql	__print_quoted	Prints a string in quotes with escapes.
+runtime/runtime.aql	__file_exists	Checks a file can be read.
+runtime/runtime.aql	__read_file	Reads a file or stops with an error.
+runtime/runtime.aql	__write_file	Writes a file or stops with an error.
+runtime/runtime.aql	__cl_byte	Reads a byte of the command line.
+runtime/runtime.aql	__is_blank	Tests for space or tab.
+runtime/runtime.aql	__args	Splits the command line into arguments, like Windows programs do.
+runtime/runtime.aql	__list_new	Creates an empty list.
+runtime/runtime.aql	__list_slot	Makes room for one more element, doubling the capacity when full.
+runtime/runtime.aql	__list_append	Appends an int or reference to a list.
+runtime/runtime.aql	__list_appendf	Appends a float to a list.
+runtime/runtime.aql	__list_cell	Address of list element i with a bounds check.
+runtime/runtime.aql	__list_get	Reads a list element.
+runtime/runtime.aql	__list_getf	Reads a float list element.
+runtime/runtime.aql	__list_set	Writes a list element.
+runtime/runtime.aql	__list_setf	Writes a float list element.
+runtime/runtime.aql	__list_take	Removes the last element and returns its cell.
+runtime/runtime.aql	__list_pop	Pops an int or reference.
+runtime/runtime.aql	__list_popf	Pops a float.
+runtime/runtime.aql	__ew	Element-wise operation between two arrays.
+runtime/runtime.aql	__ews	Element-wise operation between an array and a number.
+runtime/runtime.aql	__matmul	Matrix multiplication (the @ operator).
+runtime/runtime.aql	__dot	Dot product of two vectors.
+runtime/runtime.aql	__transpose	Returns the transposed matrix.
+runtime/runtime.aql	__get1	Reads a vector element with a check.
+runtime/runtime.aql	__get2	Reads a matrix element with checks.
+runtime/runtime.aql	__set1	Writes a vector element with a check.
+runtime/runtime.aql	__set2	Writes a matrix element with checks.
+runtime/runtime.aql	__gather	Copies a block (slice) out of a matrix.
+runtime/runtime.aql	__scatter	Writes values into a block of a matrix.
+runtime/runtime.aql	__reduce	Sum, mean or standard deviation of n elements spaced by a step.
+runtime/runtime.aql	__vreduce	Sum, mean or standard deviation of a vector.
+runtime/runtime.aql	__mreduce	Sum, mean or standard deviation of each matrix column.
+runtime/runtime.aql	__normalize	Divides a vector by its length.
+runtime/runtime.aql	__minmax	Rescales a vector to the range 0..1.
+runtime/runtime.aql	__linear	Creates a linear model with zero weights.
+runtime/runtime.aql	__train	Trains a linear model by gradient descent on squared error.
+runtime/runtime.aql	__predict1	Predicts one value with a linear model.
+runtime/runtime.aql	__predictm	Predicts one value per row.
+runtime/runtime.aql	__print_shape	Prints a shape such as matrix[3,4] in errors.
+runtime/runtime.aql	__check_same	Stops if two arrays differ in size for + - * /.
+runtime/runtime.aql	__check_mm	Stops if the shapes do not fit for @.
+runtime/runtime.aql	__check_fit	Stops if a slice goes past the end.
+runtime/runtime.aql	__check_count	Stops if the number of values does not match the places.
+runtime/runtime.aql	__check_train	Checks training data matches the model size.
+runtime/runtime.aql	__check_predict	Checks the model is trained and the input size matches.
+runtime/runtime.aql	__pow2	Computes 2 to the power k exactly.
+runtime/runtime.aql	__exp	Computes e^x (own series, no C library).
+runtime/runtime.aql	__expm1_small	Accurate e^r - 1 for small r.
+runtime/runtime.aql	__log	Computes the natural logarithm.
+runtime/runtime.aql	__tanh	Computes hyperbolic tangent.
+runtime/runtime.aql	__abs	Absolute value of a float.
+runtime/runtime.aql	__emap	Applies exp, log, tanh, abs or sqrt to every element.
+runtime/runtime.aql	__argmax	Index of the largest element.
+runtime/runtime.aql	__argmax_rows	Index of the largest value in each row.
+runtime/runtime.aql	__shuffle	Returns a randomly reordered copy (Fisher-Yates).
+runtime/runtime.aql	__same_length	Checks two vectors have the same length.
+runtime/runtime.aql	__accuracy	Fraction of equal values in two vectors.
+runtime/runtime.aql	__mse	Mean squared error.
+runtime/runtime.aql	__is_digit	Tests for a digit character.
+runtime/runtime.aql	__is_space	Tests for space, tab or CR.
+runtime/runtime.aql	__has_letter	Detects a header line in a CSV.
+runtime/runtime.aql	__is_blank_line	Tests for an empty line.
+runtime/runtime.aql	__line_end	Finds the end of the current line.
+runtime/runtime.aql	__count_fields	Counts comma-separated fields.
+runtime/runtime.aql	__csv_where	Prints which CSV line and file caused an error.
+runtime/runtime.aql	__csv_number	Parses one number from a CSV field.
+runtime/runtime.aql	__abs_int	Absolute value of an int.
+runtime/runtime.aql	__read_csv	Reads a CSV file into a matrix.
+runtime/runtime.aql	__softmax_new	Creates a softmax classifier model.
+runtime/runtime.aql	__knn_new	Creates a k-nearest-neighbours model.
+runtime/runtime.aql	__kmeans_new	Creates a k-means model.
+runtime/runtime.aql	__nb_new	Creates a naive Bayes model.
+runtime/runtime.aql	__tree_new	Creates a decision tree model.
+runtime/runtime.aql	__check_rows	Checks there is one label per training row.
+runtime/runtime.aql	__label	Reads a label and checks it is a valid whole number.
+runtime/runtime.aql	__classes	Counts the number of classes.
+runtime/runtime.aql	__sigmoid	Sigmoid function 1/(1+e^-z).
+runtime/runtime.aql	__init_weights	Sets small random starting weights.
+runtime/runtime.aql	__train_logistic	Trains logistic regression.
+runtime/runtime.aql	__predict_logistic	Predicts with logistic regression.
+runtime/runtime.aql	__train_softmax	Trains softmax regression.
+runtime/runtime.aql	__predict_softmax	Predicts the class with softmax regression.
+runtime/runtime.aql	__dist2	Squared distance between two rows.
+runtime/runtime.aql	__train_knn	Stores the training data for kNN.
+runtime/runtime.aql	__predict_knn	Predicts by the majority label of the k nearest rows.
+runtime/runtime.aql	__train_kmeans	Trains k-means (Lloyd's algorithm).
+runtime/runtime.aql	__nearest	Finds the nearest centre for a row.
+runtime/runtime.aql	__predict_kmeans	Assigns each row to a cluster.
+runtime/runtime.aql	__train_nb	Computes class means, variances and priors.
+runtime/runtime.aql	__predict_nb	Predicts with naive Bayes.
+runtime/runtime.aql	__train_tree	Builds a decision tree (CART, Gini).
+runtime/runtime.aql	__tree_grow	Recursively splits one tree node.
+runtime/runtime.aql	__sort_rows	Merge sort of row numbers by one feature.
+runtime/runtime.aql	__predict_tree	Walks the tree to predict each row.
+runtime/runtime.aql	__net_new	Creates an empty neural network.
+runtime/runtime.aql	__net_layer	Address of layer j.
+runtime/runtime.aql	__net_inputs	Number of inputs of a new layer.
+runtime/runtime.aql	__net_dense	Adds a fully connected layer.
+runtime/runtime.aql	__net_image	Stores the image shape data of a layer.
+runtime/runtime.aql	__net_conv	Adds a convolution layer.
+runtime/runtime.aql	__net_pool	Adds a max-pooling layer.
+runtime/runtime.aql	__net_spots	Output positions of a convolution layer per image.
+runtime/runtime.aql	__net_bufs	Allocates the working buffers for all layers.
+runtime/runtime.aql	__transpose_into	Transposes into an existing buffer.
+runtime/runtime.aql	__im2col	Rearranges image patches into columns (and back) for convolution.
+runtime/runtime.aql	__pool_forward	Max pooling forward step.
+runtime/runtime.aql	__net_activate	Adds bias and applies the activation.
+runtime/runtime.aql	__net_forward	Runs the input through every layer.
+runtime/runtime.aql	__net_slope	Derivative of the activation function.
+runtime/runtime.aql	__net_init	Random starting weights for a layer.
+runtime/runtime.aql	__net_backward	Backpropagation gradients for one layer.
+runtime/runtime.aql	__train_network	Trains a neural network in mini-batches (SGD or Adam).
+runtime/runtime.aql	__adam	One Adam optimiser update.
+runtime/runtime.aql	__predict_network	Predicts with a neural network.
+selfhost/aqlc.aql	print_tokens	Prints the token table (--tokens).
+selfhost/aqlc.aql	print_diags	Prints errors and warnings with their file and line.
+selfhost/aqlc.aql	load_runtime_ast	Loads the runtime library as an AST.
+selfhost/ast.aql	mk	Creates an empty AST node.
+selfhost/ast.aql	one	Wraps one node in a list.
+selfhost/ast.aql	tok_node	Creates a node at a token's position.
+selfhost/ast.aql	name_node	Creates a Name node.
+selfhost/ast.aql	binary	Creates a binary operator node.
+selfhost/ast.aql	parse_int	Converts digits to an int.
+selfhost/ast.aql	unescape	Converts escape sequences in a string literal.
+selfhost/ast.aql	float_repr	Gives Python's text form of a float literal.
+selfhost/ast.aql	stmt_list	Turns the recursive statement tree into a list.
+selfhost/ast.aql	block	Converts a { } block.
+selfhost/ast.aql	stmt	Converts one statement node.
+selfhost/ast.aql	id_stmt	Converts statements starting with a name.
+selfhost/ast.aql	if_stmt	Converts if / else.
+selfhost/ast.aql	arg_list	Collects call arguments.
+selfhost/ast.aql	has_call	Tells whether a name is followed by ( ).
+selfhost/ast.aql	expr	Converts expression nodes, including pipes.
+selfhost/ast.aql	primary	Converts basic values.
+selfhost/ast.aql	index_list	Collects the indices inside [ ].
+selfhost/ast.aql	index	Converts one index or slice.
+selfhost/ast.aql	slice_end	Reads stop and step of a slice.
+selfhost/ast.aql	step_expr	Reads the optional step.
+selfhost/ast.aql	number_nodes	Numbers every node so types can be stored by id.
+selfhost/ast.aql	build_ast	Entry point: parse tree to AST.
+selfhost/ast.aql	schema_of	Lists the fields of each node kind for printing.
+selfhost/ast.aql	colon_at	Finds the colon in a "field:slot" string.
+selfhost/ast.aql	slot_nodes	Returns the child list in a given slot.
+selfhost/ast.aql	is_child_slot	Tells whether a slot holds child nodes.
+selfhost/ast.aql	plain_text	Text of a plain field for printing.
+selfhost/ast.aql	format_node	Prints the AST as an indented tree (--ast).
+selfhost/floats.aql	no_limbs	Creates an empty big-number list.
+selfhost/floats.aql	big_of	Makes a big number from an int.
+selfhost/floats.aql	big_trim	Removes leading zero parts.
+selfhost/floats.aql	big_mul_add	Big number times k plus d.
+selfhost/floats.aql	big_shl	Big number times 2^n.
+selfhost/floats.aql	big_pow5	Big number times 5^n.
+selfhost/floats.aql	big_pow10	Big number times 10^n.
+selfhost/floats.aql	big_cmp	Compares two big numbers.
+selfhost/floats.aql	big_minus	Subtracts big numbers.
+selfhost/floats.aql	big_plus	Adds big numbers.
+selfhost/floats.aql	big_from_text	Reads a big number from decimal text.
+selfhost/floats.aql	big_text	Writes a big number as decimal text.
+selfhost/floats.aql	fl_split	Splits a float into mantissa and exponent.
+selfhost/floats.aql	fl_join	Rebuilds a float from mantissa and exponent.
+selfhost/floats.aql	fl_decimal	Finds the nearest float to digits times 10^k.
+selfhost/floats.aql	fl_parse	Converts text to a float.
+selfhost/floats.aql	int_of	Converts text to an int.
+selfhost/floats.aql	fl_zeros	Makes a string of n zeros.
+selfhost/floats.aql	fl_format	Formats digits and exponent like Python.
+selfhost/floats.aql	fl_inside	Tests whether a decimal lies within a float's rounding range.
+selfhost/floats.aql	fl_show	Writes c times 10^t as text.
+selfhost/floats.aql	fl_repr	Shortest text that reads back as the same float.
+selfhost/floats.aql	fl_operand	Writes a float constant as a TAC operand.
+selfhost/floats.aql	fl_trunc	Float to int, like the CPU instruction.
+selfhost/floats.aql	fl_sqrt	Correctly rounded square root.
+selfhost/ir.aql	new_fn	Creates an empty TAC function.
+selfhost/ir.aql	scope_names	Lists the names in a scope.
+selfhost/ir.aql	new_fg	Creates the generator state for one function.
+selfhost/ir.aql	emit	Appends one instruction.
+selfhost/ir.aql	temp	Creates a new temporary name.
+selfhost/ir.aql	new_label	Creates a new label.
+selfhost/ir.aql	op3	Emits result = a op b and returns the temporary.
+selfhost/ir.aql	to_float	Adds an int-to-float conversion when needed.
+selfhost/ir.aql	name_of	Gives the TAC name of a function copy and queues it.
+selfhost/ir.aql	call_spec	Emits params and the call.
+selfhost/ir.aql	rt	Calls a runtime routine.
+selfhost/ir.aql	var	Returns a variable name, marking global reads with @.
+selfhost/ir.aql	var_type	Looks up a variable's type.
+selfhost/ir.aql	ty	Looks up the type of an expression.
+selfhost/ir.aql	lit	Writes an int constant as an operand.
+selfhost/ir.aql	gen_stmts	Generates code for a statement list.
+selfhost/ir.aql	gen_stmt	Generates code for one statement.
+selfhost/ir.aql	gen_index_assign	Code for assigning into an element or slice.
+selfhost/ir.aql	int_types	Makes a list of n int types.
+selfhost/ir.aql	insert_first	Inserts an item at the front of a list.
+selfhost/ir.aql	copied	Evaluates a value, copying arrays.
+selfhost/ir.aql	gen_expr	Generates code for an expression.
+selfhost/ir.aql	ew_leaf	Creates a leaf of the element-wise tree.
+selfhost/ir.aql	copy_ews	Copies a list of tree nodes.
+selfhost/ir.aql	ew_node	Creates an operator node of the element-wise tree.
+selfhost/ir.aql	elementwise	Tests for an element-wise array operation.
+selfhost/ir.aql	fusible	Tests whether a chain is worth fusing into one loop.
+selfhost/ir.aql	ew_operands	Evaluates the inputs of an element-wise tree.
+selfhost/ir.aql	ew_has_array	Tests whether a subtree has an array.
+selfhost/ir.aql	ew_array	Finds an array giving the result shape.
+selfhost/ir.aql	ew_bases	Computes each input array's start address.
+selfhost/ir.aql	ew_element	Generates the computation of one element.
+selfhost/ir.aql	fused	Generates one loop for a chain of operations.
+selfhost/ir.aql	ew_code	Number code of + - * / for the kernel.
+selfhost/ir.aql	gen_binary	Code for two-operand operators.
+selfhost/ir.aql	printer_name	Picks the runtime print routine for a type.
+selfhost/ir.aql	print_arg_type	Type used to pass a value to a printer.
+selfhost/ir.aql	bit_op	Maps a bit built-in to its TAC operator.
+selfhost/ir.aql	intrinsic_op	Maps an internal runtime call to its TAC operator.
+selfhost/ir.aql	gen_call	Code for calls.
+selfhost/ir.aql	store_field	Stores a value into a record field.
+selfhost/ir.aql	write_text	Emits code that prints fixed text.
+selfhost/ir.aql	is_element	Tests whether an index picks one element.
+selfhost/ir.aql	slice_start	Start position of a slice.
+selfhost/ir.aql	data_call	Code for data built-ins (read_csv, argmax and others).
+selfhost/ir.aql	size_of	Gets an array size, constant or read at run time.
+selfhost/ir.aql	part	Start, step and count of one slice dimension.
+selfhost/ir.aql	block_parts	Both dimensions of a block.
+selfhost/ir.aql	gen_index	Code for reading an element or slice.
+selfhost/ir.aql	gen_vector_lit	Code for a [..] literal.
+selfhost/ir.aql	fn_index	Finds a TAC function by name.
+selfhost/ir.aql	printer_for	Creates a printer function for a list or record type.
+selfhost/ir.aql	show_value	Prints one value inside a list or record.
+selfhost/ir.aql	kind_letter	f for float, i for other values.
+selfhost/ir.aql	generate	Entry point: generates the whole TAC program.
+selfhost/ir.aql	current_runtime	Tells whether a runtime function is being generated.
+selfhost/ir.aql	index_of_spec	Finds a function copy in the queue.
+selfhost/ir.aql	untag	Removes the # mark from special float constants.
+selfhost/ir.aql	instr_text	Prints one instruction.
+selfhost/ir.aql	basic_blocks	Splits code into basic blocks.
+selfhost/ir.aql	print_tac	Prints the TAC program (--tac).
+selfhost/lexer.aql	has_byte	Tests whether a string contains a byte.
+selfhost/lexer.aql	contains	Tests whether a list contains a word.
+selfhost/lexer.aql	char_class	Puts a character into a DFA input class.
+selfhost/lexer.aql	set_move	Sets one entry of the transition table.
+selfhost/lexer.aql	build_table	Builds the DFA transition table.
+selfhost/lexer.aql	build_default	Builds the default moves for any other character.
+selfhost/lexer.aql	build_accepting	Marks the accepting states.
+selfhost/lexer.aql	move	Takes one DFA step.
+selfhost/lexer.aql	is_cont	Tests for a UTF-8 continuation byte.
+selfhost/lexer.aql	char_len	Byte length of one UTF-8 character.
+selfhost/lexer.aql	chars	Counts characters (not bytes).
+selfhost/lexer.aql	pyrepr	Prints a string the way Python does.
+selfhost/lexer.aql	split_lines	Splits the source into lines for error messages.
+selfhost/lexer.aql	token_kind	Decides the kind of a token.
+selfhost/lexer.aql	check_escapes	Reports unknown escapes in strings.
+selfhost/lexer.aql	lex	Main lexer loop.
+selfhost/optimize.aql	is_const	Tests whether an operand is a constant.
+selfhost/optimize.aql	is_pure	Tests whether an instruction has no side effect.
+selfhost/optimize.aql	fl_value	Reads a float constant operand.
+selfhost/optimize.aql	truth	Writes a bool as 1 or 0.
+selfhost/optimize.aql	is_nan_text	Tests for a nan constant.
+selfhost/optimize.aql	float_result	Writes a folded float result, keeping Python's nan sign.
+selfhost/optimize.aql	fold_binary	Computes a two-operand constant operation.
+selfhost/optimize.aql	fold_unary	Computes a one-operand constant operation.
+selfhost/optimize.aql	new_counter	Creates a small hash table for counting.
+selfhost/optimize.aql	slot_of	Hash slot of a name.
+selfhost/optimize.aql	times_seen	Reads a count.
+selfhost/optimize.aql	bump	Increases a count.
+selfhost/optimize.aql	temp_counter	Table of the function's temporaries.
+selfhost/optimize.aql	fold_and_propagate	Constant folding and propagation.
+selfhost/optimize.aql	remove_unreachable	Removes code that can never run.
+selfhost/optimize.aql	use_counts	Counts how often each name is read.
+selfhost/optimize.aql	remove_dead_temps	Removes unused temporaries.
+selfhost/optimize.aql	merge_copies	Merges a temporary with the copy after it.
+selfhost/optimize.aql	optimize_function	Repeats the optimisations until no change.
+selfhost/optimize.aql	optimize	Optimises all functions.
+selfhost/parser.aql	index_of	Position of an item in a list, or -1.
+selfhost/parser.aql	add_to	Adds to a set; true if it was new.
+selfhost/parser.aql	is_space	Tests for space or tab.
+selfhost/parser.aql	split_words	Splits a line into words.
+selfhost/parser.aql	read_rules	Reads the grammar rules.
+selfhost/parser.aql	is_nt	Tests whether a symbol is a non-terminal.
+selfhost/parser.aql	first_of	FIRST of a symbol sequence.
+selfhost/parser.aql	compute_first	Computes the FIRST sets.
+selfhost/parser.aql	compute_follow	Computes the FOLLOW sets.
+selfhost/parser.aql	compute_terms	Lists the terminals.
+selfhost/parser.aql	compute_table	Builds the LL(1) table.
+selfhost/parser.aql	build_grammar	Builds the grammar with sets and table.
+selfhost/parser.aql	table_get	Looks up M[A, a].
+selfhost/parser.aql	new_node	Creates a parse-tree node.
+selfhost/parser.aql	describe	Names a token for errors.
+selfhost/parser.aql	expected	Says what the parser expected.
+selfhost/parser.aql	syntax_error	Records one syntax error per token.
+selfhost/parser.aql	recover	Panic-mode error recovery.
+selfhost/parser.aql	parse	Table-driven predictive parser.
+selfhost/parser.aql	indent	Makes indentation spaces.
+selfhost/parser.aql	print_tree	Prints the parse tree (--tree).
+selfhost/pe.aql	put_text	Appends the bytes of a string.
+selfhost/pe.aql	put_zeros	Appends zero bytes.
+selfhost/pe.aql	build_idata	Builds the .exe import table.
+selfhost/pe.aql	section_header	Writes one .exe section header.
+selfhost/pe.aql	pe_bytes	Builds all the bytes of the .exe.
+selfhost/pe.aql	byte_chars	Table of all 256 one-byte strings.
+selfhost/pe.aql	bytes_text	Turns a byte list into a string.
+selfhost/pe.aql	write_exe	Writes the .exe file.
+selfhost/pe.aql	exe_path	Output path build/<name>.exe.
+selfhost/semantic.aql	option_allowed	Tests whether a model accepts a train option.
+selfhost/semantic.aql	option_required	Tests whether a train option is required.
+selfhost/semantic.aql	positive_literal	Tests for a positive integer literal.
+selfhost/semantic.aql	int_args	Checks a call has literal positive int arguments.
+selfhost/semantic.aql	add_layer	Adds a layer to the network description.
+selfhost/semantic.aql	net_fail	Records a network layer error.
+selfhost/semantic.aql	ints3	Makes a list of three ints.
+selfhost/semantic.aql	network_layers	Checks the layers of network(...).
+selfhost/semantic.aql	empty_strs	Makes an empty string list.
+selfhost/semantic.aql	starts_with	Tests a string prefix.
+selfhost/semantic.aql	copy_strs	Copies a string list.
+selfhost/semantic.aql	with_name	Copy of a set plus one name.
+selfhost/semantic.aql	union_strs	Union of two sets.
+selfhost/semantic.aql	common_strs	Intersection of two sets.
+selfhost/semantic.aql	sort_strs	Sorts strings (insertion sort).
+selfhost/semantic.aql	join_strs	Joins strings with a separator.
+selfhost/semantic.aql	is_upper_name	Tests whether a name is all upper case.
+selfhost/semantic.aql	edit_distance	Levenshtein distance for typo warnings.
+selfhost/semantic.aql	is_int_literal	Tests for an integer literal such as 3 or -3.
+selfhost/semantic.aql	int_literal	Value of an integer literal.
+selfhost/semantic.aql	assigned_names	Collects statements that create variables.
+selfhost/semantic.aql	contains_return	Tests whether statements contain a return.
+selfhost/semantic.aql	empty_types	Makes an empty type list.
+selfhost/semantic.aql	empty_ints	Makes an empty int list.
+selfhost/semantic.aql	empty_specs	Makes an empty list of function copies.
+selfhost/semantic.aql	new_ctx	Creates the checking context.
+selfhost/semantic.aql	in_runtime	Tests whether a runtime function is being checked.
+selfhost/semantic.aql	func_index_for	Finds a visible function by name.
+selfhost/semantic.aql	func_for	Returns the function at that position.
+selfhost/semantic.aql	note_type	Remembers an expression's type.
+selfhost/semantic.aql	type_at	Reads a remembered type.
+selfhost/semantic.aql	types_for	Makes an empty type array for a range of nodes.
+selfhost/semantic.aql	has_spec	Tests whether we are inside a function.
+selfhost/semantic.aql	func_index	Finds a user function.
+selfhost/semantic.aql	rec_index	Finds a record.
+selfhost/semantic.aql	is_callable	Tests whether a name can be called.
+selfhost/semantic.aql	err	Records a semantic error.
+selfhost/semantic.aql	warn	Records a warning.
+selfhost/semantic.aql	set_type	Merges an assigned type into a variable.
+selfhost/semantic.aql	typo_check	Warns about a likely misspelt name.
+selfhost/semantic.aql	declare	Puts a scope's variables into the symbol table.
+selfhost/semantic.aql	spec_label	Name of a function copy with its argument types.
+selfhost/semantic.aql	remove_memo	Removes one saved function copy.
+selfhost/semantic.aql	count_of	Number of copies of a function.
+selfhost/semantic.aql	add_count	Changes that number.
+selfhost/semantic.aql	specialize	Type-checks a function for given argument types.
+selfhost/semantic.aql	check_block	Checks a list of statements.
+selfhost/semantic.aql	check_stmt	Type-checks one statement.
+selfhost/semantic.aql	condition	Checks a condition is bool.
+selfhost/semantic.aql	index_assign	Checks assignment into an element or slice.
+selfhost/semantic.aql	model_decl	Checks a model declaration.
+selfhost/semantic.aql	name_at	Creates a Name node at a position.
+selfhost/semantic.aql	check_train	Checks a train statement.
+selfhost/semantic.aql	value	Type of an expression that must give a value.
+selfhost/semantic.aql	check_expr	Types an expression and remembers it.
+selfhost/semantic.aql	expr_type	Works out each expression's type.
+selfhost/semantic.aql	read_name	Checks a variable is assigned before use.
+selfhost/semantic.aql	call	Type-checks a call.
+selfhost/semantic.aql	intrinsic_params	Parameter types of an internal operation.
+selfhost/semantic.aql	intrinsic_result	Result type of an internal operation.
+selfhost/semantic.aql	intrinsic	Checks an internal operation.
+selfhost/semantic.aql	builtin	Checks a built-in call.
+selfhost/semantic.aql	refine	Records a list's element type once learned.
+selfhost/semantic.aql	holds_model	Tests whether a type contains a model.
+selfhost/semantic.aql	field_index	Position of a record field.
+selfhost/semantic.aql	set_field	Merges a type into a record field.
+selfhost/semantic.aql	construct	Checks building a record.
+selfhost/semantic.aql	field_assign	Checks r.f = v.
+selfhost/semantic.aql	element	A list's element type.
+selfhost/semantic.aql	list_builtin	Checks list, append, pop and len.
+selfhost/semantic.aql	string_params	Argument types of string, bit and file built-ins.
+selfhost/semantic.aql	string_result	Result type of those built-ins.
+selfhost/semantic.aql	has_ty	Tests whether a type is in a list.
+selfhost/semantic.aql	string_builtin	Checks string built-ins.
+selfhost/semantic.aql	verb	Word for an operator in errors.
+selfhost/semantic.aql	check_binary	Rules for binary operators.
+selfhost/semantic.aql	data_builtin	Checks data built-ins.
+selfhost/semantic.aql	last_dim	Last dimension of a shape.
+selfhost/semantic.aql	matmul	Checks shapes for @.
+selfhost/semantic.aql	dim_count	Number of dimensions.
+selfhost/semantic.aql	dim_size	Size of one dimension.
+selfhost/semantic.aql	check_index	Type and shape of indexing.
+selfhost/semantic.aql	slice_len	Length of a slice.
+selfhost/semantic.aql	vector_lit	Types a [..] literal.
+selfhost/semantic.aql	top_level	Collects functions and records and checks main.
+selfhost/semantic.aql	copy_strs_unique	Copies a list without duplicates.
+selfhost/semantic.aql	reset_memo	Clears saved function copies before the next pass.
+selfhost/semantic.aql	unique_sorted	Sorts errors and removes duplicates.
+selfhost/semantic.aql	analyze	Entry point of semantic analysis.
+selfhost/semantic.aql	copy_specs	Copies a list of function copies.
+selfhost/semantic.aql	runtime_spec	Returns the checked runtime function.
+selfhost/semantic.aql	current	Latest copy of a function specialisation.
+selfhost/semantic.aql	callee_at	Which function copy a call goes to.
+selfhost/semantic.aql	copy_nodes	Copies a node list.
+selfhost/semantic.aql	copy_diags	Copies an error list.
+selfhost/semantic.aql	print_symbols	Prints the scopes (--symbols).
+selfhost/sources.aql	locate_file	Finds the file of a virtual line.
+selfhost/sources.aql	real_line	Real line number inside that file.
+selfhost/sources.aql	line_where	Describes a location for messages.
+selfhost/sources.aql	count_lines	Counts lines.
+selfhost/sources.aql	is_sep	Tests for a path separator.
+selfhost/sources.aql	dir_name	Folder part of a path.
+selfhost/sources.aql	join_path	Joins two paths.
+selfhost/sources.aql	path_key	Same key for every spelling of one file.
+selfhost/sources.aql	replace_backslashes	Changes \ to /.
+selfhost/sources.aql	load_file	Lexes a file and, recursively, its imports.
+selfhost/sources.aql	load_program	Lexes the main program and all imports.
+selfhost/symtab.aql	hash_name	Hash function for names.
+selfhost/symtab.aql	new_scope	Creates a scope.
+selfhost/symtab.aql	lookup_local	Searches only this scope.
+selfhost/symtab.aql	scope_insert	Adds a symbol if the name is new.
+selfhost/symtab.aql	lookup	Searches this scope and its parents.
+selfhost/symtab.aql	print_scope	Prints a scope and hash statistics.
+selfhost/types.aql	dim_str	Prints a size or ?.
+selfhost/types.aql	simple_ty	Makes a basic type.
+selfhost/types.aql	vector_ty	Makes a vector type.
+selfhost/types.aql	matrix_ty	Makes a matrix type.
+selfhost/types.aql	model_ty	Makes a model type.
+selfhost/types.aql	record_ty	Makes a record type.
+selfhost/types.aql	list_ty	Makes a list type.
+selfhost/types.aql	elem_of	Element type of a list.
+selfhost/types.aql	is_none_ty	Tests for "no type".
+selfhost/types.aql	ty_eq	Tests two types are equal.
+selfhost/types.aql	ty_str	Prints a type.
+selfhost/types.aql	ty_or_q	Prints a type or ?.
+selfhost/types.aql	is_poison	Tests for unknown or error type.
+selfhost/types.aql	is_number	Tests for int or float.
+selfhost/types.aql	is_array	Tests for vector or matrix.
+selfhost/types.aql	has_unknown	Tests whether a type is not fully known.
+selfhost/types.aql	unify	Fills unknown list element types.
+selfhost/types.aql	model_kind	Kind name of a model type.
+selfhost/types.aql	has_any_size	Tests for an unknown size.
+selfhost/types.aql	dims_fit	Tests whether two sizes can match.
+selfhost/types.aql	compatible	Tests whether two shapes can match.
+selfhost/types.aql	known_of	Picks the known size.
+selfhost/types.aql	same_or_any	Same size, otherwise ?.
+selfhost/types.aql	meet	Shape after a run-time check.
+selfhost/types.aql	join	Shape covering both arrays.
+selfhost/types.aql	merge	Combines the types of two assignments.
+selfhost/types.aql	can_assign	Tests whether a value may be stored.
+selfhost/types.aql	slice_length	Number of elements in a slice.
+selfhost/x64.aql	data_offset	Position of each variable in the .data section.
+selfhost/x64.aql	message	Text of the out-of-memory and stack-overflow errors.
+selfhost/x64.aql	map_put	Stores a name and value in a small hash map.
+selfhost/x64.aql	map_has	Tests whether a name is in the map.
+selfhost/x64.aql	map_at	Reads a value from the map.
+selfhost/x64.aql	hx	Converts hex text to a number.
+selfhost/x64.aql	hex_text	Converts a number to hex text.
+selfhost/x64.aql	le_bytes	Appends a number as little-endian bytes.
+selfhost/x64.aql	put_opcode	Appends a one or two byte opcode.
+selfhost/x64.aql	fits32	Tests whether a number fits in 32 bits.
+selfhost/x64.aql	reg_name	Name of a register.
+selfhost/x64.aql	mem	Memory operand: base plus offset.
+selfhost/x64.aql	mem_x	Memory operand with an index register.
+selfhost/x64.aql	rip	Memory operand relative to the instruction pointer.
+selfhost/x64.aql	mem_text	Prints a memory operand.
+selfhost/x64.aql	new_asm	Creates an empty assembler.
+selfhost/x64.aql	x_emit	Appends instruction bytes and a listing line.
+selfhost/x64.aql	x_label	Marks the current position with a name.
+selfhost/x64.aql	rex	Adds the REX prefix.
+selfhost/x64.aql	x_rm_reg	Encodes a register-operand instruction.
+selfhost/x64.aql	x_rm_mem	Encodes a memory-operand instruction.
+selfhost/x64.aql	x_rel32	Emits a jump or call to patch later.
+selfhost/x64.aql	x_finish	Fills in all label offsets.
+selfhost/x64.aql	x_mov_rr	mov register to register.
+selfhost/x64.aql	x_mov_rm	mov memory to register.
+selfhost/x64.aql	x_mov_mr	mov register to memory.
+selfhost/x64.aql	x_mov_imm	Loads a constant into a register.
+selfhost/x64.aql	x_alu	Register arithmetic.
+selfhost/x64.aql	x_alu_imm	Arithmetic with a constant.
+selfhost/x64.aql	x_test	test (sets flags).
+selfhost/x64.aql	x_imul	Integer multiply.
+selfhost/x64.aql	x_cqo	Sign-extends RAX before dividing.
+selfhost/x64.aql	x_idiv	Signed division.
+selfhost/x64.aql	x_shift_cl	Shift by CL.
+selfhost/x64.aql	x_neg	Integer negation.
+selfhost/x64.aql	x_lea	Load effective address.
+selfhost/x64.aql	x_setcc	Sets a byte from the flags.
+selfhost/x64.aql	x_and8	8-bit and.
+selfhost/x64.aql	x_or8	8-bit or.
+selfhost/x64.aql	x_movzx8_r	Zero-extends a byte register.
+selfhost/x64.aql	x_movzx8_m	Loads and zero-extends a byte.
+selfhost/x64.aql	x_store8	Stores one byte.
+selfhost/x64.aql	x_push	push.
+selfhost/x64.aql	x_pop	pop.
+selfhost/x64.aql	x_ret	Return.
+selfhost/x64.aql	x_jmp	Unconditional jump.
+selfhost/x64.aql	x_jcc	Conditional jump.
+selfhost/x64.aql	x_call	Call a label.
+selfhost/x64.aql	x_call_mem	Call a Windows import.
+selfhost/x64.aql	x_movq_to_xmm	Integer register to XMM.
+selfhost/x64.aql	x_movq_from_xmm	XMM to integer register.
+selfhost/x64.aql	x_sse	Float arithmetic.
+selfhost/x64.aql	x_cvtsi2sd	Int to float.
+selfhost/x64.aql	x_cvttsd2si	Float to int (truncating).
+selfhost/x64.aql	x_ucomisd	Float comparison.
+selfhost/x64.aql	x_movsd_load	Loads one double.
+selfhost/x64.aql	x_movsd_store	Stores one double.
+selfhost/x64.aql	x_pd	Arithmetic on two doubles at once.
+selfhost/x64.aql	x_movupd_load	Loads two doubles.
+selfhost/x64.aql	x_movupd_store	Stores two doubles.
+selfhost/x64.aql	x_bytes	Emits fixed bytes written as hex.
+selfhost/x64.aql	x_cpuid	cpuid instruction.
+selfhost/x64.aql	x_xgetbv	xgetbv instruction.
+selfhost/x64.aql	x_vzeroupper	vzeroupper instruction.
+selfhost/x64.aql	x_modrm_mem	Builds ModRM, SIB and offset bytes.
+selfhost/x64.aql	x_vex	Encodes a 256-bit AVX instruction.
+selfhost/x64.aql	x_vop	AVX arithmetic on four doubles.
+selfhost/x64.aql	x_vload	Loads four doubles.
+selfhost/x64.aql	x_vstore	Stores four doubles.
+selfhost/x64.aql	x_vbroadcast	Copies one double into all four lanes.
+selfhost/x64.aql	x_lea_label	Loads the address of a code label.
+selfhost/x64.aql	listing_tables	Precomputed strings for the listing.
+selfhost/x64.aql	spaces_table	Precomputed padding strings.
+selfhost/x64.aql	address_text	Formats an address in hex.
+selfhost/x64.aql	print_listing	Prints the assembly listing (--asm).
+selfhost/x64.aql	var_uses	Variables an instruction reads.
+selfhost/x64.aql	var_def	Variable an instruction writes.
+selfhost/x64.aql	bits_new	Creates a bit set.
+selfhost/x64.aql	bits_add	Adds to a bit set.
+selfhost/x64.aql	bits_has	Tests a bit set.
+selfhost/x64.aql	live_intervals	Computes where each variable is alive.
+selfhost/x64.aql	mark	Widens a live range.
+selfhost/x64.aql	iv_before	Ordering of intervals by start.
+selfhost/x64.aql	act_before	Ordering of intervals by end.
+selfhost/x64.aql	sort_intervals	Merge sort of intervals.
+selfhost/x64.aql	insert_active	Keeps the active list sorted.
+selfhost/x64.aql	allocate	Linear-scan register allocation.
+selfhost/x64.aql	is_float_const	Tests for a float constant.
+selfhost/x64.aql	float_bits	64-bit pattern of a float constant.
+selfhost/x64.aql	names_in	Variables an instruction mentions.
+selfhost/x64.aql	xf_slot	Gives a variable a stack slot.
+selfhost/x64.aql	new_xf	Creates the code generation state for a function.
+selfhost/x64.aql	xf_load	Puts a value into a register.
+selfhost/x64.aql	xf_store	Saves a register into a variable.
+selfhost/x64.aql	xf_fresh	Creates a new label.
+selfhost/x64.aql	arg_reg	Register of argument i.
+selfhost/x64.aql	xf_generate	Emits one function.
+selfhost/x64.aql	xf_epilogue	Emits the function exit.
+selfhost/x64.aql	xf_instr	Translates one TAC instruction.
+selfhost/x64.aql	xf_load_floats	Loads two floats into XMM.
+selfhost/x64.aql	xf_float_compare	Float comparison, nan-safe.
+selfhost/x64.aql	xf_floor_divide	Emits // and % rounding down.
+selfhost/x64.aql	xf_call	Emits a function call.
+selfhost/x64.aql	x64_generate	Entry point: machine code for the whole program.
+selfhost/x64.aql	stack_arg	Places a constant argument on the stack.
+selfhost/x64.aql	startup	Program start: stdout, heap, then main.
+selfhost/x64.aql	support_routines	Hand-written routines: output, exit, errors, heap, files.
+selfhost/x64.aql	ewk_copy	Copies a local into a thread parameter block.
+selfhost/x64.aql	elementwise_kernel	Emits the fast element-wise routine.
+selfhost/x64.aql	mmk_slot	Local variable behind each matrix kernel parameter.
+selfhost/x64.aql	part_slot	Local variable slot in the thread worker.
+selfhost/x64.aql	times8	Multiplies a register by 8.
+selfhost/x64.aql	times64	Multiplies a register by 64.
+selfhost/x64.aql	push_saved	Saves the callee-saved registers.
+selfhost/x64.aql	pop_saved	Restores them.
+selfhost/x64.aql	detect_cpu	Checks for AVX and FMA support.
+selfhost/x64.aql	count_threads	Asks Windows for the processor count.
+selfhost/x64.aql	matmul_kernel	Emits the fast matrix-multiply routine.
+selfhost/x64.aql	block_row	Address of a row in a 4-row block.
+selfhost/x64.aql	mmk_blocks	Cache-blocked inner loops of matrix multiply.
+selfhost/x64.aql	heap_routines	Memory allocator.
+selfhost/x64.aql	file_routines	File and command-line routines (kernel32).
+selfhost/x64.aql	align_up	Rounds up to a multiple.
+selfhost/x64.aql	rdata_rva	Address of the .rdata section.
+selfhost/x64.aql	data_rva	Address of the .data section.
+selfhost/x64.aql	idata_rva	Address of the import section.
+selfhost/x64.aql	symbol_rva	Address of a symbol.
+selfhost/x64.aql	link_text	Patches symbol addresses into the code.
+selfhost/x64.aql	print_asm	Prints the linked listing.
+tests/programs/fusion.aql	f	Test program: doubles a matrix and adds 1.
+tests/programs/lists.aql	add	Test program: appends to a list.
+tests/programs/lists.aql	bump	Test program: changes a global list.
+tests/programs/records.aql	leaf	Test program: makes a record leaf.
+tests/programs/records.aql	size	Test program: counts tree nodes.
+tests/programs/records.aql	show	Test program: prints a tree as text.
+tests/programs/records.aql	rename	Test program: changes a record field.
+tests/test_ast.py	ast	Helper: builds an AST from source.
+tests/test_ast.py	value	Helper: AST of one expression.
+tests/test_ast.py	shape	Helper: compact form of a tree for checks.
+tests/test_ast.py	TestAST.test_left_associativity	Checks operators group from the left.
+tests/test_ast.py	TestAST.test_precedence	Checks operator precedence.
+tests/test_ast.py	TestAST.test_pipe	Checks the pipe operator.
+tests/test_ast.py	TestAST.test_slices	Checks slice forms.
+tests/test_ast.py	TestAST.test_operator_position	Checks error position of operators.
+tests/test_ast.py	TestAST.test_statements	Checks statement nodes.
+tests/test_ast.py	TestAST.test_records	Checks record nodes.
+tests/test_ast.py	TestAST.test_vector_literal	Checks matrix literals.
+tests/test_ast.py	TestAST.test_definition_params_must_be_names	Checks parameters must be names.
+tests/test_ast.py	TestAST.test_format	Checks AST printing.
+tests/test_both_modes.py	TestNative.setUpClass	Creates the build folder.
+tests/test_both_modes.py	TestNative.compare	Checks interpreter and .exe print the same.
+tests/test_both_modes.py	TestNative.test_io_program	Compares files and arguments behaviour.
+tests/test_both_modes.py	TestNative.test_programs	Compares the test programs in both modes.
+tests/test_both_modes.py	TestNative.test_examples	Compares all examples in both modes.
+tests/test_both_modes.py	TestNative.test_examples_match_golden_as_exe	Checks .exe output against golden files.
+tests/test_cli.py	run	Helper: runs the aql command.
+tests/test_cli.py	TestCLI.test_grammar_flags	Checks the grammar printouts.
+tests/test_cli.py	TestCLI.test_every_flag_on_every_example	Runs every flag on every example.
+tests/test_cli.py	TestCLI.test_run_command	Checks aql run.
+tests/test_cli.py	TestCLI.test_run_time_error_exit_code	Checks the exit code of a runtime error.
+tests/test_cli.py	TestCLI.test_build_command	Checks aql build.
+tests/test_cli.py	TestCLI.test_tac_flag	Checks --tac.
+tests/test_cli.py	TestCLI.test_slr_traces_book_example	Checks the SLR trace of the book example.
+tests/test_data.py	analyze	Helper: runs semantic analysis.
+tests/test_data.py	errors_of	Helper: error messages of a program.
+tests/test_data.py	both	Helper: runs in both modes and compares.
+tests/test_data.py	write	Helper: writes a test data file.
+tests/test_data.py	TestData.setUpClass	Creates the build folder.
+tests/test_data.py	TestData.test_types_with_unknown_sizes	Checks types when sizes come from a file.
+tests/test_data.py	TestData.test_read_csv	Checks CSV reading.
+tests/test_data.py	TestData.test_read_csv_errors	Checks bad CSV errors.
+tests/test_data.py	TestData.test_runtime_shape_checks	Checks run-time shape errors.
+tests/test_data.py	TestData.test_runtime_sizes_compute	Checks results with run-time sizes.
+tests/test_data.py	TestData.test_math_accuracy	Checks exp, log and tanh accuracy.
+tests/test_data.py	TestData.test_data_builtins	Checks argmax, shuffle and others.
+tests/test_data.py	TestData.test_iris_example	Checks the Iris example output.
+tests/test_data.py	aql_float	Helper: a float written as Aql code.
+tests/test_fusion.py	outputs	Helper: runs a program in both modes.
+tests/test_fusion.py	TestFusion.test_fused_equals_separate_operations	Checks loop fusion gives the same results.
+tests/test_grammar.py	TestGrammar.setUp	Loads the grammar.
+tests/test_grammar.py	TestGrammar.test_size_and_no_conflicts	Checks the grammar is LL(1).
+tests/test_grammar.py	TestGrammar.test_first_sets	Checks FIRST sets.
+tests/test_grammar.py	TestGrammar.test_follow_sets	Checks FOLLOW sets.
+tests/test_grammar.py	TestGrammar.test_non_ll1_grammar_is_rejected_with_cell	Checks conflicts are reported.
+tests/test_grammar.py	TestGrammar.test_left_recursion_removal_gives_the_ll1_rules	Checks left-recursion removal.
+tests/test_grammar.py	TestGrammar.test_printing	Checks table printing.
+tests/test_imports.py	aql	Helper: runs the aql command.
+tests/test_imports.py	TestImports.setUp	Creates a temporary folder.
+tests/test_imports.py	TestImports.write	Helper: writes a source file.
+tests/test_imports.py	TestImports.test_import_once_and_run	Checks each file is imported once.
+tests/test_imports.py	TestImports.test_errors_name_the_imported_file	Checks errors name the right file.
+tests/test_imports.py	TestImports.test_runtime_error_line_inside_imported_file	Checks runtime line numbers in imports.
+tests/test_imports.py	TestImports.test_bad_imports	Checks import errors.
+tests/test_imports.py	TestImports.test_tokens_show_imported_file	Checks --tokens shows the file.
+tests/test_kernel.py	value	Helper: random number as text.
+tests/test_kernel.py	matrix	Helper: random matrix as text.
+tests/test_kernel.py	program	Helper: builds a matrix-product test program.
+tests/test_kernel.py	TestKernel.check	Compares kernel output with the interpreter.
+tests/test_kernel.py	TestKernel.test_awkward_shapes	Tests odd matrix shapes.
+tests/test_kernel.py	TestKernel.test_more_random_shapes	Tests random shapes.
+tests/test_kernel.py	TestKernel.test_ofast_within_tolerance	Checks -Ofast is close enough.
+tests/test_kernel.py	TestKernel.test_larger_exe_only	Tests big products and threads.
+tests/test_kernel.py	TestKernel.test_cache_blocks_exe_only	Tests cache blocking.
+tests/test_kernel.py	elementwise_program	Helper: builds an element-wise test program.
+tests/test_kernel.py	TestElementwiseKernel.test_same_bits_everywhere	Checks identical bits in every mode.
+tests/test_lexer.py	kinds	Helper: token kinds of a text.
+tests/test_lexer.py	TestLexer.test_keywords	Checks keywords.
+tests/test_lexer.py	TestLexer.test_every_operator	Checks all operators.
+tests/test_lexer.py	TestLexer.test_longest_match_without_spaces	Checks longest match.
+tests/test_lexer.py	TestLexer.test_numbers_and_dots	Checks numbers and ranges.
+tests/test_lexer.py	TestLexer.test_slice_step	Checks :: in slices.
+tests/test_lexer.py	TestLexer.test_strings	Checks string escapes.
+tests/test_lexer.py	TestLexer.test_unterminated_string	Checks the unterminated string error.
+tests/test_lexer.py	TestLexer.test_comments_and_positions	Checks comments and positions.
+tests/test_lexer.py	TestLexer.test_crlf	Checks Windows line endings.
+tests/test_lexer.py	TestLexer.test_all_errors_reported_and_lexer_continues	Checks the lexer continues after errors.
+tests/test_lexer.py	TestLexer.test_unknown_escape	Checks unknown escape errors.
+tests/test_lexer.py	TestLexer.test_dfa_is_explicit_data	Checks the DFA tables are consistent.
+tests/test_ll1_parser.py	read	Helper: reads a file.
+tests/test_ll1_parser.py	parse_source	Helper: lexes and parses.
+tests/test_ll1_parser.py	TestParser.test_all_examples_parse	Checks all examples parse.
+tests/test_ll1_parser.py	TestParser.test_book_example_tree	Checks the textbook example tree.
+tests/test_ll1_parser.py	TestParser.test_trace_rows	Checks the parsing trace.
+tests/test_ll1_parser.py	TestParser.test_many_syntax_errors_all_reported	Checks all syntax errors are reported.
+tests/test_ll1_parser.py	TestParser.test_recovery_continues_after_block	Checks recovery after a block.
+tests/test_ll1_parser.py	TestParser.test_stray_close_brace	Checks a stray }.
+tests/test_ll1_parser.py	TestParser.test_comparison_does_not_chain	Checks a < b < c is rejected.
+tests/test_ll1_parser.py	TestParser.test_recovery_always_terminates	Checks recovery never loops forever.
+tests/test_models.py	exe_output	Helper: builds and runs an .exe.
+tests/test_models.py	iris_labels	Helper: reads the Iris labels.
+tests/test_models.py	vector_of	Helper: parses a printed vector.
+tests/test_models.py	TestModels.setUpClass	Creates the build folder.
+tests/test_models.py	TestModels.test_iris_accuracy	Checks model accuracy on Iris.
+tests/test_models.py	TestModels.test_interpreter_agrees	Checks models agree in both modes.
+tests/test_models.py	TestModels.test_option_given_twice	Checks a repeated train option is an error.
+tests/test_models.py	TestModels.test_runtime_errors	Checks model runtime errors.
+tests/test_networks.py	activate	Reference activation functions in Python.
+tests/test_networks.py	Net.__init__	Reference network with the same starting weights.
+tests/test_networks.py	Net.patches	Cuts image patches for convolution.
+tests/test_networks.py	Net.dense	Reference dense layer.
+tests/test_networks.py	Net.forward	Reference forward pass.
+tests/test_networks.py	Net.loss	Reference loss.
+tests/test_networks.py	Net.grads	Reference backpropagation.
+tests/test_networks.py	Net.train	Reference training loop.
+tests/test_networks.py	sum_in_order	Adds floats in order.
+tests/test_networks.py	layers_of	Gets the layers the compiler would build.
+tests/test_networks.py	TestReference.test_gradients_match_finite_differences	Checks gradients numerically.
+tests/test_networks.py	TestNetworks.setUpClass	Creates the build folder.
+tests/test_networks.py	TestNetworks.test_same_as_reference	Checks Aql matches the reference network.
+tests/test_networks.py	TestNetworks.test_xor_and_interpreter_agrees	Trains XOR and compares both modes.
+tests/test_networks.py	TestNetworks.test_iris_and_digits	Trains on Iris and digits.
+tests/test_networks.py	TestNetworks.test_option_errors_in_ast	Checks option errors.
+tests/test_networks.py	TestNetworks.test_runtime_errors	Checks network runtime errors.
+tests/test_pe.py	TestPE.test_headers_sections_and_imports	Checks the .exe file structure.
+tests/test_regalloc.py	fn	Helper: makes a TAC function.
+tests/test_regalloc.py	TestRegalloc.test_straight_line_intervals	Checks live intervals.
+tests/test_regalloc.py	TestRegalloc.test_loop_keeps_variable_live_across_back_edge	Checks live ranges across loops.
+tests/test_regalloc.py	TestRegalloc.test_spill_when_out_of_registers	Checks spilling when registers run out.
+tests/test_regalloc.py	TestRegalloc.test_excluded_names_stay_in_memory	Checks excluded names stay in memory.
+tests/test_run.py	compile_tac	Helper: source to TAC.
+tests/test_run.py	execute	Helper: interprets a program.
+tests/test_run.py	main_lines	Helper: the TAC lines of main.
+tests/test_run.py	TestTAC.test_book_example_unoptimized	Checks TAC of the textbook example.
+tests/test_run.py	TestTAC.test_folding_and_propagation	Checks constant folding.
+tests/test_run.py	TestTAC.test_copy_merging	Checks copy merging.
+tests/test_run.py	TestTAC.test_if_false_branch_removed	Checks dead code removal.
+tests/test_run.py	TestTAC.test_division_by_zero_not_folded	Checks division by zero is left for run time.
+tests/test_run.py	TestTAC.test_basic_blocks	Checks basic block splitting.
+tests/test_run.py	TestArith.test_wrap_and_floor	Checks overflow wrapping and floor division.
+tests/test_run.py	TestArith.test_float_edges	Checks inf and nan behaviour.
+tests/test_run.py	TestRun.test_examples_match_golden_at_both_levels	Checks example outputs at -O0 and -O1.
+tests/test_run.py	TestRun.test_print_formats	Checks print formats.
+tests/test_run.py	TestRun.test_float_printing_matches_python	Checks float printing matches Python.
+tests/test_run.py	TestRun.test_arithmetic	Checks arithmetic results.
+tests/test_run.py	TestRun.test_copy_semantics	Checks arrays are copied.
+tests/test_run.py	TestRun.test_statistics	Checks sum, mean, std and scaling.
+tests/test_run.py	TestRun.test_shapes_at_run_time	Checks indexing and matrix operations.
+tests/test_run.py	TestRun.test_functions	Checks functions and recursion.
+tests/test_run.py	TestRun.test_widened_parameter	Checks int to float widening.
+tests/test_run.py	TestRun.test_short_circuit	Checks and / or short-circuit.
+tests/test_run.py	TestRun.test_model	Checks training a linear model.
+tests/test_run.py	TestRun.test_strings	Checks string operations.
+tests/test_run.py	TestRun.test_string_runtime_errors	Checks string runtime errors.
+tests/test_run.py	TestRun.test_lists	Checks lists.
+tests/test_run.py	TestRun.test_records	Checks records.
+tests/test_run.py	TestRun.test_list_runtime_errors	Checks list runtime errors.
+tests/test_run.py	TestRun.test_index_error	Checks the index out of range error.
+tests/test_selfhost.py	float_inputs	Helper: hard float test values.
+tests/test_selfhost.py	python_float_line	Helper: Python's expected float results.
+tests/test_selfhost.py	compile_driver	Helper: compiles the self-hosted compiler.
+tests/test_selfhost.py	reachable_copies	Helper: function copies reachable by the TAC generator.
+tests/test_selfhost.py	expected	Helper: what the Python compiler prints.
+tests/test_selfhost.py	TestSelfHosted.setUpClass	Builds the self-hosted compiler .exe once.
+tests/test_selfhost.py	TestSelfHosted.check	Compares one output of both compilers.
+tests/test_selfhost.py	TestSelfHosted.files	Lists the programs to compare.
+tests/test_selfhost.py	TestSelfHosted.test_tokens	Compares --tokens.
+tests/test_selfhost.py	TestSelfHosted.test_tree	Compares --tree.
+tests/test_selfhost.py	TestSelfHosted.test_ast	Compares --ast.
+tests/test_selfhost.py	TestSelfHosted.test_symbols	Compares --symbols.
+tests/test_selfhost.py	TestSelfHosted.test_semantic_rules	Checks all semantic rules in the Aql checker.
+tests/test_selfhost.py	TestSelfHosted.test_no_stale_function_copies	Regression test for stale function copies.
+tests/test_selfhost.py	TestSelfHosted.python_tac	Helper: TAC from the Python compiler.
+tests/test_selfhost.py	TestSelfHosted.tac_all	Helper: all TAC including the runtime.
+tests/test_selfhost.py	TestSelfHosted.python_asm	Helper: the Python assembly listing.
+tests/test_selfhost.py	TestSelfHosted.test_asm	Compares --asm.
+tests/test_selfhost.py	TestSelfHosted.test_tac	Compares --tac.
+tests/test_selfhost.py	TestSelfHosted.aqlc_build	Helper: builds with aqlc.
+tests/test_selfhost.py	TestSelfHosted.python_exe	Helper: builds with Python.
+tests/test_selfhost.py	TestSelfHosted.test_build	Checks both compilers write identical .exe files.
+tests/test_selfhost.py	TestSelfHosted.test_imports	Compares programs with imports.
+tests/test_selfhost.py	TestSelfHosted.test_float_conversions	Checks floats.aql against Python.
+tests/test_selfhost.py	TestSelfHosted.test_compiles_itself	Checks the compiler compiles itself correctly.
+tests/test_selfhost.py	TestSelfHosted.test_error_files_really_have_errors	Checks the broken test files have errors.
+tests/test_selfhost.py	TestSelfHosted.test_tree_of_every_prefix	Tests error recovery on cut-off programs.
+tests/test_selfhost.py	TestSelfHosted.test_interpreter_agrees	Compares interpreter and .exe for aqlc.
+tests/test_semantic.py	analyze	Helper: runs semantic analysis.
+tests/test_semantic.py	global_type	Helper: type of a global variable.
+tests/test_semantic.py	TestRules.test_rules	Checks each semantic rule passes and fails as expected.
+tests/test_semantic.py	TestInference.test_lookahead_widens	Checks int widens to float.
+tests/test_semantic.py	TestInference.test_shapes	Checks shape inference.
+tests/test_semantic.py	TestInference.test_slice_shapes	Checks slice shapes.
+tests/test_semantic.py	TestInference.test_recursion_return_type	Checks recursive return types.
+tests/test_semantic.py	TestInference.test_empty_slices_and_slice_recursion	Checks empty slices.
+tests/test_semantic.py	TestInference.test_mutual_recursion_both_orders	Checks mutual recursion.
+tests/test_semantic.py	TestInference.test_no_value_recursion_leaves_no_stale_copies	Regression test for stale copies.
+tests/test_semantic.py	TestInference.test_one_specialization_per_type	Checks one copy per type.
+tests/test_semantic.py	TestInference.test_typo_warning	Checks the typo warning.
+tests/test_semantic.py	TestInference.test_one_error_no_cascade	Checks one mistake gives one error.
+tests/test_semantic.py	TestInference.test_examples	Checks examples have no errors.
+tests/test_semantic.py	TestInference.test_error_examples	Checks the error examples.
+tests/test_slr.py	TestSLR.setUpClass	Builds the SLR tables.
+tests/test_slr.py	TestSLR.test_augmented_left_recursive_grammar	Checks the augmented grammar.
+tests/test_slr.py	TestSLR.test_closure_and_goto	Checks closure and goto.
+tests/test_slr.py	TestSLR.test_no_conflicts	Checks there are no SLR conflicts.
+tests/test_slr.py	TestSLR.test_trace_a_plus_b_times_c	Checks the parse of a + b * c.
+tests/test_slr.py	TestSLR.test_rejects_bad_expression	Checks a bad expression is rejected.
+tests/test_slr.py	TestSLR.test_conflict_is_reported	Checks conflicts are reported.
+tests/test_symtab.py	TestSymtab.test_hash_is_fixed_and_in_range	Checks the hash function.
+tests/test_symtab.py	TestSymtab.test_chaining	Checks chaining.
+tests/test_symtab.py	TestSymtab.test_not_a_dict	Checks our own table is used, not a dict.
+tests/test_symtab.py	TestSymtab.test_scopes_walk_outward	Checks scope lookup.
+tests/test_symtab.py	TestSymtab.test_format	Checks symbol table printing.
+tests/test_x64_encoder.py	enc	Helper: bytes of one instruction as hex.
+tests/test_x64_encoder.py	TestEncoder.test_moves	Checks mov encodings.
+tests/test_x64_encoder.py	TestEncoder.test_immediates	Checks constant encodings.
+tests/test_x64_encoder.py	TestEncoder.test_arithmetic	Checks arithmetic encodings.
+tests/test_x64_encoder.py	TestEncoder.test_flags_and_bytes	Checks byte instructions.
+tests/test_x64_encoder.py	TestEncoder.test_sse	Checks float instructions.
+tests/test_x64_encoder.py	TestEncoder.test_stack_and_jumps	Checks push, pop and jumps.
+tests/test_x64_encoder.py	TestEncoder.test_stack_and_jumps.loop	Helper: a jump to itself.
+tests/test_x64_encoder.py	TestEncoder.test_stack_and_jumps.fwd	Helper: a forward jump.
+tests/test_x64_encoder.py	TestEncoder.test_rip_relocation	Checks import relocations.
+tests/test_x64_encoder.py	TestEncoder.test_listing	Checks the listing.
+tools/bench_models_numpy.py	build	Builds the NumPy reference network weights.
+tools/bench_models_numpy.py	forward	NumPy forward pass.
+tools/bench_models_numpy.py	backward	NumPy backpropagation.
+tools/benchmark.py	matrix_literal	Writes a matrix as source text.
+tools/benchmark.py	workloads	Defines the benchmark programs.
+tools/benchmark.py	compile_exe	Builds a benchmark .exe.
+tools/benchmark.py	best_time	Runs a command several times and keeps the best time.
+tools/benchmark.py	have_numpy	Tests whether NumPy is installed.
+tools/benchmark.py	write	Writes a file.
+tools/benchmark.py	main	Runs the benchmarks and writes the report.
+tools/benchmark.py	square_inputs	Random input rows for matrix benchmarks.
+tools/benchmark.py	square_program	Builds an Aql matrix benchmark.
+tools/benchmark.py	numpy_square	Builds the same benchmark in NumPy.
+tools/benchmark.py	per_rep	Time of one repetition.
+tools/benchmark.py	model_programs	Model training benchmark programs.
+tools/benchmark.py	sweep	Matrix multiply comparison with NumPy.
+tools/benchmark.py	run_numpy	Runs a NumPy benchmark and checks the result.
+tools/demo.ps1	Step	Shows one demo command, waits for Enter, then runs it.
+tools/make_report.py	aql	Runs the aql command and captures the output.
+tools/make_report.py	code	Wraps text in a code block.
+tools/make_report.py	read	Reads a project file.
+tools/make_report.py	write	Writes a report file.
+tools/make_report.py	esc	Escapes text for SVG.
+tools/make_report.py	dfa_svg	Draws the lexer DFA as an SVG.
+tools/make_report.py	dfa_svg.pos	Position of a state in the drawing.
+tools/make_report.py	dfa_svg.rx	Width of a state's shape.
+tools/make_report.py	pipeline_svg	Draws the compiler pipeline.
+tools/make_report.py	pipeline_svg.box	Draws one box.
+tools/make_report.py	pipeline_svg.arrow	Draws one arrow.
+tools/make_report.py	first_follow_table	FIRST/FOLLOW table for the report.
+tools/make_report.py	first_follow_table.fmt	Formats one set.
+tools/make_report.py	token_table	Table of token patterns.
+tools/make_report.py	test_summary	Counts the tests per file.
+tools/make_report.py	test_summary.walk	Walks the test suite.
+tools/make_report.py	asm_function	Cuts one function from the assembly listing.
+tools/make_report.py	main	Writes all the report material.
+tools/make_report.py	aql_trace	Gets a parse trace for the report.
+tools/make_report.py	stderr_only	Runs aql and returns only the error output.
+aqlc/__init__.py	(whole file)	Marks the compiler package and raises the recursion limit for deeply nested programs.
+docs/presentation/render_slides.ps1	(whole file)	Exports every slide to PNG with PowerPoint.
+docs/latex/build.ps1	(whole file)	Builds the documentation PDF with MiKTeX.
+docs/latex/chapters/make_ch11.py	(whole file)	Writes the examples chapter of the documentation.
+docs/latex/samples/lexical.aql	(whole file)	Sample with lexical errors.
+docs/latex/samples/rt_div.aql	(whole file)	Sample: division by zero at run time.
+docs/latex/samples/rt_index.aql	(whole file)	Sample: index out of range at run time.
+docs/latex/samples/strings.aql	(whole file)	Sample: strings and lists.
+docs/latex/samples/typo.aql	(whole file)	Sample: the typo warning.
+examples/classify.aql	(whole file)	Trains the built-in classifiers on Iris.
+examples/cnn.aql	(whole file)	Small convolutional network on handwritten digits.
+examples/errors/many_syntax.aql	(whole file)	Three syntax errors, all reported (panic mode).
+examples/errors/shape_mismatch.aql	(whole file)	Matrix shape error found at compile time.
+examples/errors/types.aql	(whole file)	Type errors.
+examples/hello.aql	(whole file)	Smallest program: text and numbers.
+examples/iris.aql	(whole file)	Reads the Iris data set; sizes are known only at run time.
+examples/linreg.aql	(whole file)	Linear regression.
+examples/network.aql	(whole file)	Small neural network on Iris.
+examples/phases.aql	(whole file)	The textbook example position = initial + rate * 60.
+tests/programs/io.aql	(whole file)	Test program: arguments, bit functions, printing and files.
+tools/bootstrap.ps1	(whole file)	Bootstrap: Python builds the Aql compiler, it rebuilds itself, and both .exe files must be identical.
