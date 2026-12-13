@@ -333,3 +333,16 @@ Cut line if late: 9e (CNN) moves after 14 Dec.
       Not done: a persistent thread pool (needs kernel32 event functions; Aql starts its threads per product)
 - [x] README (machine learning, performance against NumPy, tests), demo steps for models, networks and the
       CNN (`tools/demo.ps1`)
+
+---
+
+## Phase 10 — IDE (13–14 Dec)
+
+Decisions: SPEC §9.
+
+- [x] `aqlc/symtab_views.py`: unordered, ordered, hash, binary tree + comparison counts; unit tests
+- [x] `ide.py`: editor, open/save, error list, Run (with stop), Build .exe
+- [x] Phase tabs: tokens, grammar tools, AST, TAC, assembly
+- [x] Parse tree: outline + drawn diagram
+- [x] Symbol table tab: the four tables side by side with lookup comparisons
+- [x] Symbol table as a table: name, address, type, dimensions, declaration line, reference lines

@@ -487,3 +487,18 @@ only special in a model declaration; `tree` etc. remain usable as names):
 | LR/SLR(1) | Items, closure, goto, ACTION/GOTO |
 | Optimization (overview) | Folding + DCE, `-O0` vs `-O1` |
 | Assembler/linker/loader | Own x86-64 encoder and PE writer |
+
+## 9. IDE (agreed 13 Dec)
+
+- Desktop window in **tkinter** (standard library), in `ide.py`. It uses the Python compiler (stage 0)
+  directly; the program being run goes in a separate process so it can be stopped.
+- Editor, error list (click to jump to the line), Run, Build .exe.
+- Tabs: tokens, grammar / FIRST-FOLLOW / LL(1) / SLR(1), parse tree, AST, symbol tables, TAC, assembly.
+- Parse tree: collapsible outline **and** a drawn, scrollable diagram.
+- Four symbol table organizations: **unordered list** (linear search), **ordered list** (sorted, binary
+  search), **hash table** (chaining), **binary search tree** (not balanced). The compiler keeps using only
+  its hash table; the IDE loads each scope's symbols into all four (`aqlc/symtab_views.py`), shows each
+  structure and counts the comparisons a lookup takes. `selfhost/` is unchanged.
+- The IDE's symbol table has the columns name, address, type, dimensions, declaration line, reference lines
+  (asked 13 Dec). Address = offset of the variable's 8-byte slot inside its scope, in declaration order
+  (arrays and models store a pointer there); the .exe may keep a variable in a register instead.

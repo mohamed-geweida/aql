@@ -91,6 +91,17 @@ To run a program without compiling it, use the interpreter in the Python compile
 python aql.py run examples\hello.aql
 ```
 
+## The IDE
+
+```powershell
+python ide.py examples\linreg.aql
+```
+
+A window with an editor, error list, Run, Stop and Build .exe, and one tab per compiler phase: tokens,
+grammar tools, parse tree (outline and diagram), AST, symbol tables, three-address code and assembly.
+The symbol table tab shows name, address, type, dimensions, declaration line and reference lines, in any
+of four organizations (unordered list, ordered list, hash table, binary search tree).
+
 ## A taste of Aql
 
 **Vectors and matrices, with shapes known at compile time** ([`examples/vectors.aql`](examples/vectors.aql)):

@@ -42,6 +42,7 @@ explicit tables and data structures, no clever Python-only tricks.
 
 ```
 aql.py                 CLI entry point
+ide.py                 tkinter IDE (SPEC §9); symbol table views in aqlc/symtab_views.py
 aqlc/                  the compiler package
   lexer.py             hand-written DFA lexer (tokens with line + column)
   tokens.py            token kinds and keyword table
