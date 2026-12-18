@@ -1,4 +1,14 @@
-# Aql — a self-hosting compiler for a small numeric language
+# Aql: a self-hosting compiler for a small numeric language
+
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
+![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D6?logo=windows&logoColor=white)
+![Target: native x86-64](https://img.shields.io/badge/target-native%20x86--64%20PE32%2B-444444)
+![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)
+![Self-hosting](https://img.shields.io/badge/compiler-self--hosting-blueviolet)
+![Tests: 151](https://img.shields.io/badge/tests-151-success)
+
+Write numeric and machine-learning programs in a small language, and compile them straight to
+standalone Windows executables with no C toolchain involved.
 
 **Aql** (Arabic **عقل**, "mind") is a small programming language for numeric and ML-style
 computation — vectors, matrices, shape-checked linear algebra, CSV data and built-in machine
@@ -101,6 +111,12 @@ A window with an editor, error list, Run, Stop and Build .exe, and one tab per c
 grammar tools, parse tree (outline and diagram), AST, symbol tables, three-address code and assembly.
 The symbol table tab shows name, address, type, dimensions, declaration line and reference lines, in any
 of four organizations (unordered list, ordered list, hash table, binary search tree).
+
+![The Aql IDE after running a linear regression: output below, symbol table (hash organization) on the right](docs/screenshots/ide-overview.png)
+
+Compile errors are listed with file, line and column, and the offending line is highlighted in the editor:
+
+![The Aql IDE showing a matrix shape error on line 4](docs/screenshots/ide-errors.png)
 
 ## A taste of Aql
 
